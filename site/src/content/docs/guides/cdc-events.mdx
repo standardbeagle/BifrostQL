@@ -1,0 +1,819 @@
+---
+title: "CDC Outbox Events: Webhooks, NATS, Postmark, and HTTP"
+description: "Emit transactional outbox events from BifrostQL tables as CloudEvents 1.0 and deliver them to webhooks, NATS, Postmark, or HTTP APIs."
+---
+
+import DemoVideo from '../../../components/DemoVideo.astro';
+
+Suppose your `shop` database needs to notify a warehouse whenever an order changes, without polling SQL or losing updates while the warehouse is offline. BifrostQL writes changes on the tables you mark to a **transactional outbox** (a SQL table written in the same transaction as the row change), and a background **dispatcher** reads and delivers each row. Webhooks, NATS, and custom sinks get a [CloudEvents 1.0](https://cloudevents.io/) JSON message (a standard format for event metadata and payloads), while Postmark and the HTTP connector build an email or a request from the row. Built-in sinks cover HTTP webhooks, NATS JetStream, Postmark email, and authenticated HTTP APIs, or you can plug in your own transport.
+
+Only changes through BifrostQL's mutation pipeline are captured automatically: a direct SQL update to `orders` won't emit an event. Your own SQL, triggers, or jobs can still insert rows straight into the outbox table, which is how the Postmark email and HTTP connector sinks work. If you want an in-database audit trail instead, see [Recording Row Change History](/BifrostQL/guides/change-history/). For architecture, delivery guarantees, and all four engines' outbox DDL, see [Change Data Capture & Outbound Events](/BifrostQL/concepts/cdc-outbound-events/).
+
+Jump straight to a sink: [Webhook](#send-order-updates-to-a-webhook), [NATS JetStream](#nats-jetstream-sink), [Postmark email](#postmark-email-sink), or [HTTP connector](#http-connector-sink).
+
+<DemoVideo
+  scene="receiver-down"
+  title="The receiver was down. Nothing was lost."
+  description="Shipping shop orders to a warehouse webhook: a rolled-back batch, the receiver going down, automatic retries, delivery after restart, and the same Idempotency-Key arriving twice."
+/>
+
+## Send order updates to a webhook
+
+Start with the SQL Server host from the [Quickstart](/BifrostQL/getting-started/), which serves this `shop` database (`customers`, `products`, `orders`, `order_items`) with GraphiQL (the browser query page) at `/graphiql`. You'll wire `dbo.orders` to a local warehouse receiver and verify a normal update, a rolled-back batch, and an outage.
+
+### 1. Create the outbox table
+
+BifrostQL publishes an existing database, so create the outbox table yourself with the nine required columns (checked by name when the model loads):
+
+```sql
+CREATE TABLE dbo.__outbox (
+    id             BIGINT IDENTITY(1,1) PRIMARY KEY,
+    aggregate      NVARCHAR(256)   NOT NULL,
+    op             NVARCHAR(16)    NOT NULL,
+    payload        NVARCHAR(MAX)   NOT NULL,
+    tenant         NVARCHAR(128)   NULL,
+    created_at     DATETIME2       NOT NULL DEFAULT SYSUTCDATETIME(),
+    dispatched_at  DATETIME2       NULL,
+    attempts       INT             NOT NULL DEFAULT 0,
+    dead           BIT             NOT NULL DEFAULT 0
+);
+
+CREATE INDEX IX___outbox_undispatched
+    ON dbo.__outbox (id)
+    WHERE dispatched_at IS NULL AND dead = 0;
+```
+
+See [Outbox table schema](/BifrostQL/concepts/cdc-outbound-events/#outbox-table-schema) for PostgreSQL, MySQL, and SQLite DDL and the optional claim columns used when several hosts **drain** (read and deliver events from) one outbox.
+
+:::note[Outbox API access]
+In versions after NuGet 0.4.1326, the table that `outbox-table` names is closed to API callers by default for reading and writing across every endpoint, profile, and protocol. Wildcard rules don't open it. On NuGet 0.4.1326 and earlier, keep `dbo.__outbox { policy-default: deny }` in your metadata and grant no `policy-actions` on the table. That rule loads without a warning and does no harm on later versions. To allow read access, see [Let operators read the outbox](#let-operators-read-the-outbox).
+:::
+
+### 2. Configure metadata and the webhook URL
+
+Add the outbox metadata and `Cdc:WebhookUrl` to `appsettings.json`:
+
+```json
+{
+  "BifrostQL": {
+    "Metadata": [
+      ":root { outbox-table: dbo.__outbox; webhook-secret: made-up-signing-secret }",
+      "dbo.__outbox { policy-default: deny }",
+      "dbo.orders { emit-events: insert,update,delete; event-payload: changed }"
+    ]
+  },
+  "Cdc": {
+    "WebhookUrl": "http://127.0.0.1:5425/warehouse"
+  }
+}
+```
+
+Here `outbox-table` points at `dbo.__outbox`, `emit-events` opts `dbo.orders` into inserts, updates, and deletes, and `event-payload: changed` records the primary key plus the columns each mutation writes. The `dbo.__outbox { policy-default: deny }` line is the rule to keep on NuGet 0.4.1326 and earlier. See [Configuring tables and capture rules](#configuring-tables-and-capture-rules) below for other payload modes and schema prefixes on PostgreSQL, MySQL, and SQLite.
+
+A signing secret (`webhook-secret`) is required because BifrostQL never sends unsigned webhook events. When `outbox-table` is set and the webhook is the active sink, leaving `webhook-secret` out makes every GraphQL request answer a configuration error; see [Diagnosing and replaying failed deliveries](#diagnosing-and-replaying-failed-deliveries). In production, point `Cdc:WebhookUrl` at an `https://` address and keep `webhook-secret` outside config files (see [Secret rotation](#secret-rotation)).
+
+Restart the BifrostQL host after editing `appsettings.json`.
+
+### 3. Run a local webhook receiver
+
+Create a small ASP.NET Core web app listening on port `5425` at `/warehouse`:
+
+```bash
+dotnet new web -n WarehouseReceiver
+cd WarehouseReceiver
+```
+
+Your receiver has three jobs, and it should never log the secret or signature header:
+
+- **Verify the signature**: Check `X-Bifrost-Signature` with a constant-time comparison against the lowercase hex HMAC-SHA256 (a hash-based message authentication code) of the exact UTF-8 request body bytes.
+- **Split on commas**: During [secret rotation](#secret-rotation), BifrostQL joins signatures for every active secret into one comma-separated header, so accept the request if any entry matches.
+- **Skip events you've already seen**: Deduplicate on `Idempotency-Key` (the CloudEvents `id`, equal to the outbox row `id`).
+
+Because delivery is at-least-once, a receiver that saves an event and drops the connection before answering `2xx` gets the same event again with the same `Idempotency-Key` and a valid signature. `IEventDedupeStore` below is your own interface, and `MemoryDedupe` keeps this walkthrough self-contained. In production, store that `Idempotency-Key` in your database inside the same transaction as your business work so a crash between the two can't drop or double-apply the event.
+
+Replace `Program.cs`:
+
+```csharp
+using System.Security.Cryptography;
+using System.Text;
+
+var builder = WebApplication.CreateBuilder(args);
+builder.Services.AddSingleton<IEventDedupeStore, MemoryDedupe>();
+
+var app = builder.Build();
+
+app.MapPost("/warehouse", async (HttpRequest request, IEventDedupeStore dedupe) =>
+{
+    using var ms = new MemoryStream();
+    await request.Body.CopyToAsync(ms);
+    var rawBody = ms.ToArray();
+
+    var secret = Encoding.UTF8.GetBytes(Environment.GetEnvironmentVariable("WEBHOOK_SECRET")!);
+    var expected = HMACSHA256.HashData(secret, rawBody);
+
+    var headerValues = request.Headers["X-Bifrost-Signature"]
+        .SelectMany(v => (v ?? string.Empty).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+
+    var verified = false;
+    foreach (var value in headerValues)
+    {
+        if (!value.StartsWith("sha256=", StringComparison.OrdinalIgnoreCase))
+            continue;
+        try
+        {
+            var received = Convert.FromHexString(value["sha256=".Length..]);
+            if (received.Length == expected.Length && CryptographicOperations.FixedTimeEquals(received, expected))
+            {
+                verified = true;
+                break;
+            }
+        }
+        catch (FormatException) { }
+    }
+
+    if (!verified)
+        return Results.Unauthorized();
+
+    var idempotencyKey = request.Headers["Idempotency-Key"].ToString();
+    if (string.IsNullOrWhiteSpace(idempotencyKey) || !await dedupe.TryRecordAsync(idempotencyKey))
+        return Results.Ok();
+
+    Console.WriteLine(Encoding.UTF8.GetString(rawBody));
+    // Process rawBody here.
+    return Results.Ok();
+});
+
+app.Run();
+
+public interface IEventDedupeStore { Task<bool> TryRecordAsync(string key); }
+
+public sealed class MemoryDedupe : IEventDedupeStore
+{
+    private readonly HashSet<string> _seen = new();
+
+    public Task<bool> TryRecordAsync(string key)
+    {
+        bool added;
+        lock (_seen) added = _seen.Add(key);
+        return Task.FromResult(added);
+    }
+}
+```
+
+Start the receiver with `WEBHOOK_SECRET` set to the same secret as in `appsettings.json`:
+
+```bash
+WEBHOOK_SECRET=made-up-signing-secret dotnet run --urls http://127.0.0.1:5425
+```
+
+In PowerShell:
+
+```powershell
+$env:WEBHOOK_SECRET = "made-up-signing-secret"
+dotnet run --urls http://127.0.0.1:5425
+```
+
+### 4. Update an order and inspect the event
+
+In GraphiQL, ship order 5:
+
+```graphql
+mutation {
+  orders(update: { id: 5, status: "shipped" })
+}
+```
+
+BifrostQL answers `{"data":{"orders":5}}`. On an idle host, the next poll comes within 5 seconds (the idle poll interval is fixed). The dispatcher posts this CloudEvents HTTP request on the wire to `/warehouse`, and the receiver prints its JSON body:
+
+```http
+POST /warehouse HTTP/1.1
+Host: 127.0.0.1:5425
+Content-Type: application/json
+X-Bifrost-Signature: sha256=d06743f3...
+Idempotency-Key: 1
+
+{"specversion":"1.0","id":"1","source":"dbo.orders","type":"bifrostql.dbo.orders.update","subject":"5","time":"2027-01-01T07:37:39.5526979Z","datacontenttype":"application/json","data":{"status":"shipped","id":5}}
+```
+
+BifrostQL doesn't filter on column values: every matching update on `dbo.orders` emits an event even if `status` was already `"shipped"`, so your receiver filters on `data.status`.
+
+Inspect the outbox row in SQL:
+
+```sql
+SELECT id, aggregate, op, payload, tenant, dispatched_at, attempts, dead
+FROM dbo.__outbox
+ORDER BY id DESC;
+```
+
+Row `1` now holds a UTC timestamp in `dispatched_at`, with `attempts = 0` and `dead = 0`.
+
+If nothing arrives, check GraphiQL for a configuration error (the host log names the broken rule). If the row stays in `dbo.__outbox` with `dispatched_at` as `NULL`, look in the host log for a missing-sink warning (check `Cdc:WebhookUrl` and restart) or `CDC webhook delivery failed (...)` (check that the receiver is listening on `127.0.0.1:5425/warehouse`). For other problems, see [Diagnosing and replaying failed deliveries](#diagnosing-and-replaying-failed-deliveries).
+
+### 5. What happens on rollback and when the receiver is down
+
+Because the outbox writer runs after the row write inside the same transaction, a failed write never emits a phantom event. Run a batch that ships order 1 and inserts an order for a missing customer (`customer_id: 999`):
+
+```graphql
+mutation {
+  orders_batch(actions: [
+    { update: { id: 1, status: "shipped" } },
+    { insert: { customer_id: 999, region: "west", status: "open" } }
+  ])
+}
+```
+
+BifrostQL rejects the batch with `Customer ID must match an existing Customers record.` (`FOREIGN_KEY_VIOLATION` at `actionIndex` `1`). Order 1 stays `open` and no event commits to `dbo.__outbox`, though the identity counter still advances so the next committed row gets `id = 3`.
+
+Stop the receiver (`Ctrl+C`) and ship Ada Park's order 1:
+
+```graphql
+mutation {
+  orders(update: { id: 1, status: "shipped" })
+}
+```
+
+The mutation still returns HTTP 200 with `{"data":{"orders":1}}` right away because writes never wait on delivery. Leave the receiver off for about 40 seconds, then run the `SELECT` query from step 4 to inspect row `3`. It waits with `dispatched_at` as `NULL` and `dead = 0`, while `attempts` rises by one after each failed try (reaching `6` in our 40-second run). Each failed try logs `CDC webhook delivery failed (HttpRequestException); will retry.` Because `__outbox` has no last-error column, the reason always lives in the host log.
+
+Start the receiver again. On the next retry pass, BifrostQL delivers row `3` with `Idempotency-Key: 3`, a valid signature, and `{"status":"shipped","id":1}`, stamps `dispatched_at`, and leaves `attempts` at `6`. `Cdc:Delivery:MaxBackoff` (5 minutes by default) caps the wait between tries rather than promising a fixed total time. In our run with default settings, the event arrived 10 seconds after the restart; the wait can run up to 32 seconds after a 40-second outage and up to 5 minutes after a long one. For faster local testing, set `Cdc:Delivery:MaxBackoff` to `2s` (`BaseBackoff` already defaults to `1s`).
+
+### Secret rotation
+
+Don't commit signing secrets or sink API tokens to `appsettings.json`. Because `BifrostQL:Metadata` is a configuration array, you can keep `webhook-secret` out of `appsettings.json` by passing the whole first rule in the environment variable `BifrostQL__Metadata__0`. With the sample's rule order above, index `0` is the `:root` rule:
+
+```bash
+export BifrostQL__Metadata__0=":root { outbox-table: dbo.__outbox; webhook-secret: your-real-secret }"
+```
+
+You can also supply `webhook-secret` through an ASP.NET Core secret store or a dynamic `IMetadataSource`.
+
+`webhook-secret` accepts a comma-separated list of active secrets, read from the cached `IDbModel` on each delivery:
+
+- **Dynamic `IMetadataSource`**: Updating the source and [reloading the schema](/BifrostQL/concepts/schema-generation/#reloading-the-schema) activates new secrets without restarting the host.
+- **Static `BifrostQL:Metadata` rules**: Rules in `appsettings.json` or environment variables are read once at startup, so changing `webhook-secret` requires a restart or deployment.
+
+To rotate without dropping deliveries:
+
+1. Set both secrets (`:root { webhook-secret: old-secret,new-secret }`) and reload or restart so each delivery sends one comma-joined `X-Bifrost-Signature` header (`sha256=..., sha256=...`) with signatures for both.
+2. Update your receivers to accept `new-secret` and confirm deliveries verify.
+3. Drop the old secret and reload or restart again:
+
+```text
+:root { webhook-secret: new-secret }
+```
+
+## Configuring tables and capture rules
+
+Match your engine's schema prefix in `outbox-table` and table selectors: `dbo.__outbox` on SQL Server, `public.__outbox` on PostgreSQL, `main.__outbox` on SQLite, and `__outbox` or `<database>.__outbox` on MySQL. Qualified selectors must match both schema and table.
+
+Three table-level keys control what each table emits:
+
+- **`emit-events`**: Any comma-separated subset of `insert`, `update`, and `delete` opts the table in.
+- **`event-sink`**: It chooses where BifrostQL stages events before delivery, defaulting to `outbox` (the only supported value).
+- **`event-payload`**: It controls what goes into `data`. For `mutation { orders(update: { id: 5, status: "shipped" }) }`, `keys` writes primary-key columns only (`{"id":5}`), `changed` writes the columns the mutation wrote plus the key (`{"status":"shipped","id":5}`), and `full` (the default) matches `changed` today because neither mode re-reads untouched or database-defaulted columns on an `UPDATE`.
+
+BifrostQL saves each event in the same database transaction as the row change, so if the event can't be written, the change rolls back too. Two updates to the same row in one batch give one event with the final result. See [What gets captured](/BifrostQL/concepts/cdc-outbound-events/#what-gets-captured) for generated keys, nested `sync`, and zero-row writes.
+
+Three write-path rules affect how tables emit events:
+
+- **Filtered updates (`updateWhere`)**: BifrostQL refuses `updateWhere` on any table that emits events with `Filtered update of 'dbo.orders' is not available while a mutation hook (approval, history, CDC) applies to this table — they need per-row semantics. Use the batch mutation instead.`
+- **Soft deletes**: A soft delete updates the deletion column, so it emits an `update` event (such as `{"id":2,"deleted_at":"..."}`) rather than a `delete` event. A soft-delete table with only `emit-events: delete` emits nothing on soft deletes.
+- **Tenancy**: BifrostQL fills `tenant` from the user context key named by `tenant-context-key` (default `tenant_id`). By default that value comes from the `bifrost:tenant` claim or an OIDC claim mapper, while a plain `tenant_id` JWT claim isn't read; see [Tenant isolation](/BifrostQL/guides/modules/#tenant-isolation).
+
+### Let operators read the outbox
+
+To open the outbox for API reads, name the table without a wildcard in the endpoint's base metadata (using your engine's schema prefix, such as `dbo` on SQL Server, `public` on PostgreSQL, or `main` on SQLite):
+
+```text
+dbo.__outbox { visibility: visible; tenant-filter: tenant; policy-actions: read[operator] }
+```
+
+- **`visibility: visible`**: It opens the table for reading through the API. Setting `visibility: hidden` on the outbox is allowed and changes nothing by itself.
+- **`tenant-filter: tenant`**: It limits each caller to the events of their own tenant.
+- **`policy-actions: read[operator]`**: It grants read access to the `operator` role.
+
+Open the outbox to operators only, because `payload` holds every captured column of the source row, including columns that a policy hides on the source table. Inserts, updates, and deletes through the API always fail with `ACCESS_DENIED`, regardless of what `policy-actions` lists; queue rows through SQL, a trigger, or a database function instead.
+
+A profile can hide an opened outbox, though it can't open a closed one. Model load logs a warning in two cases: when a rule sets `policy-actions` on the outbox without `visibility: visible` (the table stays closed), and when an opened outbox has no `tenant-filter` while tenant-filtered tables emit events.
+
+The event writer, the dispatcher, `OutboxRequeue.RequeueAsync`, and `retain` or `ttl` rules need no metadata rule because they work on a closed outbox. Another program over the same database that doesn't set `outbox-table` in its own metadata doesn't know the table is an outbox and treats it like any other table, so give that program its own rule.
+
+## Delivery
+
+`AddBifrostQL` (single-database host) and `AddBifrostEndpoints` (multi-database host) register the dispatcher automatically, so writes never wait on delivery. Multi-host draining requires the optional claim columns, and a multi-database host drains only its first endpoint by path (in ordinal order); see [Several hosts](/BifrostQL/concepts/cdc-outbound-events/#several-hosts) and [delivery guarantees](/BifrostQL/concepts/cdc-outbound-events/#delivery-guarantees).
+
+### Which sink gets a row
+
+You can combine prefix sinks for application jobs with a default sink for table events. Prefix sinks (`Cdc:Postmark` and `Cdc:Http`) sit in front and take rows whose `aggregate` starts with their prefix. Every other row goes to NATS (`Cdc:NatsUrl`) if configured, or else to the webhook (`Cdc:WebhookUrl`). No Kafka sink ships yet.
+
+If you configure only a prefix sink, non-matching rows are **dead-lettered** (given up on and marked `dead = 1`, or `true` on PostgreSQL) on attempt `1` so they don't hold back matching traffic. If `outbox-table` is set with no `IEventSink` active, the dispatcher logs `CDC outbox is configured ('outbox-table') but no IEventSink is registered; the dispatcher is idle. Register a sink to drain events.` once and stops for good, so adding a sink later needs a restart.
+
+### How the dispatcher polls
+
+To keep database load low without falling behind during bursts, each pass reads up to `100` undelivered, non-dead rows in `id` order and starts the next pass right away after a clean full batch. Otherwise the dispatcher waits for the 5-second idle poll, checking sooner only when a failed row's retry falls due, when `OutboxRequeue.RequeueAsync` runs in the same host, or when PostgreSQL's wake channel fires.
+
+Retries that fall due around the same time share a pass, spaced at least half of `Cdc:Delivery:BaseBackoff` apart (`0.5` seconds by default). Without `outbox-table`, the dispatcher keeps checking on that same idle poll, so adding an outbox through a schema reload starts draining without a restart.
+
+### How retries wait
+
+One failing record shouldn't stall unrelated traffic, yet updates for the same record must stay in order. A transient failure normally delays only that event and later events of the same row (matched by source table and primary key), while events for other rows move ahead on the next pass. Each retry wait is chosen between half and all of the current backoff, which starts at `Cdc:Delivery:BaseBackoff` and doubles after each failed try up to `Cdc:Delivery:MaxBackoff` (so the first retry waits `0.5` to `1` second by default).
+
+Webhook requests time out after .NET's default 100 seconds (there's no separate timeout setting). Any non-2xx answer, including a `3xx` redirect, or any transport error counts as a failed delivery and retries, so set `Cdc:WebhookUrl` to your receiver's final address.
+
+Three exceptions widen the delay beyond one row:
+
+- **Webhook `429` or `503` with `Retry-After`**: The webhook reads `Retry-After` (seconds or an HTTP date, capped at `Cdc:Delivery:MaxBackoff`) on `429` and `503` responses only. It holds all webhook events until that time while spending an attempt only on the refused event.
+- **Postmark pause or rate-limit backoff**: A Postmark pause or backoff holds all Postmark emails until a probe succeeds without spending held emails' attempts, while other sinks keep draining. Postmark and the HTTP connector also honor `Retry-After` up to `Cdc:Delivery:MaxBackoff`.
+- **1,000-row read-ahead cap**: One pass reads past at most `1,000` waiting rows, so `1,000` or more waiting rows for one failing order do delay other rows behind them.
+
+Retry due times live in memory per host, so after a restart (or from a second host sharing the outbox) a failed row may retry sooner than its backoff says.
+
+### When a row is given up on
+
+A permanently broken destination or invalid payload shouldn't retry forever. By default, a failing row retries for `Cdc:Delivery:RetryFor` (`72h` from `created_at`), and BifrostQL always gives it a floor of at least `10` failed attempts of its own even if it's already older than `RetryFor` (after a long outage or a replay). You can also set `Cdc:Delivery:MaxAttempts` as a hard cap on failed attempts.
+
+When a sink returns `EventDeliveryResult.PermanentFailure`, the dispatcher dead-letters the row on attempt `1` without backing off. Dead rows aren't sent again on their own; requeueing sends them. The dispatcher doesn't delete them either.
+
+Tune retry limits, backoff, and concurrency under `Cdc:Delivery`:
+
+```json
+{
+  "Cdc": {
+    "Delivery": {
+      "RetryFor": "72h",
+      "MaxAttempts": 0,
+      "BaseBackoff": "1s",
+      "MaxBackoff": "5m",
+      "MaxConcurrency": 4
+    }
+  }
+}
+```
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `Cdc:Delivery:RetryFor` | `72h` | How long a failing row retries from `created_at`. Set `0` to disable the age limit. |
+| `Cdc:Delivery:MaxAttempts` | `0` (none) | Hard cap on failed attempts before dead-lettering. |
+| `Cdc:Delivery:BaseBackoff` | `1s` | Starting backoff wait; doubles after each failed attempt. |
+| `Cdc:Delivery:MaxBackoff` | `5m` | Ceiling for exponential backoff and `Retry-After` waits. |
+| `Cdc:Delivery:MaxConcurrency` | `4` | Distinct rows delivered concurrently in one pass, while events of the same row stay in `id` order. Set `1` for serial delivery. |
+
+Durations accept a number with a unit (`15s`, `30m`, `72h`, `3d`) or a .NET `TimeSpan` (`3.00:00:00`). An unparseable value, or a `MaxBackoff` below `BaseBackoff`, stops startup and names the key.
+
+### Subscription filtering and redaction
+
+Optional `:root` subscription keys filter and redact rows in the dispatcher before any sink sees them:
+
+```text
+:root {
+  outbox-table: dbo.__outbox;
+  subscription-tables: dbo.orders, dbo.customers;
+  subscription-tenant: acme;
+  subscription-redact: credit_card_last4, internal_notes
+}
+```
+
+- **Opt-in allow-list**: Without any `subscription-*` key, every row goes out. Adding any `subscription-*` key restricts delivery to tables listed in `subscription-tables`; if you omit `subscription-tables`, nothing is delivered. Excluded rows get `dispatched_at` stamped right away so they don't pile up.
+- **Tenant scoping (`subscription-tenant`)**: Only rows whose `tenant` matches this value ordinally after trimming go out. Rows with a null or blank `tenant` never match.
+- **Field redaction (`subscription-redact`)**: Listed column names (matched case-insensitively) are stripped from `payload` before the envelope is built. Primary-key columns are never stripped, so `subject` stays intact.
+
+Every `subscription-tables` entry must name an existing table, and present-but-empty lists (such as `","`) fail model validation. Because `subscription-tables` accepts only real tables, don't combine `subscription-*` keys with Postmark (`email.*`) or HTTP connector (`http.*`) rows: an active subscription drops them.
+
+### The CloudEvents envelope
+
+Before calling a webhook, NATS, or custom sink, the dispatcher wraps each row in a [CloudEvents 1.0](https://cloudevents.io/) JSON envelope:
+
+| Field | Source | Notes |
+| --- | --- | --- |
+| `specversion` | fixed | Always `"1.0"`. |
+| `id` | outbox `id` | Stable string id for deduplicating redeliveries. |
+| `source` | `aggregate` | Qualified source table, such as `dbo.orders`. |
+| `type` | `aggregate` + `op` | Formatted as `bifrostql.<schema>.<table>.<op>`, such as `bifrostql.dbo.orders.update`. |
+| `subject` | row primary key | Composite keys join with `:`. Each value uses its canonical form (matching history trails' `entity_id`), so a key written as `"05"` or `5` gives the same subject `"5"`. |
+| `time` | `created_at` | RFC3339 UTC timestamp with a trailing `Z`. |
+| `datacontenttype` | fixed | Always `"application/json"`. |
+| `tenant` | `tenant` | Optional extension attribute; appears only when the row has a tenant. |
+| `data` | `payload` | Parsed JSON from `payload` after redaction. Whitespace and escaping may differ from stored text; the webhook signs the final serialized envelope bytes. |
+
+Example envelope with a tenant:
+
+```json
+{
+  "specversion": "1.0",
+  "id": "4821",
+  "source": "dbo.orders",
+  "type": "bifrostql.dbo.orders.update",
+  "subject": "1007",
+  "time": "2026-07-11T22:04:11.0000000Z",
+  "datacontenttype": "application/json",
+  "tenant": "acme",
+  "data": {
+    "status": "shipped",
+    "id": 1007
+  }
+}
+```
+
+### Waking the dispatcher on commit
+
+On PostgreSQL, if a caller waits on an event's outcome (such as an inbound hook awaiting `NOTIFY`), set `outbox-wake-channel` and fire `pg_notify` from an insert trigger so the dispatcher wakes on commit (typically within a few hundred milliseconds) instead of waiting for the idle poll:
+
+```text
+:root { outbox-table: public.__outbox; outbox-wake-channel: bifrost_outbox }
+```
+
+```sql
+CREATE FUNCTION outbox_notify() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  PERFORM pg_notify('bifrost_outbox', '');
+  RETURN NULL;
+END $$;
+
+CREATE TRIGGER outbox_wake
+  AFTER INSERT ON public.__outbox
+  FOR EACH STATEMENT EXECUTE FUNCTION outbox_notify();
+```
+
+The channel must be a lowercase identifier, and setting `outbox-wake-channel` off PostgreSQL fails model validation (`this database has no notification channels; outbox-wake-channel needs PostgreSQL`). The dispatcher listens on a dedicated connection, reconnects with backoff if it drops, and falls back to normal polling meanwhile. A notification starts a pass at any time, even while another row is backing off; each failed row still waits out its own backoff.
+
+## Other sinks
+
+### NATS JetStream sink
+
+Use NATS JetStream when several downstream services need durable fan-out, replay, or queue-group consumption from one stream. Set `Cdc:NatsUrl`:
+
+```json
+{
+  "Cdc": {
+    "NatsUrl": "nats://127.0.0.1:4222"
+  }
+}
+```
+
+Each envelope publishes through JetStream to a subject equal to its `type` (`bifrostql.<schema>.<table>.<op>`) with `Nats-Msg-Id` set to the CloudEvents `id`.
+
+Create a JetStream stream bound to `bifrostql.>` first. BifrostQL stamps `dispatched_at` only after the stream acknowledges the publish; if no stream captures the subject (logged as `CDC NATS delivery failed (NatsJSPublishNoResponseException); will retry.`), or on a timeout or error acknowledgement, the dispatcher backs off, retries, and eventually dead-letters the row.
+
+### Postmark email sink
+
+Use Postmark to send transactional template emails directly from outbox rows written by SQL, triggers, or scheduled jobs (such as `pg_cron`), without running a separate mailer service. Add `Cdc:Postmark`:
+
+```json
+{
+  "Cdc": {
+    "Postmark": {
+      "ServerToken": "<Postmark server API token>",
+      "From": "Shop <noreply@example.com>",
+      "AggregatePrefix": "email.",
+      "MessageStream": "outbound"
+    }
+  }
+}
+```
+
+| Key | Required | Default | Meaning |
+| --- | --- | --- | --- |
+| `Cdc:Postmark:ServerToken` | yes | none | Postmark server API token, sent in `X-Postmark-Server-Token` and never logged. |
+| `Cdc:Postmark:From` | yes | none | Confirmed Postmark sender signature for outgoing mail. |
+| `Cdc:Postmark:AggregatePrefix` | no | `email.` | Case-sensitive `aggregate` prefix routing rows to Postmark. Blank stops startup. |
+| `Cdc:Postmark:MessageStream` | no | Postmark default | Fallback message stream used when a payload omits one. |
+| `Cdc:Postmark:BaseAddress` | no | `https://api.postmarkapp.com/` | Absolute `https` URL, or `http` to loopback (`localhost`, `127.0.0.0/8`, `::1`), because the token travels in a header. |
+
+Missing `ServerToken` or `From`, or an invalid `BaseAddress`, stops startup and names the key. In production, pass the token through `Cdc__Postmark__ServerToken`.
+
+Queue an email by inserting into your outbox table (use your engine's schema prefix, such as `dbo.__outbox` on SQL Server or `public.__outbox` on PostgreSQL) with `aggregate` set to the prefix plus your Postmark template alias:
+
+```sql
+INSERT INTO __outbox (aggregate, op, payload)
+VALUES (
+  'email.invitation',
+  'insert',
+  '{"To": "ada@example.com", "Tag": "invitation", "TemplateModel": {"name": "Ada", "link": "https://app.example.com/i/8f2c"}}'
+);
+```
+
+Each request posts to `email/withTemplate` under `Cdc:Postmark:BaseAddress` with this JSON body:
+
+| Body field | Source |
+| --- | --- |
+| `From` | `Cdc:Postmark:From` |
+| `To` | Payload `To` (required) |
+| `TemplateAlias` | Text after the prefix in `aggregate` (`email.invitation` becomes `invitation`) |
+| `TemplateModel` | Payload `TemplateModel`, or else the whole payload minus the other fields in this table |
+| `Cc`, `Bcc`, `ReplyTo`, `Tag` | Matching payload fields when present |
+| `MessageStream` | Payload `MessageStream`, else `Cdc:Postmark:MessageStream`, else omitted |
+| `Attachments` | Payload `Attachments` when present: array of `{Name, Content, ContentType, ContentID?}` with padded base64 `Content`, forwarded unchanged |
+| `Metadata` | `{"bifrost-event-id": "<outbox id>"}`, linking the message back to its outbox row |
+
+Your SQL can attach generated documents directly. On PostgreSQL, `encode(..., 'base64')` wraps lines every 76 characters, so strip newlines:
+
+```sql
+INSERT INTO public.__outbox (aggregate, op, payload)
+VALUES (
+  'email.einvoice',
+  'insert',
+  jsonb_build_object(
+    'To', 'billing@client.example',
+    'TemplateModel', jsonb_build_object('number', 'INV-0042'),
+    'Attachments', jsonb_build_array(jsonb_build_object(
+      'Name', 'INV-0042.xml',
+      'Content', translate(encode(convert_to(invoice_xml, 'UTF8'), 'base64'), E'\n', ''),
+      'ContentType', 'application/xml'
+    ))
+  )
+);
+```
+
+Payload fields match case-insensitively (`to` works like `To`). Because an aggregate like `email.invitation` names no table, BifrostQL treats it as an application event: `subject` is the outbox row `id`, and each email delivers independently. Don't name a real table with the email prefix, since table rows expect primary keys in `payload`.
+
+Postmark responses:
+
+| Outcome | What happens |
+| --- | --- |
+| 2xx | The dispatcher stamps `dispatched_at`. |
+| 422 with `ErrorCode` `300` (invalid request, such as a bad `To`), `402`, `403`, `406` (inactive recipient), `1101` (template not found), `1109`, `1122`, or `1123` | The row is dead-lettered at once (`attempts = 1`), since retrying can't fix the message. |
+| Missing `To`, non-text `To`/`Cc`/`Bcc`/`ReplyTo`, or nothing after the prefix | The row is dead-lettered at once without calling Postmark. |
+| Invalid `Attachments` | The row is dead-lettered at once without calling Postmark (non-array value, missing text `Name`/`Content`/`ContentType`, invalid padded base64 in `Content`, or decoded total over 10 MB). |
+| 429, 5xx, 30-second timeout, or network fault | Postmark backs off as a whole (honoring `Retry-After` up to `Cdc:Delivery:MaxBackoff`) without spending held emails' attempts, while other sinks keep draining. One probe email resumes the queue when the wait ends. |
+| 401 or 403, or 422 with `ErrorCode` `10` (bad token), `400` (sender not found), `401` (sender not confirmed), `405` (account may not send), `412` (pending approval), or `413` (not approved) | Postmark pauses without spending attempts, logs once, and marks the `postmark` health check `Unhealthy`. One probe runs after 15 to 30 seconds, doubling up to `Cdc:Delivery:MaxBackoff`, and delivery resumes on success or a config reload (such as a rotated token). |
+| Other 422 codes (such as an unknown stream) or other 4xx | The row retries as transient for its retry budget (`Cdc:Delivery:RetryFor`, 72 hours by default). |
+
+Because Postmark has no idempotency header, BifrostQL guards against duplicates with `bifrost-event-id` metadata. After an unknown outcome (timeout, dropped connection after sending, or 5xx), it waits at least 30 seconds (capped by `Cdc:Delivery:MaxBackoff` if lower) for Postmark to index the message, then queries `GET /messages/outbound?count=1&offset=0&metadata_bifrost-event-id=<id>` and treats a match as delivered. It runs the same search before retrying a failed row after a restart (`attempts > 0`; a crash mid-send leaving `attempts = 0` skips the search). If the search fails, the email still sends so mail never stalls. The search needs default server-token access and Postmark's outbound retention (45 days by default). The returned `MessageID` logs with the event id at Information level; logs never include the token, recipient addresses, payloads, or Postmark error text.
+
+For local tests without sending real email, point `Cdc__Postmark__BaseAddress=http://127.0.0.1:8025/` at a loopback stand-in answering `POST /email/withTemplate` with any non-blank token. After fixing a missing template or sender, replay dead rows as shown in [Diagnosing and replaying failed deliveries](#diagnosing-and-replaying-failed-deliveries).
+
+### HTTP connector sink
+
+Use the HTTP connector when SQL triggers or jobs need to call authenticated third-party APIs (such as QuickBooks, Stripe, or Keycloak) and write responses back to PostgreSQL through a result function, without separate integration middleware.
+
+Two prerequisites apply:
+
+- **PostgreSQL**: `ResultFunction` accepts `jsonb` arguments and runs on PostgreSQL.
+- **Authentication enabled**: The Quickstart host leaves sign-in off (`BifrostQL:DisableAuth: true`), so turn authentication on before adding `Connectors`. Starting with both set stops the host with `Connectors is configured but BifrostQL:DisableAuth is true: connecting a provider needs a signed-in session.`
+
+Configure `Cdc:Http` and `Connectors` in `appsettings.json`:
+
+```json
+{
+  "Cdc": {
+    "Http": {
+      "AggregatePrefix": "http.",
+      "ResultFunction": "public.http_result",
+      "TimeoutSeconds": 30
+    }
+  },
+  "Connectors": {
+    "ConnectionsTable": "public.integration_connections",
+    "Providers": {
+      "keycloak": {
+        "BaseUrl": "https://auth.example.com/admin/realms/app",
+        "Auth": "client-credentials",
+        "TokenUrl": "https://auth.example.com/realms/app/protocol/openid-connect/token",
+        "ClientId": "app-admin",
+        "ClientSecret": "<secret>"
+      },
+      "quickbooks": {
+        "BaseUrl": "https://quickbooks.api.intuit.com/v3",
+        "Auth": "oauth2",
+        "TokenUrl": "https://oauth.platform.intuit.com/oauth2/v1/tokens/bearer",
+        "ClientId": "<client id>",
+        "ClientSecret": "<secret>"
+      },
+      "stripe": {
+        "BaseUrl": "https://api.stripe.com",
+        "Auth": "platform-bearer",
+        "ApiKey": "<platform key>",
+        "AccountHeader": "Stripe-Account"
+      },
+      "dns": {
+        "BaseUrl": "https://cloudflare-dns.com",
+        "Auth": "none"
+      }
+    }
+  }
+}
+```
+
+| Key | Required | Default | Meaning |
+| --- | --- | --- | --- |
+| `Cdc:Http:ResultFunction` | yes | none | Schema-qualified PostgreSQL function called with `(payload jsonb, status int, headers jsonb, body text)` on every final outcome. |
+| `Cdc:Http:AggregatePrefix` | no | `http.` | `aggregate` prefix routing rows here. Blank stops startup. |
+| `Cdc:Http:TimeoutSeconds` | no | `30` | Timeout in seconds (`1` to `300`) for each HTTP and token call. Timeouts retry as transient with status `0`. |
+| `Cdc:Http:AllowedHosts` | no | any public host | Comma list or array of host patterns (`hooks.example.com`, `*.example.com`) allowed for absolute `url` requests. |
+| `Cdc:Http:AllowPrivateNetworks` | no | `false` | When `true`, allows loopback, private, link-local, and carrier-grade NAT targets for absolute `url` requests. Plain `http` stays refused outside Development (`an absolute 'url' must use https`). |
+| `Connectors:ConnectionsTable` | for `connection_id` | none | Table holding per-connection credentials (`Cdc:Http:ConnectionsTable` is read as a fallback). |
+| `Connectors:Providers:<name>:BaseUrl` | to send | none | `https` base URL (or loopback `http`) rooting provider calls so `path` values can't escape it. Connect-only providers may omit it. |
+| `Connectors:Providers:<name>:Auth` | no | `none` | Auth mode: `oauth2`, `platform-bearer`, `client-credentials`, `credentials`, or `none`. |
+| `...:TokenUrl` / `...:TokenPath` | by mode | none | Absolute URL or path under `BaseUrl` for OAuth token calls. |
+| `...:ClientId`, `...:ClientSecret` | by mode | none | Operator OAuth client credentials (never logged); also read under the provider's `OAuth` subsection with `TokenUrl`. |
+| `...:ClientAuth` | no | `body` | Token endpoint client auth: `body` (form fields) or `basic` (HTTP Basic); also read under `OAuth`. |
+| `...:ApiKey` (or `...:PlatformKey`) | `platform-bearer` | none | Operator API key sent as a bearer token (never logged). |
+| `...:AccountHeader` | no | none | Header carrying the connection's `external_account_id` under `platform-bearer` (such as `Stripe-Account`). |
+| `...:TenantHeader` | no | none | Header carrying the connection's `external_account_id` under any mode (such as `Xero-tenant-id`). |
+
+Missing required fields for a provider's auth mode stop startup and name the key without printing secrets. Pass provider secrets through environment variables such as `Connectors__Providers__stripe__ApiKey`.
+
+#### The tracking table and result function
+
+Create `provider_requests` and insert its pending row before queueing an outbox request so your result function has a row to update:
+
+```sql
+CREATE TABLE provider_requests (
+    id           UUID        PRIMARY KEY,
+    status       TEXT        NOT NULL,
+    http_status  INT         NULL,
+    response     TEXT        NULL,
+    completed_at TIMESTAMPTZ NULL
+);
+
+INSERT INTO provider_requests (id, status)
+VALUES ('0d6f4b90-8c1e-4e7a-9b2a-3f6d8e1c4a01', 'pending');
+```
+
+`ResultFunction` runs on the dispatcher's connection as the system (no user context or row policies) with `bifrost.tenant` set to the row's `tenant` (read via `current_setting('bifrost.tenant', true)`). It receives `payload`, HTTP `status`, response `headers` (lowercase-keyed JSON object), and `body` text truncated at 1 MiB.
+
+Because the function call and outbox stamp commit in one transaction, an exception inside the function rolls both back and resends the HTTP request; pass an idempotency key derived from `request_id` to providers that support one. An `UPDATE` that matches no row raises nothing, so the function finishes cleanly, the outbox row is stamped, and the provider's answer is lost.
+
+Qualify `status` with the function name (`http_result.status`) when your target table also has a `status` column so PostgreSQL doesn't fail with an ambiguous column reference:
+
+```sql
+CREATE FUNCTION public.http_result(payload jsonb, status int, headers jsonb, body text)
+RETURNS void LANGUAGE plpgsql AS $$
+BEGIN
+  UPDATE provider_requests
+     SET http_status = http_result.status,
+         response = body,
+         completed_at = now(),
+         status = CASE WHEN http_result.status BETWEEN 200 AND 299 THEN 'done' ELSE 'failed' END
+   WHERE id = (payload->>'request_id')::uuid;
+  PERFORM pg_notify('bifrost_await', 'provider_requests:' || (payload->>'request_id'));
+END $$;
+```
+
+#### The request row
+
+Queue the outbound call by inserting into `public.__outbox` with `aggregate` set to the prefix plus an operation label (such as `http.quickbooks.upsert_invoice`), which appears in host logs. The connection row that `connection_id` names must already exist in `Connectors:ConnectionsTable` with its `provider` and credentials (see [The connections table](#the-connections-table) below). On PostgreSQL's `payload JSONB` column, insert `jsonb_build_object(...)` directly without casting to `text`:
+
+```sql
+INSERT INTO public.__outbox (aggregate, op, payload, tenant)
+VALUES (
+  'http.quickbooks.upsert_invoice',
+  'insert',
+  jsonb_build_object(
+    'request_id', '0d6f4b90-8c1e-4e7a-9b2a-3f6d8e1c4a01',
+    'connection_id', 'c1a29f40-3b7d-4a5e-8e1c-7d2f9a0b6c12',
+    'request', jsonb_build_object(
+      'method', 'POST',
+      'path', 'company/123/invoice',
+      'query', jsonb_build_object('minorversion', '70'),
+      'headers', jsonb_build_object('Accept', 'application/json'),
+      'body', jsonb_build_object('Line', '[]'::jsonb),
+      'body_format', 'json'
+    )
+  ),
+  'acct-7'
+);
+```
+
+| Field | Meaning |
+| --- | --- |
+| `connection_id` | Row in `Connectors:ConnectionsTable` for `provider` and credentials. Resolves `BaseUrl` + `path` and refuses an absolute `url`. |
+| `provider` | Installation-level provider with no connection row (`BaseUrl` + `path`, config credentials only). Refuses an absolute `url`. |
+| neither | Absolute `https` `request.url` (loopback `http` is allowed in Development) matching `AllowedHosts` when set. DNS results in loopback, private, link-local, or carrier-grade NAT ranges are blocked at connect time unless `AllowPrivateNetworks` is `true`. |
+| `request.method` | HTTP method to send; defaults to `GET`. |
+| `request.path` | Relative path under `BaseUrl` (a leading `/` stays under it). Sequences such as `..`, `//`, schemes, and backslashes are refused. |
+| `request.query` | String or string-array entries URL-encoded onto the query string. |
+| `request.headers` | Extra request headers. Hop-by-hop headers (`Host`, `Content-Length`, `Transfer-Encoding`, `Connection`, and similar) are refused, along with `Authorization` and the provider's account or tenant header when authenticated. `Content-Type` sets the media type. |
+| `request.body`, `request.body_format` | Request body and format: `json` (default when `body` is present), `form` (URL-encoded object), `xml` (string), or `none`. |
+| `sign` | `{scheme: "hmac-sha256", header, secret, timestamp}` signing the exact body bytes. With `timestamp` (the default), the header is `t=<unix seconds>,v1=<hex>` over `"<t>.<body>"` (matching inbound hooks' `timestamped-hmac-sha256`); without it, the header is the hex HMAC of the body alone. |
+
+If a row fails pre-send validation (missing `request`, unknown provider, or refused path, URL, or header), BifrostQL never sends it and calls `ResultFunction` with status `0` and `{"error":"request_refused","reason":"..."}`.
+
+#### Authentication modes
+
+| `Auth` | What the request carries |
+| --- | --- |
+| `oauth2` | The request sends `Authorization: Bearer <access_token>` from the connection row. Within 30 seconds of `token_expires_at` or on `401`, BifrostQL refreshes once at `TokenUrl` with the row's `refresh_token` and provider client, writes back the new tokens (encrypted if configured), and retries. The update checks that `refresh_token` still matches; if a disconnect, reconnect, or concurrent refresh changed the row meanwhile, BifrostQL discards the stale token and uses the current token or skips sending (`401` after disconnect). A `401` after refresh or a refused refresh is final and goes to `ResultFunction` as `401`. |
+| `platform-bearer` | The request sends `Authorization: Bearer <ApiKey>` plus `AccountHeader: <external_account_id>` from the connection row. |
+| `client-credentials` | BifrostQL fetches a token from `TokenUrl` or `TokenPath` using the connection's `api_key`/`api_secret` (or the provider's `ClientId`/`ClientSecret` with no connection). The token stays cached per credential pair until 30 seconds before expiry; a `401` clears the cache and retries once, and changing or clearing connection credentials invalidates the cache. |
+| `credentials` | The request sends `Authorization: Bearer <api_key>` from the connection row. |
+| `none` | BifrostQL sends no authentication headers. |
+
+#### The connections table
+
+`Connectors:ConnectionsTable` needs an `id` primary key plus the credential columns your providers use: `provider` (matching a `Connectors:Providers` key), `access_token`, `refresh_token`, `token_expires_at`, `external_account_id`, `api_key`, and `api_secret`. BifrostQL reads and updates these rows as the system outside GraphQL. Columns with [field encryption](/BifrostQL/guides/field-encryption/) (`encrypt: aes-256-gcm; key-ref: ...`) decrypt on read and re-encrypt on write so refreshed tokens stay encrypted. Set `visibility: hidden` on the connection's secret columns to close them to API callers only; the connector still reads them.
+
+#### Outcomes
+
+| Outcome | What happens |
+| --- | --- |
+| 2xx | The outcome is final: BifrostQL calls `ResultFunction` and stamps `dispatched_at` in one transaction. |
+| 408, 429, 5xx, timeout, or network failure (status `0`) | The failure is transient: BifrostQL retries with backoff, honoring `Retry-After` up to `Cdc:Delivery:MaxBackoff`. Once retries run out, it calls `ResultFunction` with that status and dead-letters the row in one transaction. |
+| Any other status (redirects aren't followed) | The outcome is final right away: BifrostQL calls `ResultFunction` with the status and stamps `dispatched_at` rather than dead-lettering, since your function handled it. |
+
+Host logs record the event id, provider, operation, and HTTP status, never credentials, header values, query strings, or bodies.
+
+### Custom `IEventSink`
+
+To deliver to another transport (such as Kafka or SQS), implement `IEventSink` (`DeliverAsync(JsonObject envelope, string idempotencyKey, CancellationToken cancellationToken)` returning `EventDeliveryResult.Delivered`, `TransientFailure`, or `PermanentFailure`) and register your singleton before `AddBifrostQL`. Because built-in sinks use `TryAddSingleton`, your registration replaces them while keeping the dispatcher and `Cdc:Delivery` settings intact:
+
+```csharp
+builder.Services.AddSingleton<IEventSink, CustomEventSink>();
+builder.Services.AddBifrostQL(options => options.BindStandardConfig(builder.Configuration));
+```
+
+## Diagnosing and replaying failed deliveries
+
+Inspect `__outbox` alongside the host logs to separate configuration, capture, and delivery issues:
+
+- **Every request answers a configuration error**: An invalid metadata rule doesn't stop the host at startup. Every GraphQL request to that endpoint answers HTTP 200 with `{"errors":[{"message":"The server's BifrostQL configuration is invalid; an operator must correct it. The server log names the problem."}]}`, and the host log names the broken rule (such as an `outbox-table` that names a table that doesn't exist, or a typo in `emit-events`; having no `outbox-table` at all is a normal host). One common cause is a missing, blank, or comma-only `webhook-secret` when `outbox-table` is set, `Cdc:WebhookUrl` is the active sink, and the endpoint is the first one by path (the only endpoint the dispatcher drains). The log then says `:root [webhook-secret]: no secret is set, but 'Cdc:WebhookUrl' sends the outbox's events to a webhook, and a delivery is never sent unsigned. Set the secret the receiver checks signatures with.` (`bifrost config-validate` doesn't catch this because `Cdc:WebhookUrl` is a host setting.) By contrast, an invalid `Cdc:*` or `Connectors` setting stops startup and names the bad key.
+- **No row written to `__outbox`**: The mutation affected zero rows, the operation isn't in `emit-events` (including soft deletes when only `delete` is listed), the metadata schema doesn't match the database schema (such as `dbo.` on SQLite), or the SQL write bypassed BifrostQL.
+- **Rows stay pending (`dispatched_at IS NULL`, `attempts = 0`, `dead = 0`)**: Look in the host log for the missing-sink warning (none of `Cdc:WebhookUrl`, `Cdc:NatsUrl`, `Cdc:Postmark`, or `Cdc:Http` is configured) or `supports a single endpoint` (multi-database host where the table lives on a secondary endpoint). If you extended `__outbox` for [deferred change sets](/BifrostQL/guides/deferred-effects/), check whether `state` is `pending_hold` (that `state` column exists only when deferred change sets are configured).
+- **`attempts` climbing with `dispatched_at IS NULL`**: The sink is returning transient failures. Check the host log for non-2xx status codes, Postmark status and error codes, or exception type names (payloads and secrets are never logged).
+- **`dead = 1` (`dead = true` on PostgreSQL)**: The row used up its retry budget (see [When a row is given up on](#when-a-row-is-given-up-on)), or the sink returned `PermanentFailure` on attempt `1` (such as a Postmark inactive recipient or missing template). Host logs record `aggregate`, `op`, `attempts` (or the refusal), and `id`, such as `CDC event dead-lettered after 3 attempts: aggregate=dbo.orders op=update id=3.`
+
+Query dead rows and pending backlog directly (use `dead = true` and `dead = false` on PostgreSQL):
+
+```sql
+-- Dead-lettered rows
+SELECT id, aggregate, op, attempts, created_at
+FROM dbo.__outbox
+WHERE dead = 1
+ORDER BY id;
+
+-- Pending backlog
+SELECT COUNT(*) AS pending_count
+FROM dbo.__outbox
+WHERE dispatched_at IS NULL AND dead = 0;
+```
+
+### Sink health check
+
+To monitor CDC delivery, register the built-in health check (or read `CdcSinkHealth.Statuses`):
+
+```csharp
+builder.Services.AddHealthChecks().AddBifrostCdcSinks();
+app.MapHealthChecks("/health");
+```
+
+Without a custom response writer, `/health` answers one word (`Healthy`, `Degraded`, or `Unhealthy`), with HTTP 200 for `Healthy` or `Degraded` and HTTP 503 for `Unhealthy`. The sink name, status or error code, description (`"No CDC sink is failing."` when healthy), and `NextAttemptAt` (null when each event carries its own retry time) live in the health check's data and in `CdcSinkHealth.Statuses`, never secrets or recipient addresses.
+
+The check covers `webhook`, `nats`, and `postmark`, and doesn't cover the HTTP connector or a custom `IEventSink`:
+
+- **`webhook` and `nats`**: They report `Degraded` from a failed delivery until the next success, and `Healthy` when nothing has failed or nothing has been sent yet. Because NATS connects on its first event, a bad `Cdc:NatsUrl` shows up only then.
+- **`postmark`**: It reports `Unhealthy` while paused on a configuration error, `Degraded` while backing off, and `Healthy` otherwise.
+
+### Replaying dead-lettered rows
+
+After fixing the receiver or sink configuration, replay dead rows through `OutboxRequeue` (registered by `AddBifrostQL`) or directly in SQL.
+
+`OutboxRequeue.RequeueAsync` clears `dead`, resets `attempts` to `0`, clears any host claim on undelivered dead rows, and wakes the dispatcher in the same host right away on every database (even while another event is backing off). A dispatcher in another host picks those rows up at its next poll (or through PostgreSQL's `outbox-wake-channel`), and rows requeued in SQL go at the next poll.
+
+Filter with `OutboxRequeueFilter` using `Ids`, `AggregatePrefix`, and `CreatedSince` (every supplied criterion must match), or pass an empty filter to requeue every dead row. Expose it behind an admin-only route in your host (this endpoint is your own code, not built in):
+
+```csharp
+// Before builder.Build()
+builder.Services.AddAuthorization(o =>
+    o.AddPolicy("admin", policy => policy.RequireRole("admin")));
+
+// After app.UseBifrostQL() and before your own routes
+app.UseAuthorization();
+
+app.MapPost("/admin/outbox/requeue", async (OutboxRequeue requeue, string? prefix, CancellationToken ct) =>
+        Results.Ok(new { requeued = await requeue.RequeueAsync(
+            new OutboxRequeueFilter { AggregatePrefix = prefix }, ct) }))
+    .RequireAuthorization("admin");
+```
+
+Register the `admin` policy with `AddAuthorization` before `Build()` and call `app.UseAuthorization()` after `app.UseBifrostQL()` and before your own routes. Without both, the route answers 500 or 401, even for a signed-in admin.
+
+You can also requeue dead rows in SQL (use `dead = false` and `dead = true` on PostgreSQL; with several hosts, also clear `claimed_by = NULL, claimed_until = NULL`):
+
+```sql
+UPDATE dbo.__outbox
+SET dead = 0, attempts = 0
+WHERE dead = 1 AND dispatched_at IS NULL;
+```
+
+Two details matter when you replay:
+
+- **Ordering**: A dead-lettered row doesn't block later events of the same row, so a replayed event can arrive after newer events for that row.
+- **Retry budget**: A replayed row starts `attempts` at `0` again, while its age still counts from the original `created_at`. A row older than `RetryFor` gets the floor of 10 tries and no new 72 hours.
+
+### Pruning dispatched rows
+
+The dispatcher never deletes rows from `__outbox`. You can prune old rows with a `ttl: 7d after dispatched_at` rule on the outbox (see [Data Retention](/BifrostQL/guides/retention/)), or delete dispatched rows on a schedule yourself. Target `dispatched_at` so events that are still waiting or dead stay intact; `created_at` would remove them too. The query below uses SQL Server syntax; use your engine's schema prefix on the table name and swap the date expression for `now() - interval '7 days'` on PostgreSQL, `NOW() - INTERVAL 7 DAY` on MySQL, or `datetime('now', '-7 days')` on SQLite:
+
+```sql
+DELETE FROM dbo.__outbox
+WHERE dispatched_at IS NOT NULL
+  AND dispatched_at < DATEADD(day, -7, SYSUTCDATETIME());
+```
+
+## Related
+
+- [Change Data Capture & Outbound Events](/BifrostQL/concepts/cdc-outbound-events/): architecture, four-engine DDL, multi-host leasing, and delivery guarantees.
+- [Recording Row Change History](/BifrostQL/guides/change-history/): in-database before-and-after audit trails.
+- [Deferred and Reversible Change Sets](/BifrostQL/guides/deferred-effects/): holding CDC events for an undo window or approval.
+- [Row and Column Authorization Policies](/BifrostQL/guides/authorization/): controlling who may read an outbox you open.
+- [BifrostQL Modules: Tenancy, Soft Delete & Audit Columns](/BifrostQL/guides/modules/#tenant-isolation): mapping tenant claims into user context.
+- [Field Encryption](/BifrostQL/guides/field-encryption/): encrypting OAuth tokens and API keys in `Connectors:ConnectionsTable`.

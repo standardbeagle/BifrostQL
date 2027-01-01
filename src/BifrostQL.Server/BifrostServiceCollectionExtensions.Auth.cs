@@ -13,7 +13,9 @@ namespace BifrostQL.Server
         /// <see cref="IDbConnFactory"/> built from <paramref name="connectionString"/> — the
         /// database credentials never reach the client. Adds cookie authentication and the
         /// <see cref="BifrostQL.Server.Auth.LocalUserStore"/>; pair with
-        /// <c>UseBifrostLocalAuth()</c> to map the login/logout endpoints.
+        /// <c>UseBifrostLocalAuth()</c> to map the login/logout endpoints. The app-user table is not
+        /// served by any endpoint until a metadata rule names it
+        /// (<see cref="BifrostQL.Server.Auth.LocalAuthOptions.UserTable"/>).
         /// </summary>
         /// <param name="services">The service collection.</param>
         /// <param name="connectionString">
@@ -51,6 +53,7 @@ namespace BifrostQL.Server
                 new BifrostQL.Server.Auth.LocalAuthStateProvisioner(
                     sp.GetRequiredService<BifrostQL.Server.Auth.ILocalAuthStateStore>(),
                     sp.GetRequiredService<BifrostQL.Server.Auth.LocalMfaService>()));
+            services.AddHostedService<BifrostQL.Server.Auth.SignInTableNotice>();
             // TOTP secrets are sealed by the field-encryption seam: the host's IRootKeyProvider and
             // IDataEncryptionKeyStore, under LocalAuthOptions.MfaKeyRef. Missing ones fail the start.
             BifrostServiceRegistrar.AddEnvelopeKeyManager(services);
@@ -94,6 +97,18 @@ namespace BifrostQL.Server
 
             return services;
         }
+
+        /// <summary>
+        /// The tables <see cref="AddBifrostLocalAuth"/> signs users in from, read from the collection
+        /// when an endpoint loads its model: by then registration is over, so the order of the calls
+        /// does not matter.
+        /// </summary>
+        internal static IReadOnlyList<SignInTable> SignInTablesOf(IServiceCollection services)
+            => services.Where(d => !d.IsKeyedService)
+                .Select(d => d.ImplementationInstance)
+                .OfType<BifrostQL.Server.Auth.LocalAuthOptions>()
+                .Select(o => new SignInTable(o.UserTable, o.PasswordHashColumn, o.RolesColumn))
+                .ToList();
 
         /// <summary>
         /// Registers OIDC claim mappers so authenticated Microsoft 365 and Google principals

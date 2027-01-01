@@ -44,10 +44,13 @@ public sealed class MutationTransformResult
     /// so a policy-denied WRITE surfaces the SAME status as the read-side deny
     /// (the single-funnel-needs-condition-tagging lesson). A value the column's type
     /// cannot hold sets <see cref="BifrostQL.Core.Resolvers.BifrostExecutionError.InvalidValueCode"/>,
-    /// the code the database's own refusal maps to. Other validation, enum,
-    /// concurrency and state-machine rejections leave it null so they stay a
-    /// generic fault — an access-denied code must never be blanket-stamped over a
-    /// non-authorization error (that would mask a genuine INTERNAL).
+    /// the code the database's own refusal maps to, as does a name outside an enum and a
+    /// concurrency token that is missing or unreadable. A state transition the row's stored state
+    /// or the caller's grants do not permit sets
+    /// <see cref="BifrostQL.Core.Resolvers.BifrostExecutionError.ValidationFailedCode"/>. A declared
+    /// validation rule leaves it null (a published contract: <c>@bifrostql/react</c>'s
+    /// <c>validationCode</c> answers the same), and so does a fault of the model or the host —
+    /// a caller's code must never be blanket-stamped over one (that would mask a genuine INTERNAL).
     /// </summary>
     public string? ErrorCode { get; init; }
 

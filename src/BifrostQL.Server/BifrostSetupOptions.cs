@@ -383,13 +383,15 @@ namespace BifrostQL.Server
                 configMetadataRules,
                 metadataSources,
                 profileRegistry,
-                _operations));
+                _operations,
+                BifrostServiceCollectionExtensions.SignInTablesOf(services)));
 
             services.AddSingleton(this);
             services.AddSingleton(extensionsLoader);
             var userContextFunctions = new UserContextFunctionDeclarations();
             userContextFunctions.Add(endpointPath, configMetadataRules, metadataSources);
             services.AddSingleton(userContextFunctions);
+            services.AddSingleton(new BifrostQL.Server.Auth.EndpointMetadata(endpointPath, configMetadataRules, metadataSources));
             var linkReads = new LinkReadDeclarations(extensionsLoader, profileRegistry);
             linkReads.Add(endpointPath, configMetadataRules, metadataSources);
             services.AddSingleton(linkReads);

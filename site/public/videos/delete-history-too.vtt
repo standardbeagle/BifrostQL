@@ -1,113 +1,125 @@
 WEBVTT
 
-00:00:00.012 --> 00:00:02.358
-Here's the customers list for Dana's shop.
+00:00:00.005 --> 00:00:01.293
+This outdoor shop keeps
 
-00:00:02.358 --> 00:00:04.537
-Because Dev Rao asked, she deletes him.
+00:00:01.293 --> 00:00:02.805
+its products in SQL Server.
 
-00:00:04.537 --> 00:00:05.543
-He's off the list,
+00:00:02.805 --> 00:00:04.317
+Dana's about to delete two,
 
-00:00:05.843 --> 00:00:07.518
-but two of his email addresses
+00:00:04.617 --> 00:00:06.107
+and neither really goes away.
 
-00:00:07.518 --> 00:00:08.970
-are still in the database.
+00:00:06.624 --> 00:00:08.518
+The Winter tent never launched,
 
-00:00:09.981 --> 00:00:12.738
-In SQL Server, his row is only marked deleted.
+00:00:08.518 --> 00:00:11.144
+and they've stopped selling the Camp stove.
 
-00:00:12.738 --> 00:00:15.255
-He changed his email once, so history kept
+00:00:11.144 --> 00:00:13.282
+She deletes both through BifrostQL,
 
-00:00:15.255 --> 00:00:17.892
-both addresses: the old one and the new one.
+00:00:13.282 --> 00:00:15.603
+a .NET library serving SQL as GraphQL.
 
-00:00:20.289 --> 00:00:23.254
-BifrostQL is a .NET library that serves SQL
+00:00:15.853 --> 00:00:17.744
+Only the Trail tent and the Headlamp
 
-00:00:23.254 --> 00:00:26.563
-Server as a GraphQL API and writes that history.
+00:00:17.744 --> 00:00:18.899
+are still on the list.
 
-00:00:26.763 --> 00:00:28.898
-In appsettings.json, "retain:
+00:00:19.867 --> 00:00:21.137
+In SQL Server,
 
-00:00:28.898 --> 00:00:32.138
-30d" on customers means a row marked deleted
+00:00:21.437 --> 00:00:24.018
+the tent's still there with a delete date.
 
-00:00:32.138 --> 00:00:35.672
-and its old history values can go after 30 days.
+00:00:24.018 --> 00:00:25.616
+History keeps both prices:
 
-00:00:36.997 --> 00:00:39.109
-Cleanup runs at startup and hourly.
+00:00:25.616 --> 00:00:28.198
+she'd planned 310, then changed it to 289.
 
-00:00:39.109 --> 00:00:40.678
-Nothing's 30 days old yet,
+00:00:28.198 --> 00:00:30.717
+That's handy if the delete was a mistake,
 
-00:00:40.678 --> 00:00:42.307
-so it logs one table swept,
+00:00:30.717 --> 00:00:32.254
+but the shop doesn't want
 
-00:00:42.557 --> 00:00:43.978
-zero rows purged.
+00:00:32.254 --> 00:00:34.282
+dropped ideas and prices forever.
 
-00:00:44.951 --> 00:00:47.717
-In SQL, we backdate the deletes 31 days
+00:00:36.347 --> 00:00:38.423
+So appsettings.json gets
 
-00:00:47.717 --> 00:00:50.413
-for Dev and Ada, deleted the same day,
+00:00:38.423 --> 00:00:40.845
+one retain rule on products:
 
-00:00:50.413 --> 00:00:52.966
-and restart. It logs one row purged,
+00:00:41.145 --> 00:00:43.486
+30 days after a delete, the row can go,
 
-00:00:53.266 --> 00:00:55.572
-one row failed. What's left of Dev
+00:00:43.486 --> 00:00:45.526
+along with its old history values.
 
-00:00:55.572 --> 00:00:58.693
-is one history row with his I.D. and the time.
+00:00:46.801 --> 00:00:49.155
+Cleanup runs at startup, then every hour.
 
-00:01:00.175 --> 00:01:01.656
-Ada Park stayed because her
+00:00:49.155 --> 00:00:50.590
+Nothing's old enough yet,
 
-00:01:01.656 --> 00:01:03.083
-orders still point at her.
+00:00:50.890 --> 00:00:52.973
+so it logs zero rows purged.
 
-00:01:03.083 --> 00:01:04.893
-SQL Server's foreign key refuses,
+00:00:53.932 --> 00:00:56.021
+Instead of waiting, we backdate
 
-00:01:05.193 --> 00:01:08.135
-and BifrostQL won't quietly delete those orders.
+00:00:56.021 --> 00:00:58.244
+both deletes 31 days and restart.
 
-00:01:09.121 --> 00:01:10.613
-Petra may delete for good.
+00:00:58.594 --> 00:01:00.552
+One row purged, one failed.
 
-00:01:10.613 --> 00:01:12.278
-She removes Ada's order lines
+00:01:00.552 --> 00:01:03.235
+For the tent, history keeps one line:
 
-00:01:12.278 --> 00:01:14.115
-and orders through the same API.
+00:01:03.235 --> 00:01:06.354
+that product number 4 was erased, and when,
 
-00:01:14.115 --> 00:01:15.952
-On the next start, Ada goes too:
+00:01:06.604 --> 00:01:08.315
+no name, no price.
 
-00:01:16.252 --> 00:01:18.637
-one row purged, zero rows failed.
+00:01:09.783 --> 00:01:11.136
+The Camp stove failed.
 
-00:01:19.645 --> 00:01:21.299
-The shop also keeps a sessions
+00:01:11.136 --> 00:01:12.980
+Three order lines point at it,
 
-00:01:21.299 --> 00:01:23.283
-table with emails. No rule names it,
+00:01:13.230 --> 00:01:15.546
+so SQL Server's foreign key refuses.
 
-00:01:23.583 --> 00:01:26.525
-so ada@example.com is still sitting there.
+00:01:15.546 --> 00:01:17.863
+Cleanup tries it again on every run,
 
-00:01:27.023 --> 00:01:29.222
-A table is cleaned only if it has a rule,
+00:01:17.863 --> 00:01:19.665
+so nothing's lost or forced.
 
-00:01:29.522 --> 00:01:31.128
+00:01:19.665 --> 00:01:22.174
+It stays hidden, and orders stay whole.
+
+00:01:23.132 --> 00:01:25.934
+A note in price_notes still has both prices.
+
+00:01:25.934 --> 00:01:28.036
+A rule covers only its own table,
+
+00:01:28.286 --> 00:01:29.776
 and backups aren't touched.
 
-00:01:31.683 --> 00:01:34.950
-All that's left of Dev is an I.D. and a date.
+00:01:30.350 --> 00:01:32.096
+The Winter tent and its history
+
+00:01:32.096 --> 00:01:33.954
+values are gone. The orders stay.
 

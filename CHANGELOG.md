@@ -145,19 +145,6 @@ apply each breaking or behaviour-change step on the way.
 
 ### Fixed
 
-- **An LDAP session over TLS ends cleanly.** When a client dropped a StartTLS connection, or the sign-in time ran out on
-  one, the server logged an unhandled `TaskCanceledException`. An LDAPS client that stopped reading kept its connection
-  slot after `WriteTimeout` had ended the session. LDAPS now also sends the TLS close message (close_notify).
-
-- **A stored time without a zone is published as UTC, whatever zone the host runs in.** On a host outside UTC, LDAP
-  published a `datetime2` of 09:00 in Chicago as `20260301150000Z`, though a filter on `20260301090000Z` found it. Four
-  places read such a value as the host's local time and now read it as UTC, as every filter does:
-  - LDAP attributes. A `datetimeoffset`, a `date` and a time the driver returns as text (PostgreSQL, SQLite) are now
-    published as `yyyyMMddHHmmssZ` too, and a filter matches the time that was published.
-  - A feed's title, link and body text, and the item id of a table whose primary key holds a time. On a host outside
-    UTC those ids change once, so a reader shows the items of such a table again.
-  - `LastModified` in S3 listings and copy results, and the S3 date conditions.
-  - A PostgreSQL-wire `date` or `timestamp` parameter sent as text with a zone: the zone is ignored, as PostgreSQL does.
 - **gRPC write requests keep their field numbers when a column is added or dropped.** With a checked-in manifest, the
   fields of `Insert<Table>Request` and `Update<Table>Request` follow the numbers of `<Table>Row`, and a dropped column's
   number stays unused. A table that never lost a column keeps the numbers it had. A table whose manifest already
@@ -187,6 +174,20 @@ apply each breaking or behaviour-change step on the way.
   durations. A batch or a nested save is one request, not one per row. A write that matched no row, or was queued for
   approval, is a success. A replayed operation id is not counted. The public class `EngineMetricsMutationObserver`
   is removed; `AddBifrostPrometheus` is all a host needs.
+- **An LDAP session over TLS ends cleanly.** When a client dropped a StartTLS connection, or the sign-in time ran out on
+  one, the server logged an unhandled `TaskCanceledException`. An LDAPS client that stopped reading kept its connection
+  slot after `WriteTimeout` had ended the session. LDAPS now also sends the TLS close message (close_notify).
+
+- **A stored time without a zone is published as UTC, whatever zone the host runs in.** On a host outside UTC, LDAP
+  published a `datetime2` of 09:00 in Chicago as `20260301150000Z`, though a filter on `20260301090000Z` found it. Four
+  places read such a value as the host's local time and now read it as UTC, as every filter does:
+  - LDAP attributes. A `datetimeoffset`, a `date` and a time the driver returns as text (PostgreSQL, SQLite) are now
+    published as `yyyyMMddHHmmssZ` too, and a filter matches the time that was published.
+  - A feed's title, link and body text, and the item id of a table whose primary key holds a time. On a host outside
+    UTC those ids change once, so a reader shows the items of such a table again.
+  - `LastModified` in S3 listings and copy results, and the S3 date conditions.
+  - A PostgreSQL-wire `date` or `timestamp` parameter sent as text with a zone: the zone is ignored, as PostgreSQL does.
+
 - **Aggregates over a composite foreign key count only the row's own relations.** A declarative MCP include's
   `aggregate` joined on the first key column alone, so it summed and counted other rows' records. GraphQL `_agg`,
   which refused a composite key, now answers, joining on every column, and both now answer on a table whose primary

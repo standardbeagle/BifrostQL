@@ -57,6 +57,7 @@ import { useReportUnsavedWork } from "../lib/unsaved-work";
 import { useSchemaGeneration } from "../lib/schema-reload";
 import { rowCount } from "../lib/plural";
 import { IntegerInput } from "../lib/IntegerInput";
+import { useDesignStatus } from "../lib/design-status";
 
 /** The saved query currently open in the designer (id is stable across renames). */
 interface ActiveQuery {
@@ -132,10 +133,6 @@ export function QueryBuilderPane({
   const [active, setActive] = useState<ActiveQuery | null>(null);
   const [savedDefinition, setSavedDefinition] = useState<SavedQueryDefinition | null>(null);
   const [savedSnapshot, setSavedSnapshot] = useState<string | null>(null);
-  // A status line speaks for the design it was set on: "Saved "X"." beside the
-  // unsaved dot, after an edit, read as saved (R2-07). It is kept with the
-  // design's JSON and shown only while the design still matches.
-  const [statusEntry, setStatusEntry] = useState<{ text: string; design: string } | null>(null);
 
   const available = isBuilderBridgeAvailable();
   // In-app confirm/prompt (UI-040): these were window.confirm/window.prompt.
@@ -159,10 +156,7 @@ export function QueryBuilderPane({
     if (savedSnapshot === null) return state.tables.length > 0;
     return design !== savedSnapshot;
   }, [state, design, savedSnapshot]);
-  const status = statusEntry !== null && statusEntry.design === design ? statusEntry.text : null;
-  const setStatus = useCallback((text: string | null) => {
-    setStatusEntry(text === null ? null : { text, design: JSON.stringify(stateRef.current) });
-  }, []);
+  const [status, setStatus] = useDesignStatus<string>(state);
   useReportUnsavedWork("query builder design", dirty);
 
   // Degraded mode: the design on the canvas references something the database no
@@ -359,6 +353,26 @@ export function QueryBuilderPane({
     [schema, state]
   );
 
+  const onRemoveTable = useCallback(
+    (ref: string) => {
+      const next = removeTable(state, ref);
+      setState(next);
+      // An offer that names the removed table would join to nothing.
+      const names = (j: VisualJoin) => j.leftTable === ref || j.rightTable === ref;
+      setAmbiguous((offers) => offers.filter((j) => !names(j)));
+      setM2mPlans((plans) => plans.filter((plan) => !plan.joins.some(names)));
+      // An emptied canvas starts a new design: left attached to the saved query,
+      // Save would overwrite it with whatever is built next.
+      if (next.tables.length === 0 && active !== null) {
+        setActive(null);
+        setSavedDefinition(null);
+        setSavedSnapshot(null);
+        onActiveChange?.(null);
+      }
+    },
+    [state, active, onActiveChange],
+  );
+
   const onSetCriterion = useCallback(
     (ref: string, column: string, orIndex: number, operator: VisualFilterOperator, text: string) => {
       const clear = operator !== "_null" && text.trim() === "";
@@ -440,7 +454,7 @@ export function QueryBuilderPane({
             state={state}
             schema={schema}
             onToggleColumn={(ref, col) => setState((s) => toggleColumnShow(s, ref, col))}
-            onRemoveTable={(ref) => setState((s) => removeTable(s, ref))}
+            onRemoveTable={onRemoveTable}
           />
           {ambiguous.length > 0 && (
             <div style={styles.ambiguous} className="bifrost-controls" role="alert">

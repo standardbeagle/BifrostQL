@@ -166,6 +166,7 @@ namespace BifrostQL.Server.Test.Hooks
         [InlineData("{\"a\":\"x\\u0000y\"}", false)]
         [InlineData("{\"a\\u0000\":1}", false)]
         [InlineData("[\"\\ud800\"]", false)]
+        [InlineData("{\"\\ud800\":1}", false)]
         [InlineData("[\"\\udc00x\"]", false)]
         public void Fits_jsonb_refuses_what_postgres_refuses(string json, bool fits)
         {

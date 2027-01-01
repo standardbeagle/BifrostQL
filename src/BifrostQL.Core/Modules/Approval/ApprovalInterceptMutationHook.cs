@@ -7,6 +7,7 @@ using System.Text.Json.Serialization;
 using System.Threading.Tasks;
 using BifrostQL.Core.Auth;
 using BifrostQL.Core.Model;
+using BifrostQL.Core.Modules.History;
 using BifrostQL.Core.QueryModel;
 using BifrostQL.Core.Resolvers;
 
@@ -95,6 +96,11 @@ namespace BifrostQL.Core.Modules.Approval
             "changed since the request, or out of the requester's reach. Reject the change, or approve " +
             "it again once the row can be written.";
 
+        /// <summary>The answer to approving a purge whose row the retention rule would not purge now.</summary>
+        internal const string PurgeNotDueMessage =
+            "The retention rule does not purge this row now, so the change was not applied and is still pending. " +
+            "Reject the change.";
+
         internal static BifrostExecutionError ReplayWroteNoRow(string tableName)
             => BifrostErrorSink.Sanitized(
                 ReplayWroteNoRowMessage,
@@ -131,6 +137,13 @@ namespace BifrostQL.Core.Modules.Approval
         /// spells one as text: MySQL refuses the <c>Z</c> of a UTC time, and SQLite stores the text as it is.
         /// </summary>
         private const string TimeColumnsKey = "bifrost.approval.time-columns";
+
+        /// <summary>
+        /// Requester-context entry: the retention purge queued this delete
+        /// (<see cref="PendingChangeStore.ReadPendingPurgesAsync"/>). It grants nothing by itself:
+        /// <see cref="ApprovalDecisionService"/> asks the retention rule again.
+        /// </summary>
+        internal const string PurgeKey = "bifrost.approval.retention-purge";
 
         /// <summary>
         /// Called by a transformer whose output is not its own input (a raised token, an enum name turned
@@ -335,7 +348,7 @@ namespace BifrostQL.Core.Modules.Approval
 
         // A NaN or infinity is written as the string every other JSON door writes, which the replay reads
         // back (NonFiniteInputDecoder). The default options refuse to write one.
-        private static readonly JsonSerializerOptions PayloadJson = new()
+        internal static readonly JsonSerializerOptions PayloadJson = new()
         {
             NumberHandling = JsonNumberHandling.AllowNamedFloatingPointLiterals,
         };
@@ -363,6 +376,8 @@ namespace BifrostQL.Core.Modules.Approval
                 if (context.Table.GetMetadataValue(MetadataKeys.Concurrency.Token) is { } token && requested.ContainsKey(token.Trim()))
                     requester[TokenAsReadKey] = true;
             }
+            if (HistoryErasure.IsErasurePurge(context.UserContext))
+                requester[PurgeKey] = true;
             var times = payload.Where(p => p.Value is DateTime).Select(p => p.Key).ToArray();
             if (times.Length > 0)
                 requester[TimeColumnsKey] = times;

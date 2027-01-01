@@ -35,6 +35,7 @@ public abstract class HistoryTrailScopeTestBase : IAsyncLifetime
     /// <summary>The dialect's DDL for a table of the history contract plus <paramref name="extra"/> columns.</summary>
     protected abstract string HistoryDdl(string table, string extra = "");
     protected abstract string IdentityKey { get; }
+    protected virtual string EntryTime => "2026-01-01T00:00:00Z";
     /// <summary>A <c>region</c> column the database fills from the recorded image.</summary>
     protected abstract string RegionFromImage { get; }
 
@@ -43,7 +44,7 @@ public abstract class HistoryTrailScopeTestBase : IAsyncLifetime
         if (SkipReason is not null) return;
         await CreateAsync("trail scope");
         await ExecAsync($"CREATE TABLE orders (id {IdentityKey}, region VARCHAR(20) NULL, area INT NULL, status VARCHAR(40) NULL)");
-        await ExecAsync($"CREATE TABLE people (id {IdentityKey}, name VARCHAR(40) NULL, tax_id VARCHAR(400) NULL, tax_bidx VARCHAR(100) NULL, rate INT NULL, memo VARCHAR(40) NULL, deleted_at VARCHAR(40) NULL)");
+        await ExecAsync($"CREATE TABLE people (id {IdentityKey}, name VARCHAR(40) NULL, tax_id VARCHAR(400) NULL, tax_bidx VARCHAR(100) NULL, rate INT NULL, memo VARCHAR(40) NULL, deleted_at VARCHAR(40) NULL, {Quote("prämie")} INT NULL)");
         await ExecAsync(HistoryDdl("plain_trail"));
         await ExecAsync(HistoryDdl("scoped_trail", ", region VARCHAR(20) NULL, area INT NULL"));
         await ExecAsync(HistoryDdl("guarded_trail", ", " + RegionFromImage));
@@ -218,13 +219,13 @@ public abstract class HistoryTrailScopeTestBase : IAsyncLifetime
         var model = await PeopleAsync($"{SchemaName}.people.memo {{ visibility: hidden }}");
         await ExecAsync("INSERT INTO people (name, memo) VALUES ('ann', 'private')");
         await MutateAsync(model, """mutation { people(update: { id: 1, name: "anna" }) }""");
-        await ExecAsync(EntrySql("plain_trail", "people", """{"id":1,"name":"anna","memo":"private"}""", """["memo"]"""));
+        await ExecAsync(EntrySql("plain_trail", "people", """{"id":1,"name":"anna","memo":"private"}""", """["memo","name"]"""));
 
         var entries = await TrailAsync(model, "people", new Dictionary<string, object?>());
         entries.Should().HaveCount(2);
         entries.Should().OnlyContain(row => !row.GetRawText().Contains("memo") && !row.GetRawText().Contains("private"));
         Image(entries[0], "after")["name"].GetString().Should().Be("anna");
-        ChangedColumns(entries[1]).Should().BeEmpty();
+        ChangedColumns(entries[1]).Should().Equal("name");
     }
 
     [Theory]
@@ -284,6 +285,7 @@ public abstract class HistoryTrailScopeTestBase : IAsyncLifetime
     public async Task StoredImages_AreNoFilterOrSort_WhenAColumnIsWithheld(string argument)
     {
         if (SchemaName == "public") Assert.Skip("JSONB trail columns have no text filter.");
+        if (this is MySqlHistoryTrailScopeTests && argument.StartsWith("filter")) Assert.Skip("JSON trail columns have no text filter.");
         var withheld = await PeopleAsync(
             $"{SchemaName}.people.rate {{ read-requires: rates.view }}",
             $"{SchemaName}.people {{ policy-actions: read,create,update,delete }}");
@@ -296,7 +298,147 @@ public abstract class HistoryTrailScopeTestBase : IAsyncLifetime
         (await QueryAsync(await PeopleAsync(), query, new Dictionary<string, object?>())).Errors.Should().BeNullOrEmpty();
     }
 
+    [Fact]
+    public async Task AHiddenKeyColumn_IsLeftOutOfEntityId()
+    {
+        var model = await LoadAsync(
+            $"{SchemaName}.orders {{ history: enabled; history-table: {SchemaName}.plain_trail }}",
+            $"{SchemaName}.orders.id {{ visibility: hidden }}");
+        await MutateAsync(model, """mutation { orders(insert: { region: "west", status: "open" }) }""");
+
+        var entry = Rows(await QueryAsync(model, "{ ordersHistory { data { entity_id after } } }",
+            new Dictionary<string, object?>()), "ordersHistory").Single();
+        Json(entry.GetProperty("entity_id")).EnumerateObject().Should().BeEmpty();
+        Image(entry, "after").Should().ContainKey("region").And.NotContainKey("id");
+        Refused(await QueryAsync(model, "{ ordersHistory(sort: [entity_id_asc]) { data { id } } }", new Dictionary<string, object?>()));
+    }
+
+    // ---- a column guard the host registers ----
+
+    [Fact]
+    public async Task AHostColumnGuard_AnswersTheTrailAsTheRow()
+    {
+        _hostTransformers = new IFilterTransformer[] { new PayrollGuard("people", refused: "rate", masked: "memo") };
+        var model = await PeopleAsync();
+        await ExecAsync(EntrySql("plain_trail", "people", """{"id":1,"name":"ann","rate":125,"memo":"private"}""", """["name","rate","memo"]"""));
+
+        var caller = new Dictionary<string, object?>();
+        var entry = (await TrailAsync(model, "people", caller)).Single();
+        var after = Image(entry, "after");
+        after.Should().NotContainKey("rate");
+        after["memo"].ValueKind.Should().Be(JsonValueKind.Null);
+        after["name"].GetString().Should().Be("ann");
+        ChangedColumns(entry).Should().Equal("name");
+        Refused(await QueryAsync(model, "{ people { data { rate } } }", caller));
+        Refused(await QueryAsync(model, "{ peopleHistory(sort: [after_asc]) { data { id } } }", caller));
+
+        var payroll = (await TrailAsync(model, "people", Claim("roles", new[] { "payroll" }))).Single();
+        Image(payroll, "after")["rate"].GetInt32().Should().Be(125);
+        Image(payroll, "after")["memo"].GetString().Should().Be("private");
+        ChangedColumns(payroll).Should().Equal("name", "rate", "memo");
+    }
+
+    [Fact]
+    public async Task AHostColumnGuard_OnAKeyAndAScopeColumn_AnswersTheTrailAsTheRow()
+    {
+        _hostTransformers = new IFilterTransformer[] { new PayrollGuard("orders", refused: "id", masked: "region") };
+        var model = await OrdersAsync("auto-filter: region:region", "scoped_trail");
+        await MutateAsync(model, """mutation { orders(insert: { region: "west", status: "open" }) }""", Claim("roles", new[] { "payroll" }));
+
+        var caller = Claim("region", "west");
+        var entry = Rows(await QueryAsync(model, "{ ordersHistory { data { entity_id region after } } }", caller), "ordersHistory").Single();
+        Json(entry.GetProperty("entity_id")).EnumerateObject().Should().BeEmpty();
+        entry.GetProperty("region").ValueKind.Should().Be(JsonValueKind.Null);
+        entry.GetRawText().Should().NotContain("west");
+        Refused(await QueryAsync(model, "{ ordersHistory(sort: [entity_id_asc]) { data { id } } }", caller));
+        Refused(await QueryAsync(model, """{ ordersHistory(filter: { region: { _eq: "west" } }) { data { id } } }""", caller));
+    }
+
+    [Fact]
+    public async Task AHostColumnGuard_IsAskedUnderAHostsOwnTransformerService()
+    {
+        _hostTransformers = new IFilterTransformer[] { new PayrollGuard("people", refused: "rate", masked: "memo") };
+        _ownTransformerService = true;
+        var model = await PeopleAsync();
+        await ExecAsync(EntrySql("plain_trail", "people", """{"id":1,"name":"ann","rate":125}""", """["name","rate"]"""));
+
+        var caller = new Dictionary<string, object?>();
+        Refused(await QueryAsync(model, "{ people { data { rate } } }", caller));
+        var entry = (await TrailAsync(model, "people", caller)).Single();
+        Image(entry, "after").Should().ContainKey("name").And.NotContainKey("rate");
+        ChangedColumns(entry).Should().Equal("name");
+        Refused(await QueryAsync(model, "{ peopleHistory(sort: [after_asc]) { data { id } } }", caller));
+    }
+
+    // ---- an update of withheld columns only ----
+
+    [Fact]
+    public async Task AnUpdateOfWithheldColumnsOnly_IsNoEntry_AndTheBypassRoleReadsIt()
+    {
+        var model = await PeopleAsync(
+            $"{SchemaName}.people.rate {{ read-requires: rates.view }}",
+            $"{SchemaName}.people.prämie {{ read-requires: rates.view }}",
+            $"{SchemaName}.people {{ policy-actions: read,create,update,delete }}",
+            ":root { auto-filter-bypass-role: auditor }");
+        var bonus = model.GetTableFromDbName("people").ColumnLookup["prämie"].GraphQlName;
+        var writer = Claim("permissions", new[] { "rates.view" });
+        await MutateAsync(model, """mutation { people(insert: { name: "ann", rate: 1 }) }""", writer);
+        await MutateAsync(model, """mutation { people(update: { id: 1, rate: 2 }) }""", writer);
+        await MutateAsync(model, $"mutation {{ people(update: {{ id: 1, {bonus}: 5 }}) }}", writer);
+        await MutateAsync(model, $"mutation {{ people(update: {{ id: 1, rate: 3, {bonus}: 6 }}) }}", writer);
+        await MutateAsync(model, """mutation { people(update: { id: 1, name: "anna", rate: 4 }) }""", writer);
+        await ExecAsync(EntrySql("plain_trail", "people", """{"id":1,"name":"anna"}""", "[]"));
+        await ExecAsync(EntrySql("plain_trail", "people", """{"id":1,"former":"x"}""", """["former"]"""));
+
+        var member = Claim("roles", Array.Empty<string>());
+        var entries = await TrailAsync(model, "people", member);
+        entries.Select(Op).Should().Equal("insert", "update", "update", "update");
+        ChangedColumns(entries[1]).Should().Equal("name");
+        ChangedColumns(entries[2]).Should().BeEmpty("an entry that names no column withholds none");
+        ChangedColumns(entries[3]).Should().Equal("former");
+        (await TotalAsync(model, "people", member)).Should().Be(4);
+        Rows(await QueryAsync(model, "{ peopleHistory(sort: [id_asc], limit: 2) { data { id } } }", member), "peopleHistory")
+            .Should().HaveCount(2, "a page holds entries the caller reads");
+
+        (await TotalAsync(model, "people", writer)).Should().Be(7);
+        var auditor = await TrailAsync(model, "people", Claim("roles", new[] { "auditor" }));
+        auditor.Should().HaveCount(7);
+        ChangedColumns(auditor[1]).Should().BeEmpty();
+    }
+
     // ---- fixture ----
+
+    private IFilterTransformer[] _hostTransformers = Array.Empty<IFilterTransformer>();
+    private bool _ownTransformerService;
+
+    /// <summary>A host's own service around the shipped one, as a host that times queries registers it.</summary>
+    private sealed class OwnTransformerService(IQueryTransformerService inner) : IQueryTransformerService
+    {
+        public ValueTask PrepareAsync(IDbModel model, CancellationToken cancellationToken = default) => inner.PrepareAsync(model, cancellationToken);
+        public void ApplyTransformers(GqlObjectQuery query, IDbModel model, IDictionary<string, object?> userContext) =>
+            inner.ApplyTransformers(query, model, userContext);
+    }
+
+    /// <summary>Host code: one column refused and one masked for everyone but the payroll role.</summary>
+    private sealed class PayrollGuard(string table, string refused, string masked) : IFilterTransformer, IColumnReadGuard
+    {
+        public int Priority => 200;
+        public bool AppliesTo(IDbTable candidate, QueryTransformContext context) => false;
+        public TableFilter? GetAdditionalFilter(IDbTable candidate, QueryTransformContext context) => null;
+
+        public void AssertColumnsReadable(IDbTable candidate, IEnumerable<string> columns, QueryTransformContext context)
+        {
+            if (Guards(candidate, context) && columns.Contains(refused, StringComparer.OrdinalIgnoreCase))
+                throw new BifrostExecutionError("Not permitted.") { ErrorCode = BifrostExecutionError.AccessDeniedCode };
+        }
+
+        public IReadOnlySet<string> MaskedColumns(IDbTable candidate, IEnumerable<string> columns, QueryTransformContext context) =>
+            columns.Where(c => Guards(candidate, context) && string.Equals(c, masked, StringComparison.OrdinalIgnoreCase)).ToHashSet();
+
+        private bool Guards(IDbTable candidate, QueryTransformContext context) =>
+            candidate.DbName == table
+            && !(context.UserContext.TryGetValue("roles", out var roles) && roles is string[] held && held.Contains("payroll"));
+    }
 
     private string EncryptedTaxId =>
         $"{SchemaName}.people.tax_id {{ encrypt: aes-256-gcm; key-ref: config:pii; mask: last4; unmask-role: compliance; blind-index: tax_bidx }}";
@@ -315,7 +457,7 @@ public abstract class HistoryTrailScopeTestBase : IAsyncLifetime
 
     private string EntrySql(string trail, string table, string after, string changed) =>
         $"INSERT INTO {trail} (entity, entity_id, op, changed_at, {Quote("after")}, changed_columns) " +
-        $"VALUES ('{SchemaName}.{table}', '{{\"id\":1}}', 'update', '2026-01-01T00:00:00Z', '{after}', '{changed}')";
+        $"VALUES ('{SchemaName}.{table}', '{{\"id\":1}}', 'update', '{EntryTime}', '{after}', '{changed}')";
 
     private string Quote(string name) => Factory.Dialect.EscapeIdentifier(name);
 
@@ -343,14 +485,18 @@ public abstract class HistoryTrailScopeTestBase : IAsyncLifetime
         });
         services.AddSingleton(new BeforeCommitMutationHooks(new IBeforeCommitMutationHook[] { hook }));
         services.AddSingleton(new InTransactionMutationHooks(new IInTransactionMutationHook[] { hook }));
-        await using var provider = services.BuildServiceProvider();
-        var reads = new QueryTransformerService(new FilterTransformersWrap
+        var transformers = new FilterTransformersWrap
         {
             Transformers = new IFilterTransformer[]
             {
                 new TenantFilterTransformer(), new AutoFilterTransformer(), new PolicyFilterTransformer(), new SoftDeleteFilterTransformer(),
-            },
-        }, _keys);
+            }.Concat(_hostTransformers).ToArray(),
+        };
+        services.AddSingleton<IFilterTransformers>(transformers);
+        await using var provider = services.BuildServiceProvider();
+        IQueryTransformerService reads = new QueryTransformerService(transformers, _keys);
+        if (_ownTransformerService)
+            reads = new OwnTransformerService(reads);
         return await new DocumentExecuter().ExecuteAsync(options =>
         {
             options.Schema = schema;
@@ -478,5 +624,23 @@ public sealed class SqlServerHistoryTrailScopeTests() : ServerHistoryTrailScopeT
         CREATE TABLE {table} (id BIGINT IDENTITY(1,1) PRIMARY KEY, entity NVARCHAR(200) NOT NULL, entity_id NVARCHAR(400) NOT NULL,
             op NVARCHAR(20) NOT NULL, actor NVARCHAR(200) NULL, changed_at DATETIME2 NOT NULL, [before] NVARCHAR(MAX) NULL,
             [after] NVARCHAR(MAX) NULL, changed_columns NVARCHAR(MAX) NULL{extra})
+        """;
+}
+
+public sealed class MySqlHistoryTrailScopeTests() : ServerHistoryTrailScopeTestBase(TestEngine.MySql)
+{
+    protected override string SchemaName => SkipReason is null
+        ? new MySqlConnector.MySqlConnectionStringBuilder(ConnectionString).Database : "mysql";
+    protected override IDbConnFactory Factory => new BifrostQL.MySql.MySqlDbConnFactory(ConnectionString);
+    protected override string IdentityKey => "INT AUTO_INCREMENT PRIMARY KEY";
+    protected override string EntryTime => "2026-01-01 00:00:00";
+    protected override string RegionFromImage =>
+        "region VARCHAR(20) GENERATED ALWAYS AS (JSON_UNQUOTE(JSON_EXTRACT(COALESCE(`after`, `before`), '$.region'))) STORED";
+
+    protected override string HistoryDdl(string table, string extra = "") =>
+        $"""
+        CREATE TABLE {table} (id BIGINT AUTO_INCREMENT PRIMARY KEY, entity VARCHAR(200) NOT NULL, entity_id VARCHAR(400) NOT NULL,
+            op VARCHAR(20) NOT NULL, actor VARCHAR(200) NULL, changed_at DATETIME(6) NOT NULL, `before` JSON NULL,
+            `after` JSON NULL, changed_columns JSON NULL{extra})
         """;
 }

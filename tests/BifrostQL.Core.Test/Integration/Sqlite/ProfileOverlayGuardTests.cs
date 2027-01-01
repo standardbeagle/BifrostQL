@@ -298,6 +298,23 @@ public sealed class ProfileOverlayGuardTests : IAsyncLifetime
         widened.Should().ContainSingle().Which.Should().Contain("'fk-requires' changes from 'id is not null'");
     }
 
+    // grpc-write opens writes with the value 'enabled' and with no other.
+    [Theory]
+    [InlineData("grpc-write: enabled", "grpc-write: disabled", null)]
+    [InlineData("grpc-write: enabled", "grpc-write: ", null)]
+    [InlineData("label: amount", "grpc-write: disabled", null)]
+    [InlineData("grpc-write: disabled", "grpc-write: enabled", "'grpc-write' changes from 'disabled' to 'enabled'")]
+    [InlineData("label: amount", "grpc-write: enabled", "'grpc-write' changes from unset to 'enabled'")]
+    public async Task Grpc_writes_may_be_closed_and_not_opened(string baseRule, string overlay, string? expected)
+    {
+        var widened = await WideningAsync(new[] { $"*.ledger {{ {baseRule} }}" }, new[] { $"*.ledger {{ {overlay} }}" });
+
+        if (expected is null)
+            widened.Should().BeEmpty();
+        else
+            widened.Should().ContainSingle().Which.Should().Contain(expected);
+    }
+
     [Fact]
     public async Task AllowWidening_lets_the_profile_build()
     {

@@ -405,6 +405,9 @@ when the key has been used again as well: the new row is left alone. The caller 
 the grants to write the erased row's table and columns. `writable-values` is not checked for
 it, because the values are gone.
 
+In versions after NuGet `0.4.1326`, rows that the database removes with the purged row through
+`ON DELETE CASCADE` [are erased in the same way](/BifrostQL/guides/retention/#rows-removed-by-a-cascade).
+
 The primary key stays in the delta, as it does in the history's `erase` entry. Don't use a
 personal value, such as an email address, as the key of a table whose rows must be erased.
 
@@ -425,6 +428,17 @@ The config file must hold the server's metadata rules, because they name the his
 After an upgrade, run it once every server is on the new version. You can run it again at
 any time, for example on a schedule. A key that was used again after the erasure keeps the
 deltas of its new row. From .NET, call `DeferredErasedRows.ClearRecordedErasuresAsync`.
+
+In versions after NuGet `0.4.1326` it also clears rows that went with an erased row through
+`ON DELETE CASCADE`, level by level. It finds them by the undo store itself: the row's last image before the erasure references the
+erased row's primary key, and the row is gone. It cannot find a row when
+
+- its deltas do not hold the foreign key, or the key references other columns than the primary key;
+- a table between the two is not `deferrable`, so that nothing records the link;
+- the parent's history has no `erase` entry, because the parent's table keeps no history;
+- a trigger deleted it.
+
+It changes the undo store only. The history entries of such a row stay as they are.
 
 It does not find a row whose erasure left no `erase` entry, which happens with a custom
 history writer that records none. It also does not remove a row that an undo already put

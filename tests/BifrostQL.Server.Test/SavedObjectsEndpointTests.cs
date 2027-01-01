@@ -164,6 +164,31 @@ public sealed class SavedObjectsEndpointTests : IDisposable
             .StatusCode.Should().Be(HttpStatusCode.OK, "an update adds no object, so the cap never refuses it");
     }
 
+    // The serializer's own message went on the wire: "JSON deserialization for type
+    // 'BifrostQL.Core.SavedObjects.SavedObject' was missing required properties".
+    [Theory]
+    [InlineData("""{"id":"q1","type":"query","name":"n"}""", "Saved object 'definition' is required.")]
+    [InlineData("""{"definition":{}}""", "Saved object 'id' is required.")]
+    [InlineData("""{"id":"q1","type":999,"name":"n","definition":{}}""", "Saved object 'type' must be one of: query, form, report, dashboard.")]
+    [InlineData("""{"id":"q1","type":"nothing","name":"n","definition":{}}""", "Saved object 'type' must be one of: query, form, report, dashboard.")]
+    [InlineData("""{"id":7,"type":"query","name":"n","definition":{}}""", "Saved object 'id' must be a string.")]
+    [InlineData("""{"id":"q1","type":"query","name":["n"],"definition":{}}""", "Saved object 'name' must be a string.")]
+    [InlineData("""{"id":"q1","type":"query","name":"n","folder":1,"definition":{}}""", "Saved object 'folder' must be a string.")]
+    [InlineData("""{"id":"q1","type":"query","name":"n","definition":{},"Version":"one"}""", "Saved object 'version' must be a whole number.")]
+    [InlineData("""{"id":"q1","type":"query","name":"n","definition":{},"version":null}""", "Saved object 'version' must be a whole number.")]
+    [InlineData("""[1]""", "The request body must be a JSON object.")]
+    [InlineData("""{"id":""", "The request body is not valid JSON.")]
+    public async Task PutWithAWrongBody_Returns400_NamingThePropertyInPlainWords(string body, string expected)
+    {
+        var client = await BuildClientAsync();
+
+        var response = await client.PutAsync("/_saved-objects/query/q1", Body(body));
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        using var answer = System.Text.Json.JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        answer.RootElement.GetProperty("error").GetString().Should().Be(expected);
+    }
+
     [Fact]
     public async Task PutWithBodyPathMismatch_Returns400()
     {

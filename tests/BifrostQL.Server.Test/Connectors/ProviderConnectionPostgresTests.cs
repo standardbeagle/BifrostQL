@@ -287,4 +287,105 @@ public sealed class ProviderConnectionPostgresTests : IAsyncLifetime
         (await _host.Client.SendAsync(request)).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
         (await _host.ScalarAsync("SELECT count(*) FROM integration_connections")).Should().Be(0L);
     }
+
+    // A host whose setup differs from the shared one, in place of it.
+    private async Task RestartAsync(string? extraDdl = null, IReadOnlyDictionary<string, string>? replaceInMetadata = null,
+        Action<Dictionary<string, string?>>? configure = null)
+    {
+        await _host.DisposeAsync();
+        _host = null!;
+        _host = await ApiTokenHost.StartAsync(extraDdl, replaceInMetadata: replaceInMetadata, configure: configure);
+    }
+
+    private async Task StartIsRefusedAsNotSetUpAsync()
+    {
+        using var response = await GetAsync("/connect/fake/start?return=/settings/integrations", Ann);
+
+        response.StatusCode.Should().Be(HttpStatusCode.Redirect);
+        response.Headers.Location!.OriginalString.Should().StartWith("/settings/integrations?", "the person is not sent to the provider");
+        QueryOf(response.Headers.Location!)["error"].ToString().Should().Be("Not set up on this installation.");
+        (await _host.ScalarAsync("SELECT count(*) FROM integration_connections")).Should().Be(0L);
+    }
+
+    [Theory]
+    [InlineData("access_token")]
+    [InlineData("refresh_token")]
+    public async Task Start_refuses_before_the_provider_when_a_token_column_is_not_sealed(string column)
+    {
+        SkipUnlessConfigured();
+        await RestartAsync(replaceInMetadata: new Dictionary<string, string> { [$"public.integration_connections.{column}, "] = "" });
+
+        await StartIsRefusedAsNotSetUpAsync();
+
+        _host.Logs.Lines.Should().Contain(l => l.Contains($"integration_connections.{column}"), "the operator's log names the column");
+    }
+
+    [Fact]
+    public async Task Start_refuses_before_the_provider_when_there_is_no_encryption_key()
+    {
+        SkipUnlessConfigured();
+        await RestartAsync(configure: settings =>
+        {
+            settings.Remove("Encryption:RootKey");
+            settings.Remove("Encryption:KeyDirectory");
+        });
+
+        await StartIsRefusedAsNotSetUpAsync();
+
+        var (status, body) = await PostAsync("/connect/paypal/credentials", Ann, """{"fields":{"api_key":"k","api_secret":"s"}}""");
+        status.Should().Be(HttpStatusCode.InternalServerError);
+        body.RootElement.GetRawText().Should().Be("""{"error":"Not set up on this installation."}""");
+        (await _host.ScalarAsync("SELECT count(*) FROM integration_connections")).Should().Be(0L);
+    }
+
+    [Fact]
+    public async Task A_connections_table_that_is_not_there_is_an_answer_not_a_crash()
+    {
+        SkipUnlessConfigured();
+        await RestartAsync(configure: settings => settings["Connectors:ConnectionsTable"] = "public.no_such_table");
+
+        await StartIsRefusedAsNotSetUpAsync();
+
+        foreach (var path in new[] { "/connect/paypal/credentials", $"/connect/{Guid.NewGuid()}/disconnect" })
+        {
+            var (status, body) = await PostAsync(path, Ann, """{"fields":{"api_key":"k","api_secret":"s"}}""");
+            status.Should().Be(HttpStatusCode.InternalServerError, path);
+            body.RootElement.GetRawText().Should().Be("""{"error":"Not set up on this installation."}""", path);
+        }
+    }
+
+    [Fact]
+    public async Task Tokens_that_cannot_be_stored_are_revoked_and_the_row_says_error()
+    {
+        SkipUnlessConfigured();
+        await RestartAsync("""
+            CREATE FUNCTION refuse_tokens() RETURNS trigger LANGUAGE plpgsql AS $fn$
+            BEGIN RAISE EXCEPTION 'refused by a trigger for %', NEW.access_token; END $fn$;
+            CREATE TRIGGER refuse_tokens BEFORE UPDATE ON integration_connections
+              FOR EACH ROW WHEN (NEW.access_token IS NOT NULL) EXECUTE FUNCTION refuse_tokens();
+            """);
+        var (state, cookie, _) = await StartAsync(Ann);
+
+        using var callback = await GetAsync($"/connect/fake/callback?code=c&state={Uri.EscapeDataString(state)}", Ann, cookie);
+
+        QueryOf(callback.Headers.Location!)["error"].ToString().Should().Be("The connection could not be saved. Try again.");
+        (await _host.ScalarAsync("SELECT status || '/' || error || '/' || coalesce(access_token, 'none') FROM integration_connections"))
+            .Should().Be("error/The connection could not be saved. Try again./none");
+        var revoke = _host.Provider.Requests.Where(r => r.Uri.AbsolutePath == "/revoke").Should().ContainSingle().Subject;
+        QueryHelpers.ParseQuery("?" + revoke.Body)["token"].ToString().Should().Be(ApiTokenHost.RefreshToken);
+        var line = _host.Logs.Lines.Should().ContainSingle(l => l.Contains("the tokens could not be stored")).Subject;
+        line.Should().Contain("P0001", "the line says why").And.NotContain("refused by a trigger", "a database's text can quote the row");
+        _host.Logs.Lines.Should().NotContain(l => l.Contains(ApiTokenHost.AccessToken) || l.Contains(ApiTokenHost.RefreshToken));
+    }
+
+    [Fact]
+    public async Task A_read_only_person_is_told_about_their_sign_in_not_about_a_token()
+    {
+        SkipUnlessConfigured();
+        var rita = ("google|rita", "rita@example.com");
+        using var start = await GetAsync("/connect/fake/start?return=/x&scope=person", rita);
+        start.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await start.Content.ReadAsStringAsync()).Should()
+            .Be("""{"error":"Your sign-in can only read, so it cannot do this.","code":"TOKEN_READ_ONLY"}""");
+    }
 }

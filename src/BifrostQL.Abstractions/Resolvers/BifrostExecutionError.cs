@@ -714,9 +714,33 @@ namespace BifrostQL.Core.Resolvers
 
             var message = reveal
                 ? $"Database error: {ex.Message}"
+                : IsMissingFullTextIndex(ex) ? MissingFullTextIndexMessage
                 : "A database error occurred while processing the request.";
 
             return new BifrostExecutionError(message, ex) { ErrorCode = DatabaseErrorCode };
+        }
+
+        private const string MissingFullTextIndexMessage =
+            "The database has no full-text index on the columns this search reads. An operator has to create one.";
+
+        private const string SqlServerNotFullTextIndexedNumber = "7601";
+        private const int MySqlNoMatchingFullTextIndexErrorCode = 1191;
+
+        /// <summary>
+        /// The engine refused a full-text predicate (<c>_search</c>) for want of an index: SQL Server
+        /// error 7601, MySQL error 1191. PostgreSQL needs no index to answer, and SQLite reports a
+        /// missing FTS5 table only under its general error code.
+        /// </summary>
+        private static bool IsMissingFullTextIndex(Exception ex)
+        {
+            for (var current = ex; current != null; current = current.InnerException)
+            {
+                if (current is DbException db
+                    && (db.Data[SqlServerErrorNumberKey] is SqlServerNotFullTextIndexedNumber
+                        || db.Data[MySqlServerErrorCodeKey] is MySqlNoMatchingFullTextIndexErrorCode))
+                    return true;
+            }
+            return false;
         }
 
         /// <summary>

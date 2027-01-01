@@ -52,6 +52,15 @@ namespace BifrostQL.Server.Resp
                     $"RespWireOptions.MaxPreAuthFrameLength must be between {RespProtocol.MinPreAuthFrameLength} " +
                     "and MaxFrameLength.");
 
+            if (_options.PasswordHashIterations < 1)
+                throw new ArgumentOutOfRangeException(nameof(RespWireOptions.PasswordHashIterations),
+                    _options.PasswordHashIterations,
+                    "RespWireOptions.PasswordHashIterations must be at least 1: it is the iteration count of the credential store's password hashes.");
+            if (!Enum.IsDefined(_options.PasswordHashAlgorithm))
+                throw new ArgumentOutOfRangeException(nameof(RespWireOptions.PasswordHashAlgorithm),
+                    _options.PasswordHashAlgorithm,
+                    "RespWireOptions.PasswordHashAlgorithm must name the algorithm of the credential store's password hashes.");
+
             if (!_options.RequireAuthentication)
                 _logger.LogWarning(
                     "resp front door on port {Port} started with authentication DISABLED — commands run " +
@@ -76,7 +85,7 @@ namespace BifrostQL.Server.Resp
 
             if (_options.EnableWrites)
                 _logger.LogWarning(
-                    "resp front door on port {Port} started with WRITE commands ENABLED (SET/MSET/HSET/DEL) — " +
+                    "resp front door on port {Port} started with WRITE commands ENABLED (SET/MSET/HSET/HMSET/DEL) — " +
                     "row mutations route through the mutation pipeline under the session identity. This is a " +
                     "deliberate opt-in; leave EnableWrites off unless writes are intended.",
                     _options.Port);

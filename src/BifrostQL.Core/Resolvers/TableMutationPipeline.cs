@@ -199,10 +199,18 @@ namespace BifrostQL.Core.Resolvers
         /// Shared with the batch resolver and the TreeSync executor so every write
         /// seam raises the same typed access-denied error. The same holds for the
         /// other module-owned stores: the deferred-effects change sets, and the
-        /// approval queue, which only the approval gate and its decisions write.
+        /// approval queue, which only the approval gate and its decisions write, and
+        /// for the <see cref="EngineTables"/>, whose rows are acted on: no rule opens one for writing.
+        /// <paramref name="enginePurge"/> is the retention sweep, which may trim one.
         /// </summary>
-        internal static void GuardNotHistoryTarget(IDbTable table, IDbModel model)
+        internal static void GuardNotHistoryTarget(IDbTable table, IDbModel model, bool enginePurge = false)
         {
+            if (!enginePurge && EngineTables.KindOf(model, table) is { } kind)
+                throw new BifrostExecutionError(
+                    $"Table '{table.TableSchema}.{table.DbName}' is {kind.Name} and is not writable. " +
+                    $"Its rows are written only by {kind.Writers} and the database itself.")
+                { ErrorCode = BifrostExecutionError.AccessDeniedCode };
+
             if (Schema.HistorySurface.IsHistoryTarget(model, table))
                 throw new BifrostExecutionError(
                     $"Table '{table.TableSchema}.{table.DbName}' is a change-history table and is not writable. " +
@@ -603,7 +611,7 @@ namespace BifrostQL.Core.Resolvers
         public static async Task<object?> DeleteAsync(
             IDbTable table, Dictionary<string, object?> data, MutationPipelineContext ctx)
         {
-            GuardNotHistoryTarget(table, ctx.Model);
+            GuardNotHistoryTarget(table, ctx.Model, enginePurge: ctx.EnginePredicate);
 
             var dialect = ctx.ConnFactory.Dialect;
 

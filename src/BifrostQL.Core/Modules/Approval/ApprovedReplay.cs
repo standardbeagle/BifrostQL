@@ -22,8 +22,9 @@ namespace BifrostQL.Core.Modules.Approval
     {
         private const string StateKey = "bifrost.approval.replay";
 
-        internal ApprovedReplay(long pendingChangeId, string approver)
+        internal ApprovedReplay(long pendingChangeId, string approver, bool erasesRow = false)
         {
+            ErasesRow = erasesRow;
             PendingChangeId = pendingChangeId;
             Approver = approver;
         }
@@ -33,6 +34,12 @@ namespace BifrostQL.Core.Modules.Approval
 
         /// <summary>Who approved it.</summary>
         internal string Approver { get; }
+
+        /// <summary>
+        /// The change is a retention purge, and its row is due by the table's rule now: a physical delete
+        /// then erases what history and the undo store keep of the row, as the purge itself does.
+        /// </summary>
+        internal bool ErasesRow { get; }
 
         /// <summary>The entry the replay's own <see cref="MutationObserverContext.MutationState"/> starts from.</summary>
         internal IReadOnlyDictionary<string, object?> ToMutationState()

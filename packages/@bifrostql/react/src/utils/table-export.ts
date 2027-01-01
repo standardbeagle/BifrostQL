@@ -104,12 +104,22 @@ export function rowsToJson(
   return JSON.stringify(filtered, null, 2);
 }
 
+/** Throws where a file cannot be downloaded: a server, React Native. */
+export function assertCanDownload(): void {
+  if (typeof window === 'undefined' || typeof document === 'undefined') {
+    throw new Error(
+      'Cannot write the export file: there is no document to download it with.',
+    );
+  }
+}
+
+/** Saves `content` as a file the browser downloads; throws with no document. */
 export function triggerDownload(
   content: string,
   filename: string,
   mimeType: string,
 ): void {
-  if (typeof window === 'undefined' || typeof document === 'undefined') return;
+  assertCanDownload();
   const blob = new Blob([content], { type: mimeType });
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');

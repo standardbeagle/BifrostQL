@@ -3,12 +3,11 @@ using BifrostQL.Core.Model;
 namespace BifrostQL.Server.Ldap
 {
     /// <summary>
-    /// The LDAP per-adapter subtype of <see cref="ProtocolAuthAttemptLimiter"/> for bind attempts,
-    /// bounded on TWO independent axes so neither a single hostile source nor a brute-force against
-    /// a single account can run unbounded: a per-source cap (one client IP spraying many accounts)
-    /// and a per-account cap (many clients hammering one DN). Every attempt is refused BEFORE any
-    /// adaptive-hash work when either window is at its cap, so a rate-limit trip costs essentially
-    /// nothing (it is not itself a hash-DoS vector).
+    /// The LDAP per-adapter subtype of <see cref="ProtocolAuthAttemptLimiter"/> for bind attempts. It
+    /// counts failed binds in three windows: per source (one client IP spraying many accounts), per
+    /// source and account, and per account over all sources (many clients guessing one DN). A bind is
+    /// refused BEFORE any adaptive-hash work when a window is at its cap, so a rate-limit trip costs
+    /// essentially nothing (it is not itself a hash-DoS vector).
     ///
     /// <para>A deployment that needs cross-node limiting layers its own lockout policy through
     /// <see cref="ILdapBindObserver"/>.</para>
@@ -16,18 +15,12 @@ namespace BifrostQL.Server.Ldap
     internal sealed class LdapBindRateLimiter : ProtocolAuthAttemptLimiter
     {
         public LdapBindRateLimiter(
-            int maxPerSource, int maxPerAccount, TimeSpan window,
-            Func<DateTimeOffset>? clock = null, int maxTrackedKeys = DefaultMaxTrackedKeys)
-            : base(maxPerSource, maxPerAccount, window, clock, maxTrackedKeys)
+            int maxPerSource, int maxPerSourceAndAccount, int maxPerAccount, TimeSpan window,
+            Func<DateTimeOffset>? clock = null, int maxTrackedKeys = DefaultMaxTrackedKeys,
+            int maxKnownSourcesPerAccount = 1000)
+            : base(maxPerSource, maxPerAccount, window, clock, maxTrackedKeys, maxPerSourceAndAccount, maxKnownSourcesPerAccount)
         {
         }
-
-        /// <summary>
-        /// Counts one bind attempt against both its source and account windows and returns whether
-        /// it is admitted. Returns false if EITHER axis is already at its cap for the current
-        /// window.
-        /// </summary>
-        public bool TryBind(string source, string account) => TryAdmit(source, account);
 
         // The per-account key is the DN's canonical comparison form (RFC 4514: attribute types and
         // values match case-insensitively, separator whitespace is insignificant), hashed. The

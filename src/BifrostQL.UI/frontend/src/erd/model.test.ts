@@ -43,3 +43,16 @@ describe('ER diagram schema mapping', () => {
     expect(laidOut.nodes.filter((node) => schemaName(node.data) === 'sales').length).toBeLessThan(laidOut.nodes.length);
   });
 });
+
+// A label drawn over the whole gap hides the line, and its dashes are what say
+// which kind of relationship it is.
+describe('ER diagram layout', () => {
+  it('leaves line showing on both sides of an edge label', async () => {
+    const products = table('products', { manyToManyJoins: [{ name: 'tags', targetTable: 'tags', junctionTable: 'productTags', junctionTargetField: 'tag', sourceColumnNames: ['id'], junctionSourceColumnNames: ['productId'], junctionTargetColumnNames: ['tagId'], targetColumnNames: ['id'], hasPayload: false }] });
+    const graph = await layoutErd(mapSchemaToErd([products, table('tags'), table('productTags', { label: 'Product Tags' })]));
+    const [left, right] = graph.nodes.map((node) => node.position.x).sort((a, b) => a - b);
+    // Cards are 220 wide. "M2M via Product Tags" at 11px is about 130; each side
+    // needs a full 8-4 dash period or more.
+    expect(right - (left + 220)).toBeGreaterThan(130 + 2 * 24);
+  });
+});

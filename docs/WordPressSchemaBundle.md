@@ -101,8 +101,8 @@ The detector supports WordPress multisite installations with multiple prefixes:
 
 ```
 wp_users, wp_posts, wp_options       (main site)
-wp_2_users, wp_2_posts, wp_2_options (site 2)
-wp_3_users, wp_3_posts, wp_3_options (site 3)
+wp_2_posts, wp_2_options             (site 2, shares wp_users)
+wp_3_posts, wp_3_options             (site 3, shares wp_users)
 ```
 
 ## PHP Serialization

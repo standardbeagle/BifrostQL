@@ -31,13 +31,22 @@ public abstract class FileFolderComputedColumnProviderBase : IComputedColumnProv
 
     private StorageBucketConfig ResolveBucketConfig(ComputedColumnContext context)
     {
-        var options = context.Column.Options;
+        var config = BucketFor(context.Table, context.Model, context.Column.Options);
+        if (string.IsNullOrWhiteSpace(config.BucketName))
+            throw new InvalidOperationException($"No storage bucket configured for file folder column '{context.Column.Name}'.");
+
+        return config;
+    }
+
+    /// <summary>The bucket a folder column lists from; its name is empty when nothing names one.</summary>
+    internal static StorageBucketConfig BucketFor(IDbTable table, IDbModel model, IReadOnlyDictionary<string, string>? options)
+    {
         var config = options != null && options.TryGetValue("storage", out var storageRaw)
             ? StorageBucketConfig.FromMetadata(storageRaw)
             : null;
 
-        config ??= StorageBucketConfig.FromMetadata(context.Table.GetMetadataValue(MetadataKeys.Storage.Config));
-        config ??= StorageBucketConfig.FromMetadata(context.Model.GetMetadataValue(MetadataKeys.Storage.Config));
+        config ??= StorageBucketConfig.FromMetadata(table.GetMetadataValue(MetadataKeys.Storage.Config));
+        config ??= StorageBucketConfig.FromMetadata(model.GetMetadataValue(MetadataKeys.Storage.Config));
         config ??= new StorageBucketConfig();
 
         if (options != null)
@@ -53,9 +62,6 @@ public abstract class FileFolderComputedColumnProviderBase : IComputedColumnProv
             if (options.TryGetValue("pathstyle", out var pathStyle))
                 config.UsePathStyle = Utils.MetadataSwitch.ParseStrict(pathStyle, config.UsePathStyle, "pathstyle");
         }
-
-        if (string.IsNullOrWhiteSpace(config.BucketName))
-            throw new InvalidOperationException($"No storage bucket configured for file folder column '{context.Column.Name}'.");
 
         return config;
     }

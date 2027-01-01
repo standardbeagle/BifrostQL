@@ -60,12 +60,16 @@ export interface BifrostConfig {
    * returns a string, that value is used as the bearer token for the retry.
    * When it throws, or returns without producing a usable token, the original
    * auth failure is surfaced as a typed error.
+   *
+   * Requests of one `BifrostProvider` that fail together share one call.
    */
   refreshToken?: () => string | null | void | Promise<string | null | void>;
   /**
    * Optional hook invoked when an authentication failure could not be
    * recovered — either no {@link refreshToken} hook is configured, or the
-   * refresh attempt itself failed. Receives the typed auth error.
+   * refresh attempt itself failed. Receives the typed auth error. Called once
+   * for the requests of one `BifrostProvider` that fail together; a read that
+   * failed this way is not retried.
    */
   onSessionExpired?: (error: Error) => void;
   /** Default TanStack Query options applied to all queries. */

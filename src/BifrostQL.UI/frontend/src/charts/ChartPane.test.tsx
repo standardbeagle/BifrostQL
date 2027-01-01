@@ -326,3 +326,36 @@ describe("chart target", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 });
+
+// The grid's Visualize (and a saved chart) carries a filter the panel never showed.
+describe("a chart's filter", () => {
+  const filtered: ChartDefinition = { ...initial, source: { kind: "table", table: "orders", filter: { and: [{ region: { _eq: "north" } }, { amount: { _gt: 10 } }] }, filterType: "TableFilterordersInput" } };
+  const filters = () => (screen.getByRole("region", { name: "Chart filters" }).textContent ?? "");
+
+  it("is shown, and each part can be removed from the chart", async () => {
+    const live = fetcher();
+    render(<ChartPane fetcher={live as never} initialDefinition={filtered} store={{ list: vi.fn().mockResolvedValue([]) } as never} />);
+    await screen.findByRole("option", { name: "Orders" });
+    expect(filters()).toContain("Region: north");
+    expect(filters()).toContain("Amount is over 10");
+    const last = () => [...(live.query.mock.calls as unknown as Array<[string, { filter?: unknown }?]>)].reverse().find(([query]) => query.includes("ordersAggregate"))!;
+
+    fireEvent.click(screen.getByRole("button", { name: "Remove filter Amount is over 10" }));
+    await waitFor(() => expect(last()[1]?.filter).toEqual({ region: { _eq: "north" } }));
+    fireEvent.click(screen.getByRole("button", { name: "Remove filter Region: north" }));
+    await waitFor(() => expect(last()[0]).not.toContain("$filter"));
+    expect(screen.queryByRole("region", { name: "Chart filters" })).toBeNull();
+  });
+});
+
+describe("the chart's status line", () => {
+  it("drops \"Saved\" once the chart is changed", async () => {
+    const store = { list: vi.fn().mockResolvedValue([]), put: vi.fn(async (object: any) => ({ ...object, version: 1 })) };
+    render(<ChartPane fetcher={fetcher() as never} initialDefinition={initial} store={store as never} />);
+    fireEvent.change(screen.getByLabelText("Chart name"), { target: { value: "Regional" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save chart" }));
+    await screen.findByText('Saved "Regional".');
+    fireEvent.change(screen.getByLabelText("Chart type"), { target: { value: "bar" } });
+    expect(screen.queryByText('Saved "Regional".')).toBeNull();
+  });
+});

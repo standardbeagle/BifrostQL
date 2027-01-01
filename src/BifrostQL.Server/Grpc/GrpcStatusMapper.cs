@@ -1,3 +1,4 @@
+using BifrostQL.Core.Auth;
 using BifrostQL.Core.Resolvers;
 using Grpc.Core;
 using Microsoft.Extensions.Logging;
@@ -112,6 +113,11 @@ namespace BifrostQL.Server.Grpc
                     // The database chose the write as a deadlock victim and rolled it back whole:
                     // re-read and retry, ABORTED's contract. The core's fixed text names no relation.
                     return new Status(StatusCode.Aborted, BifrostExecutionError.SaveConflictMessage);
+
+                case BifrostExecutionError readOnly when readOnly.ErrorCode == ReadOnlyCaller.Code:
+                    // The caller may only read, whatever the table: terminal, so PERMISSION_DENIED.
+                    // The text is the core's constant and names no table (invariant 3).
+                    return new Status(StatusCode.PermissionDenied, ReadOnlyCaller.Message);
 
                 case BifrostExecutionError denied when denied.ErrorCode == BifrostExecutionError.PermissionDeniedCode:
                     // The database login lacks the privilege (a read-only login writing). Terminal,

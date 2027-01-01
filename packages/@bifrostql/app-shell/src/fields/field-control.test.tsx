@@ -100,6 +100,26 @@ describe('FieldControl dispatch', () => {
     expect(control.checked).toBe(checked);
   });
 
+  it.each(['select', 'fk-lookup'])(
+    'shows and edits the value of a %s field nobody supplied options for',
+    (widget) => {
+      const onChange = vi.fn();
+      render(
+        <FieldControl
+          name="status"
+          field={{ widget }}
+          value="active"
+          onChange={onChange}
+        />,
+      );
+
+      const control = screen.getByLabelText('status');
+      expect(control).toHaveValue('active');
+      fireEvent.change(control, { target: { value: 'inactive' } });
+      expect(onChange).toHaveBeenCalledWith('inactive');
+    },
+  );
+
   it('renders a select for enum fields with the supplied options', () => {
     // Arrange / Act
     render(

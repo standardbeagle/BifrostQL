@@ -309,6 +309,8 @@ apply each breaking or behaviour-change step on the way.
   `NavItem.permission` is now optional.
 - **The checkbox control of `@bifrostql/app-shell` shows a stored `1` as checked.** SQLite keeps a boolean in an
   `INTEGER` column, so an active row read as unchecked.
+- **`FieldControl` shows the value of a `select` or `fk-lookup` field it has no options for.** It drew a select with
+  nothing to choose, which read as empty. Without `enumOptions` or `fkOptions` the field is now a text input.
 - **The HostedSpa sample's login page signs you in.** The page posted `username` where `/auth/login` reads `login`,
   so every attempt was refused; after a sign-in it would have stayed on the login screen; and every screen asked
   for a permission, `main.members.read`, that no login holds. The field is now labelled Email, a sign-in opens the

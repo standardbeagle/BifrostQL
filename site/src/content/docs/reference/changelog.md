@@ -34,6 +34,8 @@ their fixes are in the full changelog.
   the endpoint's load. The message names the profile and the key. Remove the change, or set
   `allowWidening: true` on a profile callers cannot pick for themselves.
 
+- **An identity with more than one tenant value is refused.** The same value twice is still one value.
+
 ## 0.4.63 — 2026-12-31 (one SQL statement per table, edit-db on React 19)
 
 Tag `v0.4.63` · NuGet `0.4.1326`.

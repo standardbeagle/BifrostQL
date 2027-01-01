@@ -337,7 +337,7 @@ namespace BifrostQL.Server.Pgwire
 
         private async Task DescribeStatementAsync(PgPreparedStatement statement, CancellationToken ct)
         {
-            IReadOnlyList<PgResultColumn> columns;
+            IReadOnlyList<PgResultColumn> columns = Array.Empty<PgResultColumn>();
             var placeholderCount = 0;
             try
             {
@@ -349,14 +349,14 @@ namespace BifrostQL.Server.Pgwire
                 // failed. This is invariant 10's "same condition, same answer across op classes"
                 // applied inside one adapter: one seam, consulted in the same order everywhere.
                 // A catalog query takes no bind parameters, matching the portal path's guard.
-                var response = _catalog is null || HasPlaceholders(statement)
+                var response = _catalog is null || statement.Sql.IsEmpty || HasPlaceholders(statement)
                     ? null
                     : await _catalog.TryRespondAsync(_executor, statement.Sql, _userContext, _endpoint, ct);
                 if (response is not null)
                 {
                     columns = response.Columns;
                 }
-                else
+                else if (!statement.Sql.IsEmpty)
                 {
                     var plan = await _translator.TranslateAsync(
                         _executor, statement.Sql, parameters: null, _userContext, _endpoint, ct);
@@ -384,6 +384,12 @@ namespace BifrostQL.Server.Pgwire
 
         private async Task DescribePortalAsync(PgPortal portal, CancellationToken ct)
         {
+            if (portal.Statement.Sql.IsEmpty)
+            {
+                await SendEmptyAsync(PgWireProtocol.NoData, ct);
+                return;
+            }
+
             ResolvedPortal resolved;
             try
             {
@@ -409,6 +415,12 @@ namespace BifrostQL.Server.Pgwire
             {
                 await FailAsync(PgWireProtocol.SqlStateInvalidSqlStatementName,
                     $"portal \"{portalName}\" does not exist.", ct);
+                return;
+            }
+
+            if (portal.Statement.Sql.IsEmpty)
+            {
+                await SendEmptyAsync(PgWireProtocol.EmptyQueryResponse, ct);
                 return;
             }
 

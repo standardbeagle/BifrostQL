@@ -162,7 +162,7 @@ namespace BifrostQL.Core.QueryModel
                     .Concat(AggregateColumns.Count == 0
                         ? Enumerable.Empty<string>()
                         : DbTable.KeyColumns.Select(c => c.DbName)
-                            .Concat(AggregateColumns.Where(a => a.Links.Count > 0).Select(a => a.ParentKeyColumnDbName)))
+                            .Concat(AggregateColumns.Where(a => a.Links.Count > 0).SelectMany(a => a.ParentKeyColumnDbNames)))
                     .Concat(extraNames),
                 SqlNameComparer.Instance);
             if (reserved.Count == 0)
@@ -521,13 +521,9 @@ namespace BifrostQL.Core.QueryModel
         }
 
         /// <summary>
-        /// Fails fast when an aggregate selection cannot be correlated back to its
-        /// parent rows. A keyless table (view / no PK) has nothing to correlate on;
-        /// a composite PK would silently group by only the first key column and hand
-        /// every row a value aggregated across all rows sharing that column — wrong
-        /// data, not an error. Both cases are deferred features, so throw a clear
-        /// error instead of the opaque KeyNotFoundException / "Sequence contains no
-        /// elements" (or silently-wrong data) the execution path would produce.
+        /// Fails fast when an aggregate is selected on a keyless table (view / no PK), whose
+        /// rows nothing identifies. A composite primary key is fine: correlation matches every
+        /// column the first link joins on (<see cref="GqlAggregateColumn.ParentKeyColumnDbNames"/>).
         /// </summary>
         private void ValidateAggregateKeying()
         {
@@ -538,17 +534,12 @@ namespace BifrostQL.Core.QueryModel
                 throw new BifrostExecutionError(
                     $"Aggregate queries require a primary key on table '{GraphQlName}'; " +
                     $"table '{TableName}' has no primary key, so aggregate results cannot be correlated to its rows.");
-
-            if (DbTable.KeyColumns.Skip(1).Any())
-                throw new BifrostExecutionError(
-                    $"Aggregate queries on composite-primary-key table '{GraphQlName}' are not supported; " +
-                    "aggregate correlation uses a single key column and would produce incorrect results.");
         }
 
         /// <summary>
         /// Ensures the base SELECT projects every column ReaderEnum needs to correlate
         /// aggregate rows. Aggregate correlation matches each aggregate row back to its
-        /// parent row by the column the aggregate joined on (ParentKeyColumnDbName —
+        /// parent row by the column the aggregate joined on (ParentKeyColumnDbNames —
         /// the parent PK for a OneToMany first hop, the child FK for a ManyToOne first
         /// hop). That column MUST be in the SELECT even when the user selected only
         /// non-key scalars (`data { name _agg {...} }`) or nothing at all
@@ -557,7 +548,7 @@ namespace BifrostQL.Core.QueryModel
         /// so an aggregate-only selection still emits a base result set with its row
         /// identity. Link-less aggregates are skipped here: they are rejected later by
         /// GqlAggregateColumn.ToSqlParameterized with a clearer message, and probing
-        /// ParentKeyColumnDbName would pre-empt it.
+        /// ParentKeyColumnDbNames would pre-empt it.
         /// </summary>
         private List<GqlObjectColumn> AppendAggregateKeyColumns(List<GqlObjectColumn> fullColumns)
         {
@@ -565,7 +556,7 @@ namespace BifrostQL.Core.QueryModel
                 return fullColumns;
 
             var neededDbNames = DbTable.KeyColumns.Select(c => c.DbName)
-                .Concat(AggregateColumns.Where(a => a.Links.Count > 0).Select(a => a.ParentKeyColumnDbName));
+                .Concat(AggregateColumns.Where(a => a.Links.Count > 0).SelectMany(a => a.ParentKeyColumnDbNames));
             return fullColumns
                 .Concat(neededDbNames.Select(n => new GqlObjectColumn(n)))
                 .DistinctBy(c => c.GraphQlDbName, SqlNameComparer.Instance)

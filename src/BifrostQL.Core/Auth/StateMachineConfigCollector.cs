@@ -9,8 +9,6 @@ namespace BifrostQL.Core.Auth;
 /// </summary>
 public static class StateMachineConfigCollector
 {
-    private const string InvalidMetadataMessage = "Invalid state-machine metadata.";
-
     public static StateMachineDefinition? FromTable(IDbTable table)
     {
         if (table is null)
@@ -36,52 +34,73 @@ public static class StateMachineConfigCollector
         if (!hasAny)
             return null;
 
-        if (string.IsNullOrWhiteSpace(stateColumnRaw) ||
-            string.IsNullOrWhiteSpace(initialStateRaw) ||
-            string.IsNullOrWhiteSpace(statesRaw) ||
-            string.IsNullOrWhiteSpace(transitionsRaw))
+        var missing = new[]
+            {
+                (Key: MetadataKeys.StateMachine.StateColumn, Value: stateColumnRaw),
+                (Key: MetadataKeys.StateMachine.InitialState, Value: initialStateRaw),
+                (Key: MetadataKeys.StateMachine.States, Value: statesRaw),
+                (Key: MetadataKeys.StateMachine.Transitions, Value: transitionsRaw),
+            }
+            .Where(required => string.IsNullOrWhiteSpace(required.Value))
+            .Select(required => required.Key)
+            .ToArray();
+        if (missing.Length > 0)
         {
-            throw InvalidMetadata();
+            var others = missing.Length == 1
+                ? string.Empty
+                : $" (also missing: {string.Join(", ", missing.Skip(1).Select(key => $"'{key}'"))})";
+            throw new StateMachineConfigException(missing[0], string.Empty, "required key is missing" + others);
         }
 
-        try
+        var states = SplitList(statesRaw).ToArray();
+        if (states.Length == 0)
+            throw new StateMachineConfigException(MetadataKeys.StateMachine.States, statesRaw, "lists no state");
+        var stateSet = new HashSet<string>(states, StringComparer.OrdinalIgnoreCase);
+        var initialState = initialStateRaw!.Trim();
+        if (!stateSet.Contains(initialState))
+            throw new StateMachineConfigException(
+                MetadataKeys.StateMachine.InitialState, initialState, NotAState(initialState));
+
+        var transitions = ParseTransitions(transitionsRaw!, stateSet).ToArray();
+        if (transitions.Length == 0)
+            throw new StateMachineConfigException(
+                MetadataKeys.StateMachine.Transitions, transitionsRaw, "lists no transition");
+        transitions = ApplyNotByMessages(ApplyNotBy(transitions, notByRaw), notByMessagesRaw);
+        return new StateMachineDefinition(
+            stateColumnRaw!,
+            initialState,
+            states,
+            transitions)
         {
-            var states = SplitList(statesRaw).ToArray();
-            var transitions = ApplyNotBy(ParseTransitions(transitionsRaw, states).ToArray(), notByRaw);
-            transitions = ApplyNotByMessages(transitions, notByMessagesRaw);
-            return new StateMachineDefinition(
-                stateColumnRaw!,
-                initialStateRaw!,
-                states,
-                transitions)
-            {
-                ActorRecords = ParseActorRecords(actorsRaw, states),
-            };
-        }
-        catch (Exception ex) when (ex is not InvalidOperationException)
-        {
-            throw InvalidMetadata();
-        }
+            ActorRecords = ParseActorRecords(actorsRaw, stateSet),
+        };
     }
 
-    private static IEnumerable<StateMachineTransition> ParseTransitions(string raw, IReadOnlyCollection<string> states)
-    {
-        var stateSet = new HashSet<string>(states, StringComparer.OrdinalIgnoreCase);
+    private static string NotAState(string state) => $"'{state}' is not in '{MetadataKeys.StateMachine.States}'";
 
+    private static IEnumerable<StateMachineTransition> ParseTransitions(string raw, IReadOnlySet<string> states)
+    {
         foreach (var token in raw.Split(new[] { ';', '|' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {
-            var (transitionPart, onEvent) = SplitOptionalSuffix(token, '@');
-            var (routePart, rolesPart) = BracketGrammar.SplitOptionalBracket(transitionPart, InvalidMetadata);
+            StateMachineConfigException Wrong(string reason)
+                => new(MetadataKeys.StateMachine.Transitions, token, reason);
+
+            var at = token.IndexOf('@');
+            var onEvent = at < 0 ? null : token[(at + 1)..].Trim();
+            if (onEvent is { Length: 0 })
+                throw Wrong("'@' is not followed by an event name");
+            if (onEvent is not null && onEvent.Contains('@'))
+                throw Wrong("names more than one '@event'");
+
+            var (routePart, rolesPart) = BracketGrammar.SplitOptionalBracket(
+                at < 0 ? token : token[..at].Trim(),
+                () => Wrong("grants must be one '[...]' closing the transition, before any '@event'"));
             var route = routePart.Split("->", StringSplitOptions.TrimEntries);
 
-            if (route.Length != 2 ||
-                string.IsNullOrWhiteSpace(route[0]) ||
-                string.IsNullOrWhiteSpace(route[1]) ||
-                !stateSet.Contains(route[0]) ||
-                !stateSet.Contains(route[1]))
-            {
-                throw InvalidMetadata();
-            }
+            if (route.Length != 2 || route[0].Length == 0 || route[1].Length == 0)
+                throw Wrong("must be 'from->to'");
+            if (route.FirstOrDefault(state => !states.Contains(state)) is { } unknown)
+                throw Wrong(NotAState(unknown));
 
             yield return new StateMachineTransition(
                 route[0],
@@ -105,13 +124,19 @@ public static class StateMachineConfigCollector
 
         foreach (var token in SplitList(raw))
         {
+            StateMachineConfigException Wrong(string reason)
+                => new(MetadataKeys.StateMachine.TransitionNotBy, token, reason);
+
             var colon = token.LastIndexOf(':');
             if (colon <= 0 || colon == token.Length - 1)
-                throw InvalidMetadata();
+                throw Wrong("must be 'from->to:column'");
             var column = token[(colon + 1)..].Trim();
-            var index = FindTransition(transitions, token[..colon]);
-            if (index < 0 || transitions[index].DistinctActorColumns.Contains(column, StringComparer.OrdinalIgnoreCase))
-                throw InvalidMetadata();
+            var route = token[..colon].Trim();
+            var index = FindTransition(transitions, route);
+            if (index < 0)
+                throw Wrong($"'{route}' is not a transition in '{MetadataKeys.StateMachine.Transitions}'");
+            if (transitions[index].DistinctActorColumns.Contains(column, StringComparer.OrdinalIgnoreCase))
+                throw Wrong($"lists column '{column}' for '{route}' twice");
             transitions[index] = transitions[index] with
             {
                 DistinctActorColumns = transitions[index].DistinctActorColumns.Append(column).ToArray(),
@@ -132,20 +157,19 @@ public static class StateMachineConfigCollector
 
         foreach (var entry in raw.Split('|', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {
+            StateMachineConfigException Wrong(string reason)
+                => new(MetadataKeys.StateMachine.TransitionNotByMessages, entry, reason);
+
             var equals = entry.IndexOf('=');
             var sentence = equals < 0 ? string.Empty : entry[(equals + 1)..].Trim();
             if (equals <= 0 || sentence.Length == 0)
-                throw new InvalidOperationException(
-                    $"'{MetadataKeys.StateMachine.TransitionNotByMessages}' entry '{entry}' must be 'from->to = Sentence.'");
+                throw Wrong("must be 'from->to = Sentence.'");
             var route = entry[..equals].Trim();
             var index = FindTransition(transitions, route);
             if (index < 0 || transitions[index].DistinctActorColumns.Count == 0)
-                throw new InvalidOperationException(
-                    $"'{MetadataKeys.StateMachine.TransitionNotByMessages}' names '{route}', which has no " +
-                    $"'{MetadataKeys.StateMachine.TransitionNotBy}' rule.");
+                throw Wrong($"'{route}' has no '{MetadataKeys.StateMachine.TransitionNotBy}' rule");
             if (transitions[index].NotByMessage is not null)
-                throw new InvalidOperationException(
-                    $"'{MetadataKeys.StateMachine.TransitionNotByMessages}' lists '{route}' twice.");
+                throw Wrong($"lists '{route}' twice");
             transitions[index] = transitions[index] with { NotByMessage = sentence };
         }
         return transitions;
@@ -155,29 +179,27 @@ public static class StateMachineConfigCollector
     /// Parses <c>transition-actors</c>: comma-separated <c>state:column</c> entries naming a
     /// declared state and the column that records who moved the row into it.
     /// </summary>
-    private static IReadOnlyList<TransitionActorRecord> ParseActorRecords(string? raw, IReadOnlyCollection<string> states)
+    private static IReadOnlyList<TransitionActorRecord> ParseActorRecords(string? raw, IReadOnlySet<string> states)
     {
         if (string.IsNullOrWhiteSpace(raw))
             return Array.Empty<TransitionActorRecord>();
 
-        var stateSet = new HashSet<string>(states, StringComparer.OrdinalIgnoreCase);
         var records = new List<TransitionActorRecord>();
         foreach (var token in SplitList(raw))
         {
+            StateMachineConfigException Wrong(string reason)
+                => new(MetadataKeys.StateMachine.TransitionActors, token, reason);
+
             var colon = token.IndexOf(':');
             var state = colon < 0 ? string.Empty : token[..colon].Trim();
             var column = colon < 0 ? string.Empty : token[(colon + 1)..].Trim();
             if (state.Length == 0 || column.Length == 0)
-                throw new InvalidOperationException(
-                    $"'{MetadataKeys.StateMachine.TransitionActors}' entry '{token}' must be 'state:column'.");
-            if (!stateSet.Contains(state))
-                throw new InvalidOperationException(
-                    $"'{MetadataKeys.StateMachine.TransitionActors}' names state '{state}', which is not in " +
-                    $"'{MetadataKeys.StateMachine.States}'.");
+                throw Wrong("must be 'state:column'");
+            if (!states.Contains(state))
+                throw Wrong(NotAState(state));
             if (records.Any(r => string.Equals(r.Column, column, StringComparison.OrdinalIgnoreCase)))
-                throw new InvalidOperationException(
-                    $"'{MetadataKeys.StateMachine.TransitionActors}' names column '{column}' twice.");
-            records.Add(new TransitionActorRecord(stateSet.First(s => string.Equals(s, state, StringComparison.OrdinalIgnoreCase)), column));
+                throw Wrong($"names column '{column}' twice");
+            records.Add(new TransitionActorRecord(states.First(s => string.Equals(s, state, StringComparison.OrdinalIgnoreCase)), column));
         }
         return records;
     }
@@ -192,19 +214,6 @@ public static class StateMachineConfigCollector
             string.Equals(t.To, route[1], StringComparison.OrdinalIgnoreCase));
     }
 
-    private static (string Value, string? Suffix) SplitOptionalSuffix(string value, char marker)
-    {
-        var index = value.IndexOf(marker);
-        if (index < 0)
-            return (value, null);
-
-        var suffix = value[(index + 1)..].Trim();
-        if (string.IsNullOrWhiteSpace(suffix) || value.IndexOf(marker, index + 1) >= 0)
-            throw InvalidMetadata();
-
-        return (value[..index].Trim(), suffix);
-    }
-
     private static IEnumerable<string> SplitList(string? raw)
     {
         if (string.IsNullOrWhiteSpace(raw))
@@ -213,6 +222,4 @@ public static class StateMachineConfigCollector
         return raw
             .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
     }
-
-    private static InvalidOperationException InvalidMetadata() => new(InvalidMetadataMessage);
 }

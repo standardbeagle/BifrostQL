@@ -576,7 +576,7 @@ app.UseBifrostBlobs();
   every upload) or `ETag`. Without it the browser keeps showing the image it already has.
 
 `BifrostBlobOptions.ServeFileColumns = false` turns this off and serves binary columns only.
-See [Binary links](/BifrostQL/guides/workbench/content-and-attachments/#binary-links--the-second-encoding)
+See [Binary links](/BifrostQL/guides/workbench/content-and-attachments/#download-blobs-directly-over-_blob)
 for the endpoint's options and status codes.
 
 To serve files with a response of your own (a download disposition, another route), use

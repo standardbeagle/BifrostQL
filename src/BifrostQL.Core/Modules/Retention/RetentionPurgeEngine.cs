@@ -7,6 +7,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using BifrostQL.Core.Model;
 using BifrostQL.Core.Modules;
+using BifrostQL.Core.Modules.Approval;
 using BifrostQL.Core.Modules.History;
 using BifrostQL.Core.QueryModel;
 using BifrostQL.Core.Resolvers;
@@ -292,6 +293,21 @@ namespace BifrostQL.Core.Modules.Retention
                     continue;
                 }
 
+                IReadOnlySet<string> waiting;
+                try
+                {
+                    waiting = await PendingChangeStore.ReadPendingPurgesAsync(
+                        target.Model, table, target.ConnFactory, cancellationToken);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    // Without them the pass would queue the same deletes again.
+                    _logger?.LogError(ex, "Retention purge could not read which deletes of '{Schema}.{Table}' wait for approval; skipping it this pass.",
+                        table.TableSchema, table.DbName);
+                    failures.Sweeps++;
+                    continue;
+                }
+
                 foreach (var tenant in tenants)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
@@ -299,7 +315,7 @@ namespace BifrostQL.Core.Modules.Retention
                     {
                         rowsPurged += await SweepTableForTenantAsync(
                             target.Model, table, target.Config, tenantColumn, tenant, target.Endpoint, now, cancellationToken,
-                            dryRun, candidates, failures);
+                            dryRun, candidates, failures, waiting);
                     }
                     catch (Exception ex) when (ex is not OperationCanceledException)
                     {
@@ -430,11 +446,13 @@ namespace BifrostQL.Core.Modules.Retention
         /// context. Internal so a test can prove tenant isolation is STRUCTURAL: running this under
         /// tenant A's synthesized context leaves tenant B's expired rows untouched because the
         /// pipeline narrows every delete to tenant A — not because the engine filtered.
+        /// Rows in <paramref name="waiting"/> are passed over: their purge already waits for approval.
         /// </summary>
         internal async Task<int> SweepTableForTenantAsync(
             IDbModel model, IDbTable table, RetentionConfig config, string? tenantColumn,
             object? tenantValue, string? endpoint, DateTime now, CancellationToken cancellationToken,
-            bool dryRun = false, List<RetentionCandidate>? candidates = null, PurgeFailures? failures = null)
+            bool dryRun = false, List<RetentionCandidate>? candidates = null, PurgeFailures? failures = null,
+            IReadOnlySet<string>? waiting = null)
         {
             var purged = 0;
             failures ??= new PurgeFailures();
@@ -443,7 +461,7 @@ namespace BifrostQL.Core.Modules.Retention
                 purged += await PurgeRetainAsync(model, table, config, tenantColumn, tenantValue, endpoint, now, cancellationToken, dryRun, candidates, failures);
 
             if (config.ExpiresLiveRows)
-                purged += await PurgeTtlAsync(model, table, config, tenantColumn, tenantValue, endpoint, now, cancellationToken, dryRun, candidates, failures);
+                purged += await PurgeTtlAsync(model, table, config, tenantColumn, tenantValue, endpoint, now, cancellationToken, dryRun, candidates, failures, waiting);
 
             return purged;
         }
@@ -496,7 +514,7 @@ namespace BifrostQL.Core.Modules.Retention
         private async Task<int> PurgeTtlAsync(
             IDbModel model, IDbTable table, RetentionConfig config, string? tenantColumn,
             object? tenantValue, string? endpoint, DateTime now, CancellationToken cancellationToken,
-            bool dryRun, List<RetentionCandidate>? candidates, PurgeFailures failures)
+            bool dryRun, List<RetentionCandidate>? candidates, PurgeFailures failures, IReadOnlySet<string>? waiting)
         {
             var cutoff = now - config.TtlWindow!.Value;
             // Default read context: the soft-delete filter (if any) hides already-deleted rows, which
@@ -523,7 +541,7 @@ namespace BifrostQL.Core.Modules.Retention
                     Endpoint = endpoint,
                     HiddenTableAccess = HiddenTableAccess.Granted,
                 };
-            });
+            }, waiting);
         }
 
         // The one read-then-delete loop both modes share. Reads expired rows in key order, a batch
@@ -536,7 +554,8 @@ namespace BifrostQL.Core.Modules.Retention
             IDbTable table, RetentionMode mode, string anchorColumn, DateTime cutoff,
             IDictionary<string, object?> readContext, object? tenantValue, string? endpoint,
             bool dryRun, List<RetentionCandidate>? candidates, PurgeFailures failures,
-            CancellationToken cancellationToken, Func<ExpiredRow, MutationIntent> deleteIntent)
+            CancellationToken cancellationToken, Func<ExpiredRow, MutationIntent> deleteIntent,
+            IReadOnlySet<string>? waiting = null)
         {
             var purged = 0;
             var visited = 0;
@@ -544,8 +563,15 @@ namespace BifrostQL.Core.Modules.Retention
             while (visited < _maxRowsPerPass)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                var limit = Math.Min(_batchSize, _maxRowsPerPass - visited);
-                var rows = await ReadExpiredKeysAsync(table, anchorColumn, cutoff, readContext, endpoint, after, limit, cancellationToken);
+                // A row whose purge waits for approval is passed over and not counted, or a table with
+                // _maxRowsPerPass of them would never reach the rows behind. The read stays a whole
+                // batch then, so a small remainder does not walk past them one by one.
+                var remaining = _maxRowsPerPass - visited;
+                var limit = waiting is { Count: > 0 } ? _batchSize : Math.Min(_batchSize, remaining);
+                var read = await ReadExpiredKeysAsync(table, anchorColumn, cutoff, readContext, endpoint, after, limit, cancellationToken);
+                var rows = waiting is { Count: > 0 }
+                    ? read.Where(row => !waiting.Contains(PendingChangeStore.RowKey(row.PrimaryKey))).Take(remaining).ToList()
+                    : read;
                 visited += rows.Count;
 
                 // Dry-run reports the SAME candidate set the reads produce and routes NO delete —
@@ -569,9 +595,9 @@ namespace BifrostQL.Core.Modules.Retention
                         }
                     }
 
-                if (rows.Count < limit)
+                if (read.Count < limit)
                     break;
-                after = rows[^1].PrimaryKey;
+                after = read[^1].PrimaryKey;
             }
             return purged;
         }

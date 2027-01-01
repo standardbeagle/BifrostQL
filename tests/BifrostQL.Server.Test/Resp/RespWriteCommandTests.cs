@@ -131,6 +131,19 @@ namespace BifrostQL.Server.Test.Resp
                 intent[0] = Update dbo.users [1L] {name: "x"} as {tenantId: 1}
                 """) { Answer = NullAffected },
 
+            // HMSET: HSET's write with SET's reply.
+            new("HMSet_SetsNamedColumns", ["HMSET", "users:1", "name", "bob"], """
+                reply = +OK
+                intent[0] = Update dbo.users [1L] {name: "bob"} as {tenantId: 1}
+                users(1).name = "bob"
+                """),
+            new("HMSet_AnotherTenantsRow", ["HMSET", "users:3", "name", "hacked"], """
+                reply = $nil
+                intent[0] = Update dbo.users [3L] {name: "hacked"} as {tenantId: 1}
+                """),
+            new("HMSet_OddArgumentCount", ["HMSET", "users:1", "name"], "reply = -ERR wrong number of arguments for 'hmset' command"),
+            new("HMSet_WritesDisabled", ["HMSET", "users:1", "name", "changed"], "reply = -ERR write commands are disabled") { Writes = false },
+
             // DEL: the pipeline decides hard or soft. One key is one intent; more are one batch, so one
             // transaction, per table. The reply counts the rows deleted, not the keys sent.
             new("Del_SingleKey", ["DEL", "users:1"], """
@@ -246,6 +259,7 @@ namespace BifrostQL.Server.Test.Resp
             {
                 "SET" => new RespSetCommandHandler(),
                 "HSET" => new RespHSetCommandHandler(),
+                "HMSET" => new RespHMSetCommandHandler(),
                 "DEL" => new RespDelCommandHandler(),
                 _ => new RespMSetCommandHandler(),
             };

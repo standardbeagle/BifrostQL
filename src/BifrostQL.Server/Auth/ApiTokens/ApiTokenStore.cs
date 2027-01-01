@@ -167,7 +167,7 @@ namespace BifrostQL.Server.Auth.ApiTokens
                     ReferenceEquals(l.ChildTable, table)
                     && string.Equals(l.ChildId.ColumnName, "person_id", StringComparison.OrdinalIgnoreCase));
                 people = link?.ParentTable
-                    ?? throw Fault($"ApiTokens:Table '{settings.Table}'.person_id has no foreign key; set ApiTokens:People:Table.");
+                    ?? throw Fault($"ApiTokens:Table '{settings.Table}'.person_id has no foreign key to a served table; serve the people table, or set ApiTokens:People:Table.");
                 key = link.ParentId;
             }
             if (settings.PeopleKey is not null)

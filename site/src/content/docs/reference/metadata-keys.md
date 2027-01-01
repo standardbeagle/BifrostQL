@@ -399,7 +399,7 @@ Model load accepts **201** built-in keys: 58 at model scope, 117 at table scope 
 | `hidden` | table, column | Hide this table or column from the UI. |
 | `label` | table, column | On a column, the heading people see for it in place of its database name. On a table, the name of the column whose value labels each row (a foreign key to the table shows that column's value). |
 | `readonly` | column | Accepted by model load but has no effect: nothing in BifrostQL reads it. It reaches clients only as a raw pair in admin-only `_dbSchema` metadata. |
-| `visibility` | table, column | Visibility marker for tables, columns, and schema artifacts. |
+| `visibility` | table, column | `hidden` leaves a table or column out of everything the endpoint serves; `visible` publishes it. Every table is visible unless a rule hides it, except the table `AddBifrostLocalAuth` signs users in from: that one is served only when a rule names it, `schema.table` without a wildcard, and sets `visible`. Its password-hash column is never served, and its role column can be written only by callers a `write-requires` rule on that column names. Versions up to NuGet `0.4.1326` serve that table like any other, so hide it there. |
 
 ### Validation
 

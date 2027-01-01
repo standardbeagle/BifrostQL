@@ -3,14 +3,11 @@ using BifrostQL.Core.Model;
 using BifrostQL.MySql;
 using BifrostQL.Ngsql;
 using BifrostQL.Sqlite;
-using BifrostQL.SqlServer;
-using BifrostQL.TestDb;
 using BifrostQL.Tool.Commands;
 using FluentAssertions;
 using Microsoft.Data.Sqlite;
-using Xunit;
 
-namespace BifrostQL.Tool.Test;
+namespace BifrostQL.Integration.Test.Cli;
 
 /// <summary>
 /// <c>bifrost watch</c> failed every poll on SQL Server (<c>Invalid column name 'TABLE_TYPE'</c>)

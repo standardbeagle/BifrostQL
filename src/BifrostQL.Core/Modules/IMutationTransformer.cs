@@ -693,6 +693,7 @@ public sealed class MutationTransformersWrap : IMutationTransformers
         // built from its output, shares one name space; keys that are already column
         // names (tenant, soft-delete, audit) pass through untouched.
         var currentData = Resolvers.DbParameterBinder.ToDbColumnKeys(table, data);
+        Approval.ApprovalInterceptMutationHook.NoteSentColumns(table, context, currentData.Keys);
         // A pointer the server made becomes its text here; one the caller sent is judged below.
         var callerPointers = Storage.FilePointerGuard.TakeCallerPointers(table, mutationType, currentData);
         // Binary columns arrive as base64 text (the form reads emit); bind their bytes.

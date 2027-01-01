@@ -1,3 +1,4 @@
+using BifrostQL.Server.Logging;
 using System.Security.Cryptography;
 using System.Net.Security;
 using System.Text;
@@ -40,13 +41,11 @@ namespace BifrostQL.Server.Resp
         private readonly RespConnectionLimiter _connectionLimiter;
         private readonly RespAuthRateLimiter _authRateLimiter;
         private readonly IPasswordHasher<string> _passwordHasher;
-        // A hash computed lazily (once per handler instance, which Kestrel resolves once) so an
-        // unknown username spends the same PBKDF2 work as a real verification — the miss path
-        // must not return before any VerifyHashedPassword call, or the hashing cost becomes a
-        // user-existence timing oracle (invariant 2). Mirrors ODataAuthenticator's dummy hash.
-        private string? _dummyHash;
-        private string DummyHash => _dummyHash ??= _passwordHasher.HashPassword(
-            "^@bifrost-resp-timing-guard", "^@bifrost-resp-timing-guard-password");
+        // The settings every stored hash is declared to have, and the hash with those settings that an
+        // unknown username is verified against: it spends the same PBKDF2 work as a real
+        // verification (invariant 2).
+        private readonly RespPasswordHashSettings _hashSettings;
+        private readonly string _standInHash;
         private readonly ILogger<RespConnectionHandler> _logger;
         private static long _connectionCounter;
 
@@ -88,6 +87,7 @@ namespace BifrostQL.Server.Resp
             _authRateLimiter = authRateLimiter ?? new RespAuthRateLimiter(
                 options?.MaxAuthAttemptsPerSource ?? 100,
                 options?.MaxAuthAttemptsPerAccount ?? 10,
+                options?.MaxAuthAttemptsPerAccountAcrossSources ?? 100,
                 options?.AuthRateLimitWindow ?? TimeSpan.FromMinutes(1),
                 () => _timeProvider.GetUtcNow());
             _credentials = credentials ?? throw new ArgumentNullException(nameof(credentials));
@@ -95,12 +95,17 @@ namespace BifrostQL.Server.Resp
             _authFactory = authFactory ?? throw new ArgumentNullException(nameof(authFactory));
             _services = services ?? throw new ArgumentNullException(nameof(services));
             _options = options ?? throw new ArgumentNullException(nameof(options));
+            _hashSettings = new RespPasswordHashSettings(_options.PasswordHashAlgorithm, _options.PasswordHashIterations);
+            _standInHash = _hashSettings.NewStandIn();
             // SLICE 2-5 attach data commands here: registered IRespCommandHandler instances are
             // indexed by their upper-case command name for O(1) case-insensitive dispatch below.
             _dataHandlers = (dataHandlers ?? Enumerable.Empty<IRespCommandHandler>())
                 .ToDictionary(h => h.Name.ToUpperInvariant(), StringComparer.Ordinal);
             _logger = logger ?? NullLogger<RespConnectionHandler>.Instance;
         }
+
+        /// <summary>The limits this door holds sign-ins to, for the state model's driver.</summary>
+        internal RespAuthRateLimiter RateLimiter => _authRateLimiter;
 
         public override async Task OnConnectedAsync(ConnectionContext connection)
         {
@@ -207,7 +212,7 @@ namespace BifrostQL.Server.Resp
                     // session is treated as past the handshake and lives under the idle timeout,
                     // which an active client resets on every command.
                     // A successful AUTH (or HELLO … AUTH) retired the deadline itself, before its
-                    // +OK was written (TryAuthenticateAsync). Nothing a peer reaches for free
+                    // +OK was written (VerifyAsync). Nothing a peer reaches for free
                     // (PING, a failed AUTH, HELLO) touches it.
                     if (!session.IsAuthenticated && wasAuthenticated)
                         // RESET dropped a credentialed session back to anonymous. The deadline was
@@ -472,11 +477,9 @@ namespace BifrostQL.Server.Resp
                 // confidentiality requirement, checked before the credential is resolved.
                 if (!await RequireConfidentialTransportAsync(stream, session, ct))
                     return;
-                if (!await AdmitAuthAttemptAsync(stream, session, authUser, ct))
-                    return;
-                if (!await TryAuthenticateAsync(session, deadline, authUser, authPass ?? string.Empty, ct))
+                if (await SignInAsync(session, deadline, authUser, authPass ?? string.Empty, ct) is { } refusal)
                 {
-                    await Reply(stream, RespValue.Err(RespProtocol.WrongPassError), ct);
+                    await Reply(stream, RespValue.Err(refusal), ct);
                     return;
                 }
             }
@@ -519,17 +522,10 @@ namespace BifrostQL.Server.Resp
                     return;
             }
 
-            // Attempt budget BEFORE the credential is resolved or compared, so a guessing loop is
-            // refused at essentially no cost. The refusal names only the rate limit: varying it by
-            // whether the account exists would rebuild the enumeration oracle the uniform WRONGPASS
-            // reply exists to prevent.
-            if (!await AdmitAuthAttemptAsync(stream, session, user, ct))
-                return;
-
-            if (!await TryAuthenticateAsync(session, deadline, user, pass, ct))
+            if (await SignInAsync(session, deadline, user, pass, ct) is { } refusal)
             {
                 // Redis keeps the connection usable after a failed AUTH so the client can retry.
-                await Reply(stream, RespValue.Err(RespProtocol.WrongPassError), ct);
+                await Reply(stream, RespValue.Err(refusal), ct);
                 return;
             }
             await Reply(stream, RespValue.Simple(RespProtocol.Ok), ct);
@@ -562,20 +558,63 @@ namespace BifrostQL.Server.Resp
         }
 
         /// <summary>
-        /// Counts one authentication attempt against this connection's source and the supplied
-        /// account, answering the uniform rate-limit refusal once either budget is spent. Called
-        /// before any credential lookup or compare, by both AUTH and inline <c>HELLO … AUTH</c>.
+        /// One sign-in, by AUTH or inline <c>HELLO … AUTH</c>, held to the limits. Returns null when the
+        /// session is authenticated, else the error to answer.
+        ///
+        /// <para>The limits are checked BEFORE the credential is resolved or compared, so a guessing
+        /// loop is refused at essentially no cost. That refusal names only the rate limit: varying it by
+        /// whether the account exists would rebuild the enumeration oracle the uniform WRONGPASS reply
+        /// exists to prevent.</para>
         /// </summary>
-        private async Task<bool> AdmitAuthAttemptAsync(
-            Stream stream, RespSession session, string user, CancellationToken ct)
+        private async Task<string?> SignInAsync(
+            RespSession session, ProtocolPreAuthDeadline deadline, string user, string pass, CancellationToken ct)
         {
-            if (_authRateLimiter.TryAttempt(session.Source, user))
-                return true;
-            // The account is deliberately absent from the log line as well as the reply.
-            _logger.LogWarning(
-                "resp: authentication attempt refused by the rate limiter (source {Source}).", session.Source);
-            await Reply(stream, RespValue.Err(RespProtocol.AuthRateLimitedError), ct);
-            return false;
+            if (!_authRateLimiter.TryBegin(session.Source, user, out var attempt))
+            {
+                // The account is deliberately absent from the log line as well as the reply.
+                _logger.LogWarning(
+                    "resp: authentication attempt refused by the rate limiter (source {Source}).", session.Source);
+                return RespProtocol.AuthRateLimitedError;
+            }
+
+            // Without an answer from the store no password is checked, so the attempt does not count.
+            var outcome = RespAuthRateLimiter.Outcome.NotChecked;
+            try
+            {
+                var login = await _credentials.FindAsync(user, ct);
+                outcome = RespAuthRateLimiter.Outcome.Failed;
+                if (!await VerifyAsync(session, deadline, user, WithDeclaredHashSettings(user, login), pass, ct))
+                    return RespProtocol.WrongPassError;
+                outcome = RespAuthRateLimiter.Outcome.SignedIn;
+                return null;
+            }
+            finally
+            {
+                _authRateLimiter.Complete(attempt, outcome);
+            }
+        }
+
+        /// <summary>
+        /// The login, or null when its hash does not have the declared algorithm and iteration count. An
+        /// unknown name is verified against a hash with the declared settings, so every login that is
+        /// served must have them too; one that differs is answered like an unknown name, and the
+        /// operator is told in the log.
+        /// </summary>
+        private RespLogin? WithDeclaredHashSettings(string user, RespLogin? login)
+        {
+            if (login is null)
+                return null;
+            var settings = RespPasswordHashSettings.Of(login.PasswordHash);
+            if (settings == _hashSettings)
+                return login;
+            _logger.LogError(
+                "resp: login {Username} is refused: its password hash has {Settings}, but RespWireOptions declares " +
+                "{DeclaredAlgorithm} with {DeclaredIterations} iterations. Set PasswordHashAlgorithm and " +
+                "PasswordHashIterations to what the credential store uses, or hash this login's password again.",
+                LogText.Escape(user),
+                settings is { } found ? $"{found.Algorithm} with {found.Iterations} iterations" : "another format than PasswordHasher's",
+                _hashSettings.Algorithm, _hashSettings.Iterations);
+            return null;
         }
 
         /// <summary>
@@ -584,16 +623,15 @@ namespace BifrostQL.Server.Resp
         /// false — leaving the session unauthenticated — on an unknown user, a wrong password,
         /// or an identity that does not project (never establishes an anonymous session).
         /// </summary>
-        private async Task<bool> TryAuthenticateAsync(
-            RespSession session, ProtocolPreAuthDeadline deadline, string user, string pass, CancellationToken ct)
+        private async Task<bool> VerifyAsync(
+            RespSession session, ProtocolPreAuthDeadline deadline, string user, RespLogin? login, string pass,
+            CancellationToken ct)
         {
-            var login = await _credentials.FindAsync(user, ct);
-
-            // Run the hash verification UNCONDITIONALLY against the real hash or a precomputed
-            // dummy hash, BEFORE the null/existence check, so an unknown user spends the same
+            // Run the hash verification UNCONDITIONALLY against the real hash or the stand-in,
+            // BEFORE the null/existence check, so an unknown user spends the same
             // PBKDF2 work as a wrong password and is not distinguishable by timing —
             // short-circuiting on `login is null` would skip the verify and leak it (invariant 2).
-            var hash = login?.PasswordHash ?? DummyHash;
+            var hash = login?.PasswordHash ?? _standInHash;
             var matches = _passwordHasher.VerifyHashedPassword(user, hash, pass)
                 != PasswordVerificationResult.Failed;
             if (login is null || !matches)

@@ -27,6 +27,10 @@ namespace BifrostQL.Core.Modules.Cdc
     /// <see cref="ConfigurationProbeInterval"/>, doubling to the back-off ceiling, and the first
     /// success resumes delivery. <see cref="Resume"/> (called when the configuration reloads)
     /// resumes at once.</para>
+    ///
+    /// <para><b>Event faults hold nothing back</b>, but while the latest delivery failed
+    /// <see cref="Status"/> says <see cref="CdcSinkState.BackingOff"/>: a sink that gets nothing
+    /// through must not look healthy because each event failed on its own.</para>
     /// </summary>
     public sealed class GuardedEventSink : IOutcomeEventSink
     {
@@ -48,6 +52,10 @@ namespace BifrostQL.Core.Modules.Cdc
         private EventFaultScope _scope;
         private string? _reason;
         private DateTimeOffset? _since;
+        // Failures in a row that held nothing back (EventFaultScope.Event), since _failingSince.
+        private int _failures;
+        private string? _failure;
+        private DateTimeOffset _failingSince;
 
         /// <summary>Wraps <paramref name="inner"/> so an endpoint or configuration fault backs off or pauses it as a whole.</summary>
         /// <param name="name">The sink's name in logs and status (for example <c>postmark</c>).</param>
@@ -82,7 +90,9 @@ namespace BifrostQL.Core.Modules.Cdc
                 lock (_gate)
                 {
                     if (_faults == 0)
-                        return new CdcSinkStatus(Name, CdcSinkState.Healthy, null, null, null, 0);
+                        return _failures == 0
+                            ? new CdcSinkStatus(Name, CdcSinkState.Healthy, null, null, null, 0)
+                            : new CdcSinkStatus(Name, CdcSinkState.BackingOff, _failure, _failingSince, null, _failures);
                     var state = _scope == EventFaultScope.Configuration ? CdcSinkState.Paused : CdcSinkState.BackingOff;
                     return new CdcSinkStatus(Name, state, _reason, _since, _openUntil, _faults);
                 }
@@ -127,10 +137,15 @@ namespace BifrostQL.Core.Modules.Cdc
                     ? await outcome.DeliverAsync(envelope, idempotencyKey, context!, cancellationToken)
                     : new EventDelivery(await _inner.DeliverAsync(envelope, idempotencyKey, cancellationToken));
             }
-            catch
+            catch (Exception ex)
             {
-                if (probe)
-                    lock (_gate) _probing = false;
+                lock (_gate)
+                {
+                    if (probe)
+                        _probing = false;
+                    if (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+                        NoteFailure(ex.GetType().Name);
+                }
                 throw;
             }
 
@@ -146,6 +161,10 @@ namespace BifrostQL.Core.Modules.Cdc
                         "CDC sink '{Sink}' is answering again after {Faults} failed tries; resuming delivery.", Name, _faults);
                     Reset();
                 }
+                if (delivery.Result != EventDeliveryResult.TransientFailure)
+                    _failures = 0;
+                else if (!delivery.NotAttempted)
+                    NoteFailure(delivery.Reason ?? "the last delivery failed; the log says why");
                 return delivery;
             }
         }
@@ -197,6 +216,13 @@ namespace BifrostQL.Core.Modules.Cdc
             return delivery with { RetryAfter = wait, NotAttempted = delivery.NotAttempted || configuration };
         }
 
+        private void NoteFailure(string reason)
+        {
+            if (_failures++ == 0)
+                _failingSince = _time.GetUtcNow();
+            _failure = reason;
+        }
+
         private void Reset()
         {
             _faults = 0;
@@ -216,7 +242,7 @@ namespace BifrostQL.Core.Modules.Cdc
         /// <summary>Delivering normally.</summary>
         Healthy,
 
-        /// <summary>The endpoint is failing (rate limit, server error, outage); events wait and are retried with back-off.</summary>
+        /// <summary>The latest delivery failed (rate limit, server error, outage); what failed waits and is retried with back-off.</summary>
         BackingOff,
 
         /// <summary>The sink's configuration was refused (token, sender, account): events are held until it is fixed.</summary>
@@ -256,7 +282,7 @@ namespace BifrostQL.Core.Modules.Cdc
     /// <param name="State">The state.</param>
     /// <param name="Reason">Why events are held, log-safe (status and error code, never a message or address); null when healthy.</param>
     /// <param name="Since">When the current problem began; null when healthy.</param>
-    /// <param name="NextAttemptAt">When the sink is next tried; null when healthy.</param>
+    /// <param name="NextAttemptAt">When the sink is next tried; null when it is not held back and each event is retried at its own time.</param>
     /// <param name="ConsecutiveFailures">Failed tries in a row.</param>
     public sealed record CdcSinkStatus(
         string Name, CdcSinkState State, string? Reason, DateTimeOffset? Since, DateTimeOffset? NextAttemptAt, int ConsecutiveFailures);

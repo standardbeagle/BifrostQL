@@ -317,7 +317,8 @@ namespace BifrostQL.Core.Modules.Cdc
         private async Task<(IDbModel? Model, IDbConnFactory? ConnFactory)> ResolveAsync()
         {
             // CDC is single-endpoint: this dispatcher (and the webhook sink's secret
-            // resolution beside it) reads the FIRST registered endpoint only. In a
+            // resolution beside it) reads one endpoint only, the first by path in ordinal
+            // order (PathCache.Paths), whatever order they were registered in. In a
             // multi-database host that means the other endpoints' outboxes are never
             // drained — a silent first-pick is the multi-DB hazard the HTTP and binary
             // transports refuse outright, so at minimum it must be visible to the operator.
@@ -326,9 +327,9 @@ namespace BifrostQL.Core.Modules.Cdc
                 _warnedMultiEndpoint = true;
                 _logger?.LogWarning(
                     "CDC outbox dispatcher supports a single endpoint but {Count} are registered; " +
-                    "only the first registered endpoint's outbox is drained and only its " +
-                    "webhook-secret metadata signs deliveries.",
-                    _pathCache.Count);
+                    "only the outbox of the first by path in ordinal order, '{Path}', is drained and only " +
+                    "its webhook-secret metadata signs deliveries.",
+                    _pathCache.Count, _pathCache.Paths[0]);
             }
 
             Inputs? inputs;

@@ -27,13 +27,15 @@ export function prepare(lib) {
   for (const image of [GRPCURL, PYTHON]) {
     if (spawnSync('docker', ['image', 'inspect', image], {stdio: 'ignore'}).status !== 0) execFileSync('docker', ['pull', '-q', image], {timeout: 300000});
   }
-  const done = path.join(lib, `.grpcio-tools-${TOOLS}`);
-  if (fs.existsSync(done)) return;
-  fs.rmSync(lib, {recursive: true, force: true});
-  fs.mkdirSync(lib, {recursive: true});
-  execFileSync('docker', [...python(lib, lib), 'pip', 'install', '-q', '--disable-pip-version-check', '--target', '/lib-py',
+  const marker = `.grpcio-tools-${TOOLS}`, next = `${lib}.next`;
+  if (fs.existsSync(path.join(lib, marker))) return;
+  fs.rmSync(next, {recursive: true, force: true});
+  fs.mkdirSync(next, {recursive: true});
+  execFileSync('docker', [...python(next, next), 'pip', 'install', '-q', '--disable-pip-version-check', '--target', '/lib-py',
     `grpcio==${TOOLS}`, `grpcio-tools==${TOOLS}`], {stdio: ['ignore', 'inherit', 'inherit'], timeout: 300000});
-  fs.writeFileSync(done, '');
+  fs.writeFileSync(path.join(next, marker), '');
+  fs.rmSync(lib, {recursive: true, force: true});
+  fs.renameSync(next, lib); // only a complete install gets the name that takes look for
 }
 
 // `grpcurl(user, args)` and `shell(user, command)`, which runs in `dir`, the client's folder.

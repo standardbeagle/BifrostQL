@@ -33,6 +33,7 @@ namespace BifrostQL.Core.Model.Relationships
         {
             // Step 1: Foreign key relationships (most reliable)
             _fkStrategy.DiscoverRelationships(model, foreignKeys);
+            foreignKeys = foreignKeys.Where(fk => !fk.CascadeOnly).ToList();
 
             // Step 2: Name-based relationships (for convention-based naming)
             var nameStrategy = new NameBasedRelationshipStrategy(prefixGroups);

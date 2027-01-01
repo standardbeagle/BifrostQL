@@ -26,7 +26,16 @@ namespace BifrostQL.Core.Model.Relationships
             var resolved = new List<ResolvedForeignKey>(foreignKeys.Count);
             foreach (var fk in foreignKeys)
             {
-                if (!TryResolve(fk, tablesByDbName, out var resolvedFk) || hidden.Contains(resolvedFk.ChildTable))
+                var cascades = fk.OnDelete == ForeignKeyDeleteRule.Cascade;
+                if (!TryResolve(fk, tablesByDbName, out var resolvedFk))
+                {
+                    if (cascades && model is DbModel loaded)
+                        loaded.UnfollowedCascades.Add(fk);
+                    continue;
+                }
+                if (cascades && resolvedFk.ParentTable is DbTable cascading)
+                    cascading.DeleteCascades.Add(LinkOf(resolvedFk, resolvedFk.ParentTable.GraphQlName));
+                if (fk.CascadeOnly || hidden.Contains(resolvedFk.ChildTable))
                     continue;
                 if (!hidden.Contains(resolvedFk.ParentTable))
                     resolved.Add(resolvedFk);

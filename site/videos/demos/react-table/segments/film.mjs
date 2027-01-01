@@ -279,7 +279,6 @@ export default async function run(d) {
   await n7.said;
   await d.hold("Ada Park's orders", 900);
   await desk('point');
-  since = sent.length;
   await d.click(T('table-search'), {ms: 250});
   await d.page.keyboard.press('Control+A');
   await d.page.keyboard.press('Backspace');

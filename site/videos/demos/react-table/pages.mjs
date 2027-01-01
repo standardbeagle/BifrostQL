@@ -114,7 +114,7 @@ export function deskPage() {
   // A file, line for line. gone: lines folded away until reveal(). The numbers count the lines on screen.
   window.code = ({file, sub, text, size, lh, gone = []}) => {
     $('file').textContent = file; $('sub').textContent = sub || ''; $('note').className = '';
-    $('lines').style.font = '500 ' + size + 'px/' + lh + 'px ${MONO.replace(/'/g, "\\'")}';
+    $('lines').style.font = '500 ' + size + 'px/' + lh + 'px ' + ${JSON.stringify(MONO)};
     $('lines').innerHTML = text.replace(/\\n$/, '').split('\\n').map((l, i) => '<div style="height:' + lh + 'px" class="' + (gone.includes(i) ? 'gone' : '') + '">' + color(l) + '</div>').join('');
   };
   const lines = () => [...$('lines').children];

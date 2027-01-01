@@ -15,6 +15,8 @@ const {WAREHOUSE_PORT: port, WEBHOOK_SECRET: secret, KEYS_FILE: file} = process.
 const seen = new Set(fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split('\n').filter(Boolean) : []);
 const now = () => new Date().toISOString().slice(11, 23);
 let hangUp = false;
+// What a caller sent, kept on its line of the log.
+const plain = (v) => String(v).replace(/[\r\n]/g, ' ');
 
 const verified = (raw, header = '') => {
   const ours = Buffer.from(`sha256=${crypto.createHmac('sha256', secret).update(raw).digest('hex')}`);
@@ -26,14 +28,14 @@ const server = http.createServer(async (req, res) => {
   const parts = [];
   for await (const c of req) parts.push(c);
   const raw = Buffer.concat(parts);
-  const at = `${now()} POST ${req.url}`;
+  const at = `${now()} POST ${plain(req.url)}`;
   if (!verified(raw, req.headers['x-bifrost-signature'])) {
     console.log(`${at}\n  bad signature, 401`);
     return res.writeHead(401).end();
   }
   const key = req.headers['idempotency-key'];
   const {data} = JSON.parse(raw);
-  const head = `${at}\n  key ${key}  id ${data.id}  status ${data.status}\n  signature verified`;
+  const head = `${at}\n  key ${plain(key)}  id ${plain(data.id)}  status ${plain(data.status)}\n  signature verified`;
   if (seen.has(key)) {
     console.log(`${head}\n  seen before, skipped, 200`);
     return res.end();

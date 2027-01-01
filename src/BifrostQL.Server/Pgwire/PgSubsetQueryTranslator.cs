@@ -75,6 +75,12 @@ namespace BifrostQL.Server.Pgwire
             if (stmt.Where is not null)
                 query.Filter = TableFilter.FromObject(BuildFilter(stmt.Where, scope, binding, depth: 0), fromTable);
 
+            if (joinLink is not null)
+            {
+                var matched = MatchedRowsOnly(joinLink, fromTable);
+                query.Filter = query.Filter is null ? matched : TableFilter.CombineAnd(query.Filter, matched);
+            }
+
             foreach (var term in stmt.OrderBy)
             {
                 var col = ResolveRootColumn(term.Column, scope, "ORDER BY");
@@ -196,9 +202,27 @@ namespace BifrostQL.Server.Pgwire
             return link;
         }
 
+        /// <summary>
+        /// What makes the join an INNER one: only FROM rows whose joined row exists and is visible
+        /// to the caller. A link alone reads as an outer join, with NULLs beside an unmatched row.
+        /// Written as a filter through the relationship, so the pipeline adds the joined table's own
+        /// row filters to it (<see cref="TableFilter.TraversedTableFilter"/>), and the database drops
+        /// the rows before LIMIT, OFFSET and the row ceiling count them.
+        /// </summary>
+        private static TableFilter MatchedRowsOnly(JoinResolution join, IDbTable fromTable) =>
+            TableFilter.FromObject(
+                new Dictionary<string, object?>
+                {
+                    [join.LinkFieldName] = new Dictionary<string, object?>
+                    {
+                        [join.ParentKey.GraphQlName] = new Dictionary<string, object?> { [FilterOperators.Null] = false },
+                    },
+                },
+                fromTable);
+
         // ---- join resolution -------------------------------------------------
 
-        private sealed record JoinResolution(IDbTable ConnectedTable, string LinkFieldName);
+        private sealed record JoinResolution(IDbTable ConnectedTable, string LinkFieldName, ColumnDto ParentKey);
 
         /// <summary>
         /// Resolves a written JOIN to a forward single-column FK single-link on the
@@ -256,7 +280,7 @@ namespace BifrostQL.Server.Pgwire
                 throw RejectFeature($"JOIN to '{target.DbName}' uses a composite foreign key, which is not supported.");
 
             ValidateOnClause(stmt, fromTable, target, link);
-            return new JoinResolution(target, fieldName);
+            return new JoinResolution(target, fieldName, link.ParentId);
         }
 
         /// <summary>

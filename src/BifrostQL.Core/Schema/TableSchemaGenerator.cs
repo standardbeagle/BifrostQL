@@ -378,7 +378,10 @@ namespace BifrostQL.Core.Schema
                 // column is NOT NULL: a caller without the grant receives null
                 // for it, and a non-null GraphQL type would turn that mask into
                 // an execution error.
-                var fieldType = ResolveFieldType(column, column.IsNullable || MayBeMasked(column), FieldTypeKind.Type);
+                // A history table's copy of a withheld tracked column is masked the same way.
+                var nullable = column.IsNullable || MayBeMasked(column)
+                    || Modules.History.HistoryTrailReader.MayBeWithheld(model, _table, column);
+                var fieldType = ResolveFieldType(column, nullable, FieldTypeKind.Type);
                 builder.AppendLine($"\t{column.GraphQlName} : {fieldType}");
             }
 

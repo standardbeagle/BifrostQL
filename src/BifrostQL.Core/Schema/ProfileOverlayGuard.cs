@@ -1,6 +1,7 @@
 using BifrostQL.Core.Auth;
 using BifrostQL.Core.Model;
 using BifrostQL.Core.Modules;
+using BifrostQL.Core.Modules.History;
 using BifrostQL.Core.Utils;
 
 namespace BifrostQL.Core.Schema;
@@ -38,6 +39,8 @@ namespace BifrostQL.Core.Schema;
 /// the chat connector keys on a table the base gives no <c>chat-connector</c>;</item>
 /// <item>set <c>policy-default: deny</c>, over <c>allow</c> too.</item>
 /// </list>
+/// A profile whose metadata stops a trail from following its table's <c>auto-filter</c>, such as a
+/// row filter added to the history table, is refused too.
 /// A key the base sets with no value is set: replacing it is a change, not an addition. Any other
 /// difference is refused, a stricter-looking one included: fail closed.
 /// </summary>
@@ -144,6 +147,11 @@ public static class ProfileOverlayGuard
             var name = $"{baseTable.TableSchema}.{baseTable.DbName}";
             if (!profileTables.TryGetValue((baseTable.TableSchema, baseTable.DbName), out var profileTable))
                 continue;
+
+            if (HistoryAutoFilterScope.For(baseModel, baseTable).IsActive
+                && HistorySurface.ResolveReadTarget(profileModel, profileTable) is not null
+                && !HistoryAutoFilterScope.For(profileModel, profileTable).IsActive)
+                widened.Add($"{name} '{MetadataKeys.Security.AutoFilter}' scopes its history in the base and not in the profile");
 
             var baseHidden = baseModel.HiddenTables.Contains(baseTable);
             if (baseHidden && profileVisible.Contains(profileTable))

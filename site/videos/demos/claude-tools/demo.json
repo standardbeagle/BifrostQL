@@ -1,6 +1,6 @@
 {
   "name": "claude-tools",
-  "posterAt": 60,
+  "posterAt": 45,
   "setup": {
     "upstream": "./upstream.mjs",
     "waitFor": "http://127.0.0.1:5447/",

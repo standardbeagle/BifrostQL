@@ -1,6 +1,6 @@
 {
   "name": "ai-change",
-  "posterAt": 60,
+  "posterAt": 44,
   "setup": {
     "upstream": "./upstream.mjs",
     "waitFor": "http://127.0.0.1:5475/",

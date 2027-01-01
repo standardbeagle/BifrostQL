@@ -1,6 +1,6 @@
 {
   "name": "chat-in-your-app",
-  "posterAt": 75,
+  "posterAt": 22,
   "setup": {
     "upstream": "./upstream.mjs",
     "waitFor": "http://127.0.0.1:5445/",

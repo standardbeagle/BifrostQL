@@ -248,6 +248,17 @@ tracked table's decrypt/mask projection:
 - Read-gated columns (`read-requires` or `policy-read-deny` on the tracked table) are
   masked to `null`, or omitted from the image when their effective `deny-mode` is
   `refuse`. Complete images remain stored on disk for audit and admins.
+- `visibility: hidden` columns are omitted for every caller, in `entity_id` too when the
+  column is part of the key.
+- A column guard your host registers (`IColumnReadGuard`) is asked about the tracked table: a
+  column it refuses is omitted, and one it masks is `null`. A scope column of the history
+  table reads `null` in both cases, so make it nullable when a guard covers it.
+
+`changed_columns` leaves out every column withheld from the caller. An update whose changed
+columns are all withheld is not returned to that caller and not counted in `total`; the
+model's `auto-filter-bypass-role` still reads it, with an empty `changed_columns`. A caller
+cannot filter or sort by a trail column that holds a value withheld from them: that answers
+`ACCESS_DENIED`.
 
 ### Limitations and system-table access
 
@@ -258,6 +269,14 @@ tracked table's decrypt/mask projection:
   writer combines `policy-row-scope` with `history`. Remove the row scope, disable
   history, or use a custom `IHistoryWriter` plugin (which generates no trail read field
   and owns its own read authorization).
+- **Row filters in code.** An `IFilterTransformer` your host registers scopes the tables its
+  `AppliesTo` accepts. When it accepts a tracked table and not the history table, the trail
+  is not scoped by it: model load logs one warning for the table, and refuses the model with
+  `:root { history-require-scope: enabled }`. Make the filter apply to the history table too,
+  on a column that table carries, turn `history` off on the tracked table, or use a custom
+  `IHistoryWriter` plugin. Load asks `AppliesTo` with an empty user context and counts an
+  exception as a match, so let it decide by table, not by caller. A transformer that only
+  guards columns should answer `false`.
 - **Name collisions.** If another table's generated GraphQL field name equals
   `<table>History`, model load fails with an error naming both tables. Rename one table or
   disable history.

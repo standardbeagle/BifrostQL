@@ -1,4 +1,5 @@
 using System.Globalization;
+using BifrostQL.Core.Utils;
 
 namespace BifrostQL.Server.S3
 {
@@ -104,6 +105,6 @@ namespace BifrostQL.Server.S3
         // last-modified must be compared truncated to seconds or a sub-second upload
         // would spuriously read as "modified after" an equal-second header value.
         private static long Seconds(DateTime lastModified)
-            => new DateTimeOffset(DateTime.SpecifyKind(lastModified, DateTimeKind.Utc)).ToUnixTimeSeconds();
+            => new DateTimeOffset(UtcInstant.Of(lastModified)).ToUnixTimeSeconds();
     }
 }

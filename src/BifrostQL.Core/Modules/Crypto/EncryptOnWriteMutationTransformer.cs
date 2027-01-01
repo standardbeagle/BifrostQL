@@ -46,7 +46,7 @@ namespace BifrostQL.Core.Modules.Crypto
 
             // An approved replay re-applies this transformer's own output (ciphertext plus its
             // original token), and an undo's restore the row as the database held it.
-            var isApprovedReplay = ApprovalInterceptMutationHook.IsApprovedReplay(context.UserContext);
+            var isApprovedReplay = ApprovedReplay.Of(context.MutationState) is not null;
             var isRestore = context.RestoreSoftDeleted || context.RestoreHardDeleted;
             var writesStoredValues = isApprovedReplay || isRestore;
 

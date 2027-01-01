@@ -19,19 +19,12 @@ Output lands in `site/public/videos/` as `<scene>.webm` plus a final-frame
 
 ```bash
 node site/videos/capture.mjs              # every scene
-node site/videos/capture.mjs workbench-validation # one or more scene ids
+node site/videos/capture.mjs mcp-tools    # one or more scene ids
 ```
 
 The harness builds and starts the apps it needs, drives them, synthesizes the
 narration, muxes, writes the posters, and stops the processes it started. A
 clean checkout reproduces every committed video from that one command.
-
-Workbench scenes rebuild the frontend (`scripts/build-ui-spa.sh`, which builds
-the SPA's workspace dependencies in topological order first) before starting the
-host. `src/BifrostQL.UI/wwwroot/assets` is gitignored build output that the
-.NET build copies but does not produce, so recording against whatever bundle
-happens to be on disk is how you end up with a grid full of `NULL`: an
-out-of-date bundle drops every non-key column from the generated query.
 
 ### Prereqs
 
@@ -43,8 +36,7 @@ out-of-date bundle drops every non-key column from the generated query.
 | Playwright Chromium | `pnpm --dir docs exec playwright install chromium` | — |
 | .NET SDK with the `net10.0` targeting pack | — | — |
 
-Ports 5301 (host) and 5310 (workbench) must be free; override with
-`BIFROST_DEMO_HOST_PORT` / `BIFROST_DEMO_UI_PORT`.
+Port 5302 (the MCP host) must be free; override it with `BIFROST_DEMO_MCP_PORT`.
 
 ## How it works
 
@@ -64,21 +56,15 @@ Ports 5301 (host) and 5310 (workbench) must be free; override with
    on-screen frame scaled to 960px wide as the poster.
 
 Working files (seeded database, wavs, raw webm, app logs) go to
-`site/videos/.work/`, which is gitignored. App logs land in
-`.work/host.log` and `.work/ui.log` — check them first when a scene fails to
-start.
+`site/videos/.work/`, which is gitignored. The app log lands in
+`.work/mcp-host.log` — check it first when a scene fails to start.
 
 ## Scenes
 
 | Scene | App | Shows |
 |-------|-----|-------|
-| `workbench-validation` | `BifrostQL.UI` headless | Schema-derived validation in the edit dialog (CRM dataset: NVARCHAR(12) length cap, DECIMAL(7,2) precision refusal, SMALLINT range refusal, clean save) |
 | `mcp-tools` | `BifrostQL.Host` + MCP HTTP | Live MCP session in a rendered console: initialize, tools/list, real query/aggregate/search calls |
 | `mcp-opencode` | `BifrostQL.Host` + MCP HTTP + OpenCode | A real coding agent (DeepSeek v4 Flash via OpenRouter) answers a data question through the bifrost tools; closes with an on-camera sqlite verification (needs OPENROUTER_KEY) |
-
-The workbench scene runs Quick Start once off-camera on the dataset it names
-(`ui: 'crm'`) and replays the resulting session, so the recording opens straight
-into the editor.
 
 ## Scenes deliberately omitted
 

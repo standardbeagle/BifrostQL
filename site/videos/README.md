@@ -19,7 +19,7 @@ Output lands in `site/public/videos/` as `<scene>.webm` plus a final-frame
 
 ```bash
 node site/videos/capture.mjs              # every scene
-node site/videos/capture.mjs workbench-sql # one or more scene ids
+node site/videos/capture.mjs workbench-validation # one or more scene ids
 ```
 
 The harness builds and starts the apps it needs, drives them, synthesizes the
@@ -72,33 +72,14 @@ start.
 
 | Scene | App | Shows |
 |-------|-----|-------|
-| `workbench-grid` | `BifrostQL.UI` headless | Schema sidebar, data grid, server-side paging, grouping by column |
-| `workbench-pivot` | `BifrostQL.UI` headless | Pivot wells → server-computed cross tabulation → save |
-| `workbench-charts` | `BifrostQL.UI` headless | Aggregate chart, chart type, save, dashboard tile, reopen |
-| `workbench-visualize` | `BifrostQL.UI` headless | Grid filter → Visualize → chart builder pre-populated with the same filter → save |
-| `workbench-sankey` | `BifrostQL.UI` headless | Sankey flow between two categorical dimensions (e-commerce dataset: searched vs purchased category) |
-| `workbench-sankey-dashboard` | `BifrostQL.UI` headless | Measure switch (count → sum of revenue), dashboard tile bound to the saved chart, band click drills to the filtered grid |
-| `workbench-json` | `BifrostQL.UI` headless | JSON documents in the grid: hover preview, side panel, full screen, Format, save (IoT dataset) |
-| `workbench-attachments` | `BifrostQL.UI` headless | Images and PDFs stored as blobs: inline preview, row navigation, Download (IoT dataset) |
 | `workbench-validation` | `BifrostQL.UI` headless | Schema-derived validation in the edit dialog (CRM dataset: NVARCHAR(12) length cap, DECIMAL(7,2) precision refusal, SMALLINT range refusal, clean save) |
-| `workbench-sql` | `BifrostQL.UI` headless | Raw SQL console over the desktop bridge |
-| `workbench-erd` | `BifrostQL.UI` headless | ER diagram: foreign keys, collapsed junction, column expand, N-hop filter, click-to-open |
 | `mcp-tools` | `BifrostQL.Host` + MCP HTTP | Live MCP session in a rendered console: initialize, tools/list, real query/aggregate/search calls |
 | `mcp-opencode` | `BifrostQL.Host` + MCP HTTP + OpenCode | A real coding agent (DeepSeek v4 Flash via OpenRouter) answers a data question through the bifrost tools; closes with an on-camera sqlite verification (needs OPENROUTER_KEY) |
 | `chat-connectors` | `BifrostQL.Host` (ChatDemo) + chat SPA | Chat over the database: explore tool chips, media grid from blobs, plan proposal approved (needs an API key, below) |
 
-The workbench scenes use Quick Start's **full** blog dataset (500 posts), so
-grouping and pivoting have something to show.
-
-The workbench scenes run Quick Start once off-camera PER DATASET and replay the
-resulting session into each scene, so every recording opens straight into the
-editor instead of narrating the same 20-second database build five times. Most
-scenes share the blog session (`ui: true`); a scene that names a dataset
-(`ui: 'ecommerce'`, the sankey scene) gets its own off-camera Quick Start.
-
-The headless workbench is started with `--enable-http-bridge`. Without it the
-SQL console never mounts, because that pane runs over the desktop bridge rather
-than the HTTP/GraphQL surface.
+The workbench scene runs Quick Start once off-camera on the dataset it names
+(`ui: 'crm'`) and replays the resulting session, so the recording opens straight
+into the editor.
 
 ## Scenes deliberately omitted
 
@@ -117,15 +98,6 @@ logged. Its
 narration deliberately never quotes model output — it describes the mechanics
 (tool chips, the media route, the proposal card), which are on screen whatever
 the model happens to say.
-
-The ER diagram used to be listed here: the pane could not load because the
-`singleJoins` projection in `src/BifrostQL.Core/Resolvers/MetaSchemaResolver.cs`
-did not populate the `isPolymorphic`, `polymorphicTypeColumn`, and
-`polymorphicTypeValue` fields that the SDL declares on `dbJoinSchema` and that
-`ErdPane.tsx` selects, so the pane rendered `Could not load diagram: Error
-trying to resolve field 'isPolymorphic'`. That defect is fixed and the scene is
-recorded. (`dbJoinSchema.metadata` is still unpopulated in both projections and
-will fail the same way if it is ever requested.)
 
 ## Narrated demos on the agnt engine (`demos/`)
 

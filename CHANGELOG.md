@@ -89,6 +89,14 @@ apply each breaking or behaviour-change step on the way.
 
 ### Changed
 
+- **Breaking: pgwire: `PgWireOptions.ScramIterations` and `ScramSaltLength` declare the SCRAM settings of the credential store.**
+  The defaults, 4096 iterations and a 16-byte salt, are those of `PgScramVerifier.Derive`. A login whose verifier has
+  other settings is refused with `invalid_password`, and the log names it. If your store derives with its own values, set
+  the two options to them before you update.
+- **LDAP: the bind limits count failed binds.** A successful bind no longer counts. `MaxBindAttemptsPerAccount` (10) now
+  counts per address and bind DN. The new `MaxBindAttemptsPerAccountAcrossSources` (100) counts per bind DN over all
+  addresses; an address that signed in to that DN in the last 24 hours is not refused by it. `MaxBindAttemptsPerSource`
+  (100) still counts per address over all accounts.
 - **Breaking: the table `AddBifrostLocalAuth` signs users in from is served only when a rule names it.** No endpoint
   and no profile serves a table named as `LocalAuthOptions.UserTable` until the endpoint's base metadata names it without
   a wildcard and sets it visible: `dbo.app_users { visibility: visible; policy-actions: read }`, with the actions your
@@ -280,6 +288,9 @@ apply each breaking or behaviour-change step on the way.
   uniqueidentifier belongs, or a number out of range, answered `DATABASE_ERROR` on SQL Server, and some bad dates did on
   MySQL. Both now answer `INVALID_VALUE`, as PostgreSQL did: SQLSTATE `22000` over pgwire, where it was `HV000`. The
   database's own text stays in the server log.
+- **The Redis port serves `HMGET` and `HMSET`.** StackExchange.Redis sends them for `HashGet` and `HashSet` with several
+  fields, and got `ERR unknown command`. `HMGET` answers each field as `HGET` does, in one read. `HMSET` writes as `HSET`
+  does and answers `OK`, or nil when it reached no row, which that client throws on.
 - **`MGET` and `EXISTS` on text, date and GUID keys read each table in one statement.** Every key not found cost a
   statement of its own, and a date key in `yyyy-MM-dd` form cost one even when found. A key is now read alone only when
   it could be another spelling of a row the batch returned, such as a different case under a case-insensitive collation.

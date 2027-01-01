@@ -111,7 +111,7 @@ describe('an expired session is not retried', () => {
 });
 
 describe('reads that fail together share one refresh', () => {
-  const three = () => [
+  const useThree = () => [
     useBifrost('{ a { id } }'),
     useBifrost('{ b { id } }'),
     useBifrost('{ c { id } }'),
@@ -123,7 +123,7 @@ describe('reads that fail together share one refresh', () => {
     );
     const refreshToken = vi.fn(async () => 'fresh');
     const onSessionExpired = vi.fn();
-    const { result } = renderHook(three, {
+    const { result } = renderHook(useThree, {
       wrapper: setup({
         transport,
         getToken: () => 'old',
@@ -149,7 +149,7 @@ describe('reads that fail together share one refresh', () => {
       return request.query.includes('b {') ? late : refused;
     });
     const refreshToken = vi.fn(async () => 'fresh');
-    const { result } = renderHook(three, {
+    const { result } = renderHook(useThree, {
       wrapper: setup({ transport, getToken: () => 'old', refreshToken }),
     });
     await waitFor(() => expect(result.current[0].isSuccess).toBe(true));
@@ -163,7 +163,7 @@ describe('reads that fail together share one refresh', () => {
     const refreshToken = vi.fn(async () => {
       throw new Error('login needed');
     });
-    const { result } = renderHook(three, {
+    const { result } = renderHook(useThree, {
       wrapper: setup({
         transport: async () => refused,
         refreshToken,

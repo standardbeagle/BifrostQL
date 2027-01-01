@@ -140,6 +140,21 @@ public sealed class PostgresStateMachineWriteRunTests : IAsyncLifetime
         _transitions.Seen.Should().HaveCount(100);
     }
 
+    /// <summary>A shared statement stores what a single write stores: the spelling <c>states</c> declares.</summary>
+    [Fact]
+    public async Task A_run_stores_the_declared_spelling_however_the_state_was_sent()
+    {
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
+        var actions = Enumerable.Range(1, 100)
+            .Select(i => $"update: {{ id: {i}, status: \"{(i % 2 == 0 ? "APPROVED" : "Approved")}\", version: 1 }}").ToArray();
+
+        PostgresGraphQlHost.AssertNoErrors(await BatchAsync("weeks", actions));
+
+        Shared("weeks").Should().Be(1);
+        (await _host!.CountAsync("SELECT count(*) FROM weeks WHERE id <= 100 AND status = 'approved'")).Should().Be(100);
+        _transitions.Seen.Should().HaveCount(100).And.OnlyContain(seen => seen.Contains("submitted->approved "));
+    }
+
     /// <summary>Rows in different states each keep a check of their own state, so each state is a run.</summary>
     [Fact]
     public async Task Rows_that_leave_different_states_are_a_run_each()

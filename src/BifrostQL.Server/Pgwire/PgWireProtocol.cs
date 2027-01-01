@@ -42,6 +42,8 @@ namespace BifrostQL.Server.Pgwire
         public const byte DataRow = (byte)'D';          // backend: one result row (text values)
         public const byte CommandComplete = (byte)'C';  // backend: command tag, e.g. "SELECT 3"
 
+        public const byte EmptyQueryResponse = (byte)'I'; // backend: in place of CommandComplete, the query held no statement
+
         // ---- Extended query protocol backend message type bytes (slice 5) ----
         // Direction disambiguates the reused letters: '1'/'2'/'3'/'t'/'n'/'s' are
         // backend-only here, while the frontend Parse/Bind/Describe/Execute/Sync/Close

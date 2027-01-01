@@ -369,7 +369,7 @@ This `ldap.toml` needs both `member_of = "memberOf"` and `MemberOfEnabled = true
 
 `AddBifrostLdap` defaults `BindAddress` to `127.0.0.1`, which works on the same host; inside a container, `127.0.0.1` is the container itself. For a container or another machine, widen `BindAddress` to a private interface (both LDAP ports open there, so pair it with TLS and firewall rules), issue a new certificate naming the address Grafana connects to since the sample certificate only names `127.0.0.1`, and update `host`, `port`, and `root_ca_cert` in `ldap.toml`.
 
-On any machine, all failed sign-ins through Grafana come from Grafana's one address and share the `MaxBindAttemptsPerSource` limit of 100 a minute; see [Authentication and identity mapping](#authentication-and-identity-mapping). Raise it only if your users really reach it; `500` in the sample below is only an example.
+On any machine, all failed sign-ins through Grafana come from Grafana's one address and share the `MaxBindAttemptsPerSource` limit of 100 a minute; see [Authentication and identity mapping](#authentication-and-identity-mapping). The same holds for any web login page that binds for its visitors. Raise it only if your users really reach it; `500` in the sample below is only an example. When you do, set it above the number of failed sign-ins the page can have in a busy minute plus the binds in progress at once. Because the option applies to every address, keep the listener reachable only from the application and the clients you know, and limit failed sign-ins per visitor in the application itself. `MaxBindAttemptsPerAccount` can stay as it is.
 
 <details>
 <summary>Host setup for Grafana on another machine</summary>
@@ -410,7 +410,7 @@ A password that reaches the check and fails returns `invalidCredentials` and lea
 
 Anonymous binds are off by default. When `AnonymousBindEnabled` is `true`, an anonymous session reads only the RootDSE and a bare subschema (the directory's self-describing list of objectClasses and attributes at `cn=subschema`) with nothing listed; any other base fails with `anonymous access is limited to the RootDSE and the subschema`, and the session expires at `AuthenticationTimeout`.
 
-Only failed sign-ins count against the bind limits; a successful sign-in never does. Three caps apply per `BindRateLimitWindow` (1 minute), and clients behind a proxy or NAT share the source IP count:
+Only failed sign-ins count against the bind limits; a successful sign-in never does, and a bind the credential store gave no answer for doesn't count either. A bind still being checked holds its place until it ends, so `MaxBindAttemptsPerSource` is also the number of binds one address can have in progress at once. The three limits count this way in versions after NuGet `0.4.1326`, where `MaxBindAttemptsPerAccountAcrossSources` is new. All three caps apply per `BindRateLimitWindow` (1 minute), and clients behind a proxy or NAT share the source IP count:
 
 - **`MaxBindAttemptsPerSource`** (default `100`) caps failures from one address across all accounts.
 - **`MaxBindAttemptsPerAccount`** (default `10`) caps failures from one address for one bind DN, with case and whitespace variants sharing one window while other addresses keep their own count.
@@ -428,6 +428,7 @@ For an audit log or lockout hook, register an `ILdapBindObserver` implementing `
 | `RateLimited` | A bind rate limit tripped before hashing ran. |
 | `PasswordTooLong` | The password exceeded `MaxPasswordLength` before hashing ran. |
 | `AnonymousDisabled` | An anonymous bind failed because `AnonymousBindEnabled` is false. |
+| `StoreUnavailable` | The credential store gave no answer and no password was checked, so a lockout policy should not count it (versions after NuGet `0.4.1326`). |
 
 <details>
 <summary>Using bcrypt or Argon2id password hashes</summary>

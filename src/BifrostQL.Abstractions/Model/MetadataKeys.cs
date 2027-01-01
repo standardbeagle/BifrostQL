@@ -238,7 +238,8 @@ namespace BifrostQL.Core.Model
             /// table <c>AddBifrostLocalAuth</c> signs users in from: that one is served only when a rule
             /// names it, <c>schema.table</c> without a wildcard, and sets <c>visible</c>. Its
             /// password-hash column is never served, and its role column can be written only by callers
-            /// a <c>write-requires</c> rule on that column names.
+            /// a <c>write-requires</c> rule on that column names. Versions up to NuGet <c>0.4.1326</c> serve that
+            /// table like any other, so hide it there.
             /// </summary>
             public const string Visibility = "visibility";
 

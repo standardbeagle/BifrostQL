@@ -250,7 +250,7 @@ Then configure `user-audit-key` and column `populate` rules in `BifrostQL:Metada
    }
    ```
 
-   If `AddBifrostLocalAuth` signs users in from `app_users`, that table is served only when a rule sets it visible by name: add `visibility: visible;` and the `policy-actions` you need to its line.
+   If `AddBifrostLocalAuth` signs users in from `app_users`, versions after NuGet `0.4.1326` serve that table only when a rule sets it visible by name: add `visibility: visible;` and the `policy-actions` you need to its line.
 
    Leave `roles` and `role_permissions` out of the tenant-filter rules so they remain global lookups.
 

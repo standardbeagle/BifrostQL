@@ -22,6 +22,7 @@ namespace BifrostQL.Server.Auth
         /// Table holding app-user rows. Defaults to <c>app_users</c>. No endpoint or profile serves a
         /// table of this name until a base metadata rule names it, without a wildcard, and sets
         /// <c>visibility: visible</c> (<c>dbo.app_users { visibility: visible; policy-actions: read }</c>).
+        /// Versions up to NuGet <c>0.4.1326</c> serve it unless a <c>visibility: hidden</c> rule hides it.
         /// </summary>
         public string UserTable { get; set; } = "app_users";
 
@@ -32,7 +33,7 @@ namespace BifrostQL.Server.Auth
         public string IdColumn { get; set; } = "id";
 
         /// <summary>
-        /// Column holding the hashed password. Defaults to <c>password_hash</c>. Never served: no
+        /// Column holding the hashed password. Defaults to <c>password_hash</c>. Never served after NuGet <c>0.4.1326</c>: no
         /// metadata rule makes it readable or writable through an endpoint, and a served table with a
         /// computed column over it, <c>search</c> on it, or <c>deferrable</c> is refused when the model loads.
         /// </summary>

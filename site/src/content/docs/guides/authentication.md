@@ -141,16 +141,16 @@ CREATE TABLE app_users (
 );
 ```
 
-BifrostQL serves every other table in the database unless a metadata rule says otherwise, but not this one: the table named by `options.UserTable` is left out of every endpoint and profile, while signing in keeps working because sign-in reads the table itself. The `dbo.app_users { visibility: hidden }` rule above states that choice; without a rule that names the table, the host logs a warning at start. Manage accounts and roles in a migration, a script, or a tool of your own.
+Keep the sign-in table out of the API with the `dbo.app_users { visibility: hidden }` rule above; signing in keeps working because sign-in reads the table itself. In released versions up to NuGet `0.4.1326` the table is served unless this rule hides it, so keep the rule. Later versions leave the table named by `options.UserTable` out of every endpoint and profile without it, and log a warning at start when no rule names the table. Manage accounts and roles in a migration, a script, or a tool of your own.
 
-To serve the table, name it in the endpoint's `Metadata`, without a wildcard, and list the actions your app needs:
+To serve the table in a version after `0.4.1326`, name it in the endpoint's `Metadata`, without a wildcard, and list the actions your app needs:
 
 ```json
 "dbo.app_users { visibility: visible; policy-actions: read,update[user-admin] }",
 "dbo.app_users.roles { write-requires: user-admin }"
 ```
 
-`options.PasswordHashColumn` is never readable or writable through the generated API: a rule that shows the column is overridden, and a computed column over it, `search` on it, or `deferrable` on the table stops the model from loading. `_rawQuery`, where you enable it, and database views of your own read whatever the database login can. `options.RolesColumn` is written only by callers its `write-requires` rule names, and by the model's `policy-admin-role`; without such a rule no one else writes it. A profile may hide the table again, but cannot open it. Sign-in also reads the login, tenant and disabled columns, so if callers may update the table, give those columns a `write-requires` rule too.
+In those versions `options.PasswordHashColumn` is never readable or writable through the generated API: a rule that shows the column is overridden, and a computed column over it, `search` on it, or `deferrable` on the table stops the model from loading. `_rawQuery`, where you enable it, and database views of your own read whatever the database login can. `options.RolesColumn` is written only by callers its `write-requires` rule names, and by the model's `policy-admin-role`; without such a rule no one else writes it. A profile may hide the table again, but cannot open it. Sign-in also reads the login, tenant and disabled columns, so if callers may update the table, give those columns a `write-requires` rule too.
 
 API tokens look their person up in the table named by `ApiTokens:People:Table`, or the one `person_id`'s foreign key points to, through BifrostQL's own model, so if that table is hidden, every token call fails with `The API token could not be checked.` If it is the sign-in table, open it as above with `policy-actions: read` and a `tenant-filter`.
 

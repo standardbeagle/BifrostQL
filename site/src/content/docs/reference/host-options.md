@@ -419,10 +419,10 @@ Namespace `BifrostQL.Server.Auth`. Configuration for local DB-backed user login.
 
 | Property | Type | Default | Description |
 |---|---|---|---|
-| `UserTable` | `string` | `app_users` | Table holding app-user rows. Defaults to `app_users`. No endpoint or profile serves a table of this name until a base metadata rule names it, without a wildcard, and sets `visibility: visible` (`dbo.app_users { visibility: visible; policy-actions: read }`). |
+| `UserTable` | `string` | `app_users` | Table holding app-user rows. Defaults to `app_users`. No endpoint or profile serves a table of this name until a base metadata rule names it, without a wildcard, and sets `visibility: visible` (`dbo.app_users { visibility: visible; policy-actions: read }`). Versions up to NuGet `0.4.1326` serve it unless a `visibility: hidden` rule hides it. |
 | `LoginColumn` | `string` | `email` | Column matched against the submitted login name. Defaults to `email`. |
 | `IdColumn` | `string` | `id` | Stable user identifier column. Defaults to `id`. |
-| `PasswordHashColumn` | `string` | `password_hash` | Column holding the hashed password. Defaults to `password_hash`. Never served: no metadata rule makes it readable or writable through an endpoint, and a served table with a computed column over it, `search` on it, or `deferrable` is refused when the model loads. |
+| `PasswordHashColumn` | `string` | `password_hash` | Column holding the hashed password. Defaults to `password_hash`. Never served after NuGet `0.4.1326`: no metadata rule makes it readable or writable through an endpoint, and a served table with a computed column over it, `search` on it, or `deferrable` is refused when the model loads. |
 | `DisplayNameColumn` | `string` | `display_name` | Optional display-name column. Defaults to `display_name`. |
 | `TenantColumn` | `string` | `tenant_id` | Optional tenant identifier column. Defaults to `tenant_id`. |
 | `RolesColumn` | `string` | `roles` | Optional column holding a delimited role list (e.g. `admin,editor`). Defaults to `roles`. When the table is served, only a caller a `write-requires` rule on this column names, or the model's `policy-admin-role`, may write it. |

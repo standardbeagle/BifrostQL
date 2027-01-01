@@ -207,7 +207,6 @@ internal sealed class ChaosHost : IAsyncDisposable
             o.Port = ports.Resp;
             o.Endpoint = Endpoint;
             o.AllowCleartextAuth = true;
-            o.ScanCursorSecret = "reload-chaos-scan-cursor-secret-0123456789";
             o.MaxConnections = 50;
         });
         services.AddSingleton<ILdapCredentialStore>(new LdapStore());

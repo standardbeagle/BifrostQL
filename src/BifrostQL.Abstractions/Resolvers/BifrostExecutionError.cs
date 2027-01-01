@@ -43,6 +43,14 @@ namespace BifrostQL.Core.Resolvers
         public bool IsDeclaredRefusal { get; init; }
 
         /// <summary>
+        /// True when the write was refused because of a value the caller sent: a model validation
+        /// rule, or a null for a column that takes none. Such a refusal may carry no
+        /// <see cref="ErrorCode"/>, so a protocol that cannot send the message asks this to tell
+        /// the caller the value was at fault and not the server.
+        /// </summary>
+        public bool IsValueRefusal { get; init; }
+
+        /// <summary>
         /// The name of the database constraint that refused the write, for a
         /// <see cref="ConflictCode"/>, <see cref="ExclusionViolationCode"/>,
         /// <see cref="ForeignKeyViolationCode"/> or <see cref="CheckViolationCode"/> error whose
@@ -122,6 +130,8 @@ namespace BifrostQL.Core.Resolvers
         /// <c>RAISE EXCEPTION</c> (<c>P0001</c>): the message is the one the SQL wrote, verbatim,
         /// and <c>extensions.constraint</c> carries the name given with
         /// <c>RAISE ... USING CONSTRAINT</c> when there is one.
+        /// <para>Also the code of a state transition a <c>state-column</c> table refuses. The
+        /// message is then BifrostQL's own.</para>
         /// </summary>
         public const string ValidationFailedCode = "VALIDATION_FAILED";
 
@@ -424,6 +434,31 @@ namespace BifrostQL.Core.Resolvers
         }
 
         /// <summary>
+        /// True when the exception chain holds a driver error whose code says a column cannot store
+        /// what it was given: nothing for a required column (SQL Server 515, PostgreSQL <c>23502</c>,
+        /// MySQL 1048 and 1364, SQLite extended code 1299) or text that is too long (SQL Server 2628
+        /// and 8152, PostgreSQL <c>22001</c>, MySQL 1406). <see cref="FromDatabaseException"/> still
+        /// answers such a failure as <see cref="DatabaseErrorCode"/>; a front door that words bad input
+        /// asks this.
+        /// </summary>
+        public static bool IsUnstorableValue(Exception? ex)
+        {
+            for (var current = ex; current != null; current = current.InnerException)
+            {
+                if (current is DbException db
+                    && (db.SqlState is "23502" or "22001"
+                        || db.Data[SqlServerErrorNumberKey] is "515" or "2628" or "8152"
+                        || db.Data[MySqlServerErrorCodeKey] is 1048 or 1364 or 1406
+                        || SqliteExtendedErrorCode(db) is SqliteNotNullExtendedCode))
+                    return true;
+            }
+            return false;
+        }
+
+        /// <summary>SQLite <c>SQLITE_CONSTRAINT_NOTNULL</c>.</summary>
+        private const int SqliteNotNullExtendedCode = 1299;
+
+        /// <summary>
         /// True when the exception chain holds a driver error whose code says the database login
         /// lacks the privilege for the statement (<see cref="PermissionDeniedCode"/>). Read from the
         /// code, never the text: PostgreSQL SQLSTATE <c>42501</c>; SQL Server errors 229 (object),
@@ -501,12 +536,12 @@ namespace BifrostQL.Core.Resolvers
 
         /// <summary>
         /// SQL Server's errors for a value it cannot convert to the type it is compared with or
-        /// stored as: 241, 242 and 295 (dates), 245 and 8114 (numbers), 235 (money), 8169
-        /// (uniqueidentifier), and 220, 232, 244, 248 and 8115 (out of range).
+        /// stored as: 241, 242, 295 and 296 (dates), 245 and 8114 (numbers), 235 and 293 (money),
+        /// 8169 (uniqueidentifier), and 220, 232, 244, 248 and 8115 (out of range).
         /// </summary>
         private static readonly HashSet<string> SqlServerInvalidValueNumbers = new(StringComparer.Ordinal)
         {
-            "220", "232", "235", "241", "242", "244", "245", "248", "295", "8114", "8115", "8169",
+            "220", "232", "235", "241", "242", "244", "245", "248", "293", "295", "296", "8114", "8115", "8169",
         };
 
         /// <summary>

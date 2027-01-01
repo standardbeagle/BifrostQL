@@ -165,6 +165,7 @@ public sealed class TransitionActorsTests : IAsyncLifetime
         await Ok(alongside);
         var alone = await Mutate("pm", "mutation { weeks(update: { id: 1, submitted_by: \"[\\\"member\\\"]\" }) }");
         Messages(alone).Should().Be(StateMachineMutationTransformer.RecordOnlyWriteMessage);
+        alone.Errors!.Single().Code.Should().Be(BifrostExecutionError.ColumnReadOnlyCode);
         var inBatch = await Mutate("pm",
             "mutation { weeks_batch(actions: [{ update: { id: 1, note: \"b\", submitted_by: \"[\\\"member\\\"]\" } }]) }");
         await Ok(inBatch);

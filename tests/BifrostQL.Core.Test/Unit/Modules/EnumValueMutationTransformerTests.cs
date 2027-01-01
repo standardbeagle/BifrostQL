@@ -108,6 +108,7 @@ public class EnumValueMutationTransformerTests
             model.GetTableFromDbName("Orders"), MutationType.Update, data, Context(model));
 
         result.Errors.Should().ContainSingle();
+        result.ErrorCode.Should().Be(BifrostQL.Core.Resolvers.BifrostExecutionError.InvalidValueCode);
         result.Data[statusField].Should().Be("BOGUS");
     }
 

@@ -164,7 +164,11 @@ namespace BifrostQL.Server.Resp
         /// and the trade-off is logged at startup. The cursor carries only a primary-key position —
         /// the MAC is a tamper and replay guard, not the authorization boundary, which the query
         /// pipeline holds unconditionally.
+        /// <para>No longer used: a SCAN cursor is now a number naming a position the server holds for
+        /// the connection that was given it, so there is nothing to sign, and a cursor does not work on
+        /// another connection, instance or restart.</para>
         /// </summary>
+        [Obsolete("ScanCursorSecret is no longer used: SCAN cursors are held per connection. Remove the setting.")]
         public string? ScanCursorSecret { get; set; }
 
         /// <summary>

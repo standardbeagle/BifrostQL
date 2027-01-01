@@ -179,7 +179,7 @@ namespace BifrostQL.Server.Test.Grpc
             return ex.Status;
         }
 
-        private sealed class FakeServerCallContext : ServerCallContext
+        internal sealed class FakeServerCallContext : ServerCallContext
         {
             protected override string MethodCore => "/test/Method";
             protected override string HostCore => "localhost";

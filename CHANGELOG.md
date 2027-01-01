@@ -167,6 +167,11 @@ apply each breaking or behaviour-change step on the way.
 - **`ROUND(amount, 2)` works on a PostgreSQL `numeric` column.** The digit count was bound as a type `round` does not
   take, so selecting the column failed with a database error. A whole number written in a `computed-expr` is also
   bound as an integer on every database, where it was a decimal, which the SQLite driver binds as text.
+- **What an approved change sets off follows the usual rules.** A workflow started by an approved change now runs its
+  writes like any other write: `encrypt` columns are encrypted, their `blind-index` is filled in and their validation
+  rules are checked. The `audit_log` row of a state transition is written the same way, and when `audit_log` itself
+  needs approval, the row is queued; before, it was refused. A value that such a write stored in an `encrypt` column
+  before this version is stored as it was sent: write it again to have it encrypted.
 
 - **`bifrostql_engine_active_connections` moves.** Nothing updated it. It now counts the admitted connections of
   pgwire, RESP, LDAP (with LDAPS), gRPC and the binary WebSocket, by `adapter` label; `ldap` and `binary` are new
@@ -192,6 +197,22 @@ apply each breaking or behaviour-change step on the way.
   number stays unused. A table that never lost a column keeps the numbers it had. A table whose manifest already
   lists reserved numbers gets new ones once: generate the clients that write to it again. Changing a primary key
   still renumbers the key fields.
+- **A gRPC write its caller caused to be refused no longer answers `INTERNAL`.** A foreign key, a check or exclusion
+  constraint, a refused state transition and a refusal the model declares (`policy-write-when-code`, for example) answer `FAILED_PRECONDITION`,
+  `The write breaks a rule the stored data must meet.` A column that is read-only (an identity column) answers
+  `INVALID_ARGUMENT`, `The request sets a column that is read-only.`, and an incomplete primary key
+  `INVALID_ARGUMENT`, `The request does not carry the whole primary key.` A value a model rule refuses, a required
+  column without one and text too long for its column answer `INVALID_ARGUMENT`, `A value in the request is not valid.`
+  The texts name no table, column, constraint or
+  value. These refusals are logged at Debug, not as unhandled errors.
+
+- **A refused state transition carries a code.** `State transition is not permitted.` had no `extensions.code` of its own
+  (`BIFROST_EXECUTION_ERROR`), and the gRPC, RESP and MCP front doors took it for a server fault. It is now
+  `VALIDATION_FAILED`; the message is the same. An update that writes only a `transition-actors` column is
+  `COLUMN_READ_ONLY`, and a transition reason that is missing or too long is `INVALID_VALUE`. So is a concurrency token that
+  is missing, unreadable or too large to advance, and a name outside an `enum:` table's names. A deferred undo that meets
+  such a refusal records that row as a conflict and goes on. A concurrency token that is not a number is now refused with
+  a sentence; it ended in an unhandled error on the front doors that carry it as text.
 - **A host that calls `UseBifrostQL()` answers a refused gRPC call in gRPC.** A call with no credential, or with one the host
   does not accept, got an HTTP 401, a 403, or a redirect to the browser login from `UseBifrostQL()`'s login gate. It now
   gets the gRPC status `UNAUTHENTICATED` with `The request could not be authenticated.`, as on a host without
@@ -254,6 +275,27 @@ apply each breaking or behaviour-change step on the way.
   uniqueidentifier belongs, or a number out of range, answered `DATABASE_ERROR` on SQL Server, and some bad dates did on
   MySQL. Both now answer `INVALID_VALUE`, as PostgreSQL did: SQLSTATE `22000` over pgwire, where it was `HV000`. The
   database's own text stays in the server log.
+- **`MGET` and `EXISTS` on text, date and GUID keys read each table in one statement.** Every key not found cost a
+  statement of its own, and a date key in `yyyy-MM-dd` form cost one even when found. A key is now read alone only when
+  it could be another spelling of a row the batch returned, such as a different case under a case-insensitive collation.
+- **A write the Redis port refuses says why instead of `ERR internal error`.** A value its column cannot hold, a null
+  for a required column or a value a model rule refuses reads `ERR a value in the command is not valid for its column`.
+  A duplicate key, a foreign-key or check failure or a trigger refusal reads `ERR the write conflicts with a constraint
+  or with the stored data`, a deadlock `TRYAGAIN`, a statement timeout and a missing database privilege their own
+  replies. No reply carries the database's message or a table, column or constraint name.
+- **A cleartext Redis client over `MaxConnections` reads `ERR max number of clients reached`.** It got a connection
+  reset, which destroyed the reply. The server now sends the reply, then waits up to 1 second for the client to close,
+  for at most 16 refused clients at once; further ones are closed unanswered. A TLS client is still closed before the
+  handshake and sees a failed handshake.
+- **The Redis port reports version `2.8.0`, so StackExchange.Redis lists keys with `SCAN`.** At `1.0.0`,
+  `IServer.Keys()` sent `KEYS`, which the port does not serve. The version stays below `4.0`, where that client would
+  delete with `UNLINK`.
+- **The Redis port's `SCAN` cursor is an unsigned integer, so `redis-cli --scan` and client libraries reach every
+  key.** `redis-cli --scan` stopped after the first page and reported no error. The server now keeps each position and
+  returns a number that names it. A cursor works only on the connection that was given it, for the same table, pattern
+  and identity, until `ScanCursorTtl`; a connection holds 64 positions and drops the oldest. `ScanCursorSecret` is
+  obsolete and ignored, so a cursor no longer works after a restart or on another instance.
+
 - **An S3 request for an object's sub-resource answers `501 NotImplemented`.** `?tagging`, `?acl`, `?retention`,
   `?legal-hold`, `?versionId`, the multipart parameters and any other query parameter that selects an operation the
   S3 endpoint does not have are refused for every method, and the object stays as it is. Reading `?partNumber=1` still

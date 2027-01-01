@@ -114,9 +114,9 @@ Model load accepts **200** built-in keys: 57 at model scope, 117 at table scope 
 
 | Key | Applies to | Description |
 |---|---|---|
-| `computed-expr` | table | Table-level structured-expression computed columns — the safe successor to the deprecated raw-SQL `computed-sql` kind. Format: `name:GraphQlType:expr` where `expr` is a small, parameterizing grammar: column references (bare identifiers, resolved as dependencies), string literals (`'...'`), numeric literals, allow-listed function calls (`UPPER(x)`, `COALESCE(a, b)`, …), and `\|\|` concatenation. Lowered to parameterized, dialect-specific SQL — no verbatim-SQL path, no lexical blocklist. |
-| `computed-plugin` | table | Table-level provider computed columns. Format: `name:GraphQlType:provider:depends=id,email`. |
-| `computed-sql` | table | Table-level SQL computed columns. Format: `name:GraphQlType:{column} + {other}; other:String:{first} \|\| ' ' \|\| {last}`. |
+| `computed-expr` | table | Table-level structured-expression computed columns — the safe successor to the deprecated raw-SQL `computed-sql` kind. Format: `name:GraphQlType:expr` where `expr` is a small, parameterizing grammar: column references (bare identifiers, resolved as dependencies), string literals (`'...'`), numeric literals, allow-listed function calls (`UPPER(x)`, `COALESCE(a, b)`, …), and `\|\|` concatenation. Lowered to parameterized, dialect-specific SQL — no verbatim-SQL path, no lexical blocklist. `;` separates entries, except inside a string literal, where a quote is written `''`. An entry of another shape, a literal that never closes, or a function called with the wrong number of arguments fails model load. |
+| `computed-plugin` | table | Table-level provider computed columns. Format: `name:GraphQlType:provider:depends=id,email`; the `depends` part is optional, and `;` separates entries. An entry of another shape fails model load. |
+| `computed-sql` | table | Table-level SQL computed columns. Format: `name:GraphQlType:{column} + {other}; other:String:{first} \|\| ' ' \|\| {last}`. A `;` inside a `'...'` text literal is part of the literal. An entry of another shape, or a literal that never closes, fails model load. |
 
 ### Concurrency
 
@@ -186,7 +186,7 @@ Model load accepts **200** built-in keys: 57 at model scope, 117 at table scope 
 | `accept` | column | Accepted by model load but has no effect: nothing in BifrostQL reads it. Set accepted types as `accept` inside the `file` value. |
 | `content-type-column` | column | Accepted by model load but has no effect: nothing in BifrostQL reads it. |
 | `file` | column | Column-level tag marking a column as a file column. Carries an optional inline configuration blob. |
-| `file-folder` | table | Table-level virtual folder columns for CMS/DAM-style file listings. Format: `field:JSON:local:folder=assets/{Id},depends=Id`. |
+| `file-folder` | table | Table-level virtual folder columns for CMS/DAM-style file listings. Format: `field:JSON:local:folder=assets/{Id},depends=Id`; `;` separates entries. An entry of another shape fails model load. |
 | `file-name-column` | column | Accepted by model load but has no effect: nothing in BifrostQL reads it. |
 | `file-pointer-input` | column | Column-level: `caller` lets a write set the file column to any file reference, for a host that imports or copies rows through the API. Unset, a write may only clear the column or send back the reference the row already holds. |
 | `file-storage` | column | Accepted by model load but has no effect: nothing in BifrostQL reads it. Mark a file column with `file`. |

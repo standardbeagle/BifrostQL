@@ -13,7 +13,9 @@ namespace BifrostQL.Server.Resp
     /// <param name="PasswordHash">
     /// A <see cref="Microsoft.AspNetCore.Identity.PasswordHasher{TUser}"/> hash of the shared
     /// secret (password / API key / client secret), produced with the AUTH username as the
-    /// user argument. The store never holds the plaintext secret.
+    /// user argument. The store never holds the plaintext secret. Its iteration count and algorithm are
+    /// the ones <see cref="RespWireOptions.PasswordHashIterations"/> and
+    /// <see cref="RespWireOptions.PasswordHashAlgorithm"/> declare; a login that differs is refused.
     /// </param>
     /// <param name="Principal">The authenticated identity this login maps to on success.</param>
     public sealed record RespLogin(string PasswordHash, ClaimsPrincipal Principal);

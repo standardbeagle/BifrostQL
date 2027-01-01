@@ -342,7 +342,7 @@ Instead of duplicating authorization rules in frontend code, query BifrostQL's `
 npm install @bifrostql/react
 ```
 
-Inside a `BifrostProvider`, `usePolicy(table, { identity })` exposes table and column permission checks, where `identity` is any value that names the signed-in user, such as the user id (see [React hooks and components](/BifrostQL/guides/react-hooks/) for the full list of returned members):
+Inside a `BifrostProvider`, `usePolicy(table, { identity })` exposes table and column permission checks, where `identity` is any value that names the signed-in user, such as the user id (see [React Hooks and Tables](/BifrostQL/guides/react-hooks/) for the full list of returned members):
 
 ```tsx
 import { usePolicy } from '@bifrostql/react';
@@ -415,4 +415,4 @@ public static IApplicationBuilder UseBifrostSpa(
 - [Host options reference](/BifrostQL/reference/host-options/): Registration methods and middleware defaults live here once you move beyond `BindStandardConfig`.
 - [Authentication](/BifrostQL/guides/authentication/): Configure JWT bearer tokens and auth gates here.
 - [Authorization policies](/BifrostQL/guides/authorization/): Server-enforced grants, row scoping, and `_grants` / `_dbSchema` discovery are covered in detail here.
-- [React hooks and components](/BifrostQL/guides/react-hooks/): Wire up `BifrostProvider`, `@bifrostql/react` hooks, and `BifrostTable` in your frontend here.
+- [React Hooks and Tables](/BifrostQL/guides/react-hooks/): Wire up `BifrostProvider`, `@bifrostql/react` hooks, and `BifrostTable` in your frontend here.

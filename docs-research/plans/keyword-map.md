@@ -97,7 +97,7 @@ The plan's high-value anchor terms are each owned by exactly one page:
 | `guides/field-encryption.md` | rotating field-encryption keys | DEK version in ciphertext; online re-encryption sweep; root key vs data key rotation | yes (30 ch) | yes (~370 ch) |
 | `guides/retention.md` | data retention and right to erasure | GDPR erasure for SQL rows; retain vs TTL purge policy; change-history tombstoning | yes (34 ch) | yes (~350 ch) |
 | `guides/change-history.md` | recording row change history | before/after field trail; batch and nested write history; same-transaction audit | yes (25 ch) | yes (~200 ch) |
-| `guides/cdc-events.md` | emitting change events from tables | transactional outbox configuration; CDC across batch writes; event metadata | yes (28 ch) | yes (~150 ch — in band) |
+| `guides/cdc-events.mdx` | emitting change events from tables | transactional outbox configuration; CDC across batch writes; event metadata | yes (28 ch) | yes (~150 ch — in band) |
 | `guides/state-machines.md` | metadata-defined state machines | lifecycle transition enforcement; allowed status transitions; state guard rules | yes (14 ch) | yes (63 ch) |
 | `guides/workflows.md` | metadata-driven database workflows | workflow definitions; mutation pipeline workflows; workflow execution | yes (9 ch) | yes (72 ch) |
 | `guides/workflow-mutations.md` | workflow mutations and audit trail | sidecar workflow endpoints; policy-engine gated operations; tenant-scoped audit log | yes (33 ch) | yes (~180 ch) |
@@ -135,7 +135,7 @@ The plan's high-value anchor terms are each owned by exactly one page:
 
 | Page | Primary keyword | Secondary (2–3) | Title | Desc |
 |---|---|---|---|---|
-| `guides/react-hooks.md` | React hooks for a GraphQL database API | typed query and mutation hooks; infinite scroll and subscriptions; TanStack Query headless table | yes (26 ch) | yes (~190 ch) |
+| `guides/react-hooks.mdx` | React hooks for a GraphQL database API | typed query and mutation hooks; infinite scroll and subscriptions; TanStack Query headless table | yes (26 ch) | yes (~190 ch) |
 | `guides/embedded-editor.mdx` | embeddable no-code CRUD editor | drop-in React database editor; automatic schema-driven forms; CSS variable theming | yes (24 ch) | yes (~230 ch) |
 | `guides/react-native.md` | React Native client support | mobile GraphQL database client; auth refresh and session failure; known React Native gaps | yes (12 ch) | yes (~120 ch) |
 | `guides/hosted-spa.md` | hosting an SPA and GraphQL API together | single ASP.NET process; local dev proxy; production static hosting | yes (23 ch) | yes (~95 ch) |

@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Your invoice</title>
+<style>
+  body { margin: 0; padding: 40px 7vw; color: #1c2733; font: 27px/1.4 system-ui, sans-serif; }
+  h1 { margin: 0 0 24px; font-size: 42px; line-height: 1.2; }
+  table { width: 100%; border-collapse: collapse; }
+  td { padding: 14px 8px 14px 0; border-bottom: 2px solid #dde3ea; }
+  td:not(:first-child) { text-align: right; }
+  #total { margin: 24px 8px 0 0; font-size: 38px; font-weight: 700; text-align: right; }
+  @media (max-width: 600px) {
+    body { padding: 26px 20px; font-size: 22px; }
+    h1 { font-size: 30px; }
+    #total { font-size: 30px; }
+  }
+</style>
+<h1 id="title">Loading…</h1>
+<table id="items"></table>
+<p id="total"></p>
+<script type="module">
+  const token = location.hash.slice(1);
+  const query = `query Invoice($token: String!) {
+    invoice_link(filter: { token: { _eq: $token } }) {
+      data { number customer total }
+    }
+    invoice_link_items(
+      filter: { token: { _eq: $token } }
+      sort: [id_asc]
+    ) {
+      data { product quantity price amount }
+    }
+  }`;
+  const show = (id, text) => { document.getElementById(id).textContent = text; };
+
+  const reply = await fetch('/graphql', {
+    method: 'POST',
+    credentials: 'omit',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ query, variables: { token } }),
+  });
+  const data = reply.ok ? (await reply.json()).data : null;
+  const invoice = data?.invoice_link?.data[0];
+
+  if (invoice) {
+    show('title', `Invoice ${invoice.number} for ${invoice.customer}`);
+    for (const item of data.invoice_link_items.data) {
+      const row = document.getElementById('items').insertRow();
+      for (const cell of [item.product, item.quantity, item.price, item.amount])
+        row.insertCell().textContent = cell;
+    }
+    show('total', `Total ${invoice.total}`);
+  } else if (data?.invoice_link) {
+    show('title', 'This link no longer opens an invoice.');
+  } else {
+    show('title', 'We could not load this invoice. Try again in a minute.');
+  }
+</script>
+</html>

@@ -1,0 +1,88 @@
+{
+  "name": "s3-upload",
+  "posterAt": 73,
+  "setup": {
+    "upstream": "./upstream.mjs",
+    "waitFor": "http://127.0.0.1:5611/",
+    "upstreamReadyMs": 180000
+  },
+  "segments": [
+    {
+      "id": "film",
+      "type": "browser",
+      "raw": true,
+      "contentFrame": "app",
+      "url": "http://127.0.0.1:5611/",
+      "script": "./segments/film.mjs",
+      "keep": [
+        [
+          "mark:open",
+          "end"
+        ]
+      ],
+      "endAt": "mark:tagline-0.7"
+    },
+    {
+      "id": "card-outro",
+      "title": "Direct uploads with BifrostQL",
+      "sub": "BifrostQL is a .NET library that serves your SQL schema as a GraphQL API; the S3 provider is in the source and not on NuGet yet.",
+      "dur": 3
+    }
+  ],
+  "narration": {
+    "segments": [
+      {
+        "id": "n1",
+        "text": "Sam has a 200-megabyte video for this shop's Trail tent page. Normally the app server carries it twice, in and out. <#0.2#> This one goes around it."
+      },
+      {
+        "id": "n2",
+        "text": "BifrostQL is a .NET library that serves a SQL schema as a GraphQL API. Here, it signs an address so the browser uploads straight to the store."
+      },
+      {
+        "id": "n3",
+        "text": "One rule sets the bucket and size limit. The video column on products takes browser-labeled MP4s, sent straight to the bucket. A hidden table remembers uploads that aren't saved yet."
+      },
+      {
+        "id": "n4",
+        "text": "Sam picks trail-tent.mp4. BifrostQL returns a PUT address and a token, locked to that exact size and type <#0.2#> for 15 minutes."
+      },
+      {
+        "id": "n5",
+        "text": "First the browser asks whether this page may upload, and MinIO, a local S3 stand-in, says yes by default. An Amazon S3 bucket needs a CORS rule for that, and here's one. <#0.3#> Then the file goes."
+      },
+      {
+        "id": "n6",
+        "text": "The file's in the store, <#0.2#> and the video column's still null. Then the page saves it by token, and Trail tent points to trail-tent.mp4.",
+        "minimax": {
+          "emotion": "happy"
+        }
+      },
+      {
+        "id": "n7",
+        "text": "Look at those counters. Browser to BifrostQL is about 5 kilobytes, and BifrostQL to store is too. <#0.25#> All 200 megabytes went straight to the store.",
+        "minimax": {
+          "emotion": "happy"
+        }
+      },
+      {
+        "id": "n8",
+        "text": "On the next product, Sam picks a file one byte over the limit. BifrostQL refuses it, <#0.2#> so the store's counter doesn't move.",
+        "minimax": {
+          "emotion": "calm"
+        }
+      },
+      {
+        "id": "n9",
+        "text": "We cut Camp stove's upload off partway on purpose. Its video column's still null, and the bucket holds no piece of it. <#0.2#> Sam sends the whole file again and saves it.",
+        "minimax": {
+          "emotion": "calm"
+        }
+      },
+      {
+        "id": "n10",
+        "text": "Sam gets the same file back, straight from the store, and the checksum matches."
+      }
+    ]
+  }
+}

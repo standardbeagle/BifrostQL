@@ -604,6 +604,7 @@ namespace BifrostQL.Core.Model
             // the visible/hidden split: the detector's `visibility: hidden` must move a table out of
             // the schema, and a signature table the user hid must still count towards detection.
             // Detector metadata never overwrites a key the user set, so a user's `visibility` wins.
+            AppSchema.AccountDataDefaults.Apply(prefixedTables, dbMetadata);
             var appResult = DetectAppSchema(prefixedTables, dbMetadata);
 
             var excludedSchemas = SchemaFieldConfig.ParseExcludedSchemas(dbMetadata);

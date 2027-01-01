@@ -200,15 +200,15 @@ namespace BifrostQL.Core.Resolvers
         /// seam raises the same typed access-denied error. The same holds for the
         /// other module-owned stores: the deferred-effects change sets, and the
         /// approval queue, which only the approval gate and its decisions write, and
-        /// for the event outbox, whose rows a sink sends: no rule opens it for writing.
-        /// <paramref name="enginePurge"/> is the retention sweep, which may trim the outbox.
+        /// for the <see cref="EngineTables"/>, whose rows are acted on: no rule opens one for writing.
+        /// <paramref name="enginePurge"/> is the retention sweep, which may trim one.
         /// </summary>
         internal static void GuardNotHistoryTarget(IDbTable table, IDbModel model, bool enginePurge = false)
         {
-            if (!enginePurge && OutboxTables.IsOutbox(model, table))
+            if (!enginePurge && EngineTables.KindOf(model, table) is { } kind)
                 throw new BifrostExecutionError(
-                    $"Table '{table.TableSchema}.{table.DbName}' is the event outbox and is not writable. " +
-                    "Its rows are written only by the event writer, the dispatcher and the database itself.")
+                    $"Table '{table.TableSchema}.{table.DbName}' is {kind.Name} and is not writable. " +
+                    $"Its rows are written only by {kind.Writers} and the database itself.")
                 { ErrorCode = BifrostExecutionError.AccessDeniedCode };
 
             if (Schema.HistorySurface.IsHistoryTarget(model, table))

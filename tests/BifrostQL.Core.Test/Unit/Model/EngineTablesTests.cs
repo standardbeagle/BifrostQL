@@ -3,8 +3,8 @@ using FluentAssertions;
 
 namespace BifrostQL.Core.Test.Model;
 
-/// <summary>Which tables a model treats as the outbox, whether it serves them, and that the writer still finds them.</summary>
-public sealed class OutboxTablesTests
+/// <summary>Which tables a model treats as its own, whether it serves them, and that the writer still finds them.</summary>
+public sealed class EngineTablesTests
 {
     private static readonly string[] Contract = MetadataKeys.Cdc.OutboxColumns.ToArray();
 
@@ -60,6 +60,39 @@ public sealed class OutboxTablesTests
         model.Tables.Should().ContainSingle();
     }
 
+    /// <summary>A name in the endpoint's own database is that table; another endpoint's name needs the columns too.</summary>
+    [Theory]
+    [InlineData(true, true, true)]
+    [InlineData(true, false, true)]
+    [InlineData(false, true, true)]
+    [InlineData(false, false, false)]
+    public void AReferenceOfAnotherKind_ClosesItsTable(bool isOwn, bool hasColumns, bool closed)
+    {
+        var calls = new EngineTable("the call log", "the calls", ["source", "payload"]);
+        var loader = new MetadataLoader([]);
+        string[] columns = hasColumns ? ["id", "source", "payload"] : ["id", "title"];
+
+        var model = DbModel.FromTables([Table("dbo", "calls", columns)], loader, Array.Empty<DbForeignKey>(), null, SignInTables.None,
+            new EngineTables(loader, [new EngineTableReference(calls, "dbo.calls", isOwn)]));
+
+        model.HiddenTables.Should().HaveCount(closed ? 1 : 0);
+        EngineTables.KindOf(model, model.Tables.Concat(model.HiddenTables).Single()).Should().Be(closed ? calls : null);
+    }
+
+    [Theory]
+    [InlineData("dbo.calls { visibility: hidden }", 0)]
+    [InlineData("dbo.calls { policy-actions: read }", 1)]
+    [InlineData("dbo.calls { visibility: visible }", 0)]
+    public void OnlyListedActionsWithoutOpening_AreReportedForAnotherKind(string rule, int count)
+    {
+        var loader = new MetadataLoader(["dbo.orders { tenant-filter: org; emit-events: insert }", rule]);
+        var tables = new EngineTables(loader, [new EngineTableReference(new EngineTable("the call log", "the calls", ["id"]), "dbo.calls", true)]);
+        var model = DbModel.FromTables(
+            [Table("dbo", "orders", "id", "org"), Table("dbo", "calls", "id")], loader, Array.Empty<DbForeignKey>(), null, SignInTables.None, tables);
+
+        tables.Advisories(model, null).Should().HaveCount(count);
+    }
+
     [Fact]
     public void AWildcardOperationIdRule_DoesNotRefuseTheClosedOutbox()
     {
@@ -81,7 +114,7 @@ public sealed class OutboxTablesTests
     public void RulesThatDoNotDoWhatTheySay_AreReported(string rule, string? reported)
     {
         var rules = new MetadataLoader([":root { outbox-table: dbo.events }", "dbo.orders { tenant-filter: org; emit-events: insert }", rule]);
-        var outboxes = new OutboxTables(rules);
+        var outboxes = new EngineTables(rules);
         var model = DbModel.FromTables(
             [Table("dbo", "orders", "id", "org"), Table("dbo", "events", Contract)], rules, Array.Empty<DbForeignKey>(), null, SignInTables.None, outboxes);
 
@@ -98,7 +131,8 @@ public sealed class OutboxTablesTests
     {
         var loader = new MetadataLoader(rules);
         return DbModel.FromTables(
-            [.. tables], loader, Array.Empty<DbForeignKey>(), null, SignInTables.None, new OutboxTables(loader, hostReferences));
+            [.. tables], loader, Array.Empty<DbForeignKey>(), null, SignInTables.None, new EngineTables(
+                loader, [.. hostReferences.Select(r => new EngineTableReference(EngineTable.Outbox, r))]));
     }
 
     private static DbTable Table(string schema, string name, params string[] columnNames)

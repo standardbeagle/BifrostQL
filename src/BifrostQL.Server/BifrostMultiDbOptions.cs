@@ -394,7 +394,8 @@ namespace BifrostQL.Server
                     endpointPath, connStr, providerName, endpointMetadataRules, metadataSources, registry,
                     signInTables: BifrostServiceCollectionExtensions.SignInTablesOf(services),
                     filterTransformers: provider.GetRequiredService<IFilterTransformers>(),
-                    hostEndpoints: provider.GetServices<BifrostQL.Server.Auth.EndpointMetadata>()));
+                    hostEndpoints: provider.GetServices<BifrostQL.Server.Auth.EndpointMetadata>(),
+                    configuration: provider.GetService<Microsoft.Extensions.Configuration.IConfiguration>()));
             }
             return extensionsLoader;
         }

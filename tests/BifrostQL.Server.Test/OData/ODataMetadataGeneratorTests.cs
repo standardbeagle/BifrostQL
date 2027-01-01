@@ -77,7 +77,7 @@ namespace BifrostQL.Server.Test.OData
             var name = prices.Columns.Single(c => c.DbName == column).GraphQlName;
 
             var xml = ODataDocumentWriter.WriteMetadata(
-                entities, databaseRounds ? AnsiSqlTypeMapper.Instance : model.TypeMapper);
+                entities, databaseRounds ? new RoundingTypeMapper(model.TypeMapper) : model.TypeMapper);
 
             var property = MetadataEntityType(xml, prices.Table.GraphQlName).Elements(Edm + "Property")
                 .Single(p => (string?)p.Attribute("Name") == name);
@@ -272,7 +272,17 @@ namespace BifrostQL.Server.Test.OData
             table.MultiLinks.Returns(new Dictionary<string, TableLinkDto>());
             table.GetMetadataValue(MetadataKeys.Policy.Actions).Returns(policyActions);
             return table;
+    
+        /// <summary>SQLite's own type names, on a database that rounds to the declared scale as the others do.</summary>
+        private sealed class RoundingTypeMapper(ITypeMapper inner) : ITypeMapper
+        {
+            public bool RoundsToDeclaredScale => true;
+
+            public string GetGraphQlType(string dataType) => inner.GetGraphQlType(dataType);
+
+            public bool IsSupported(string dataType) => inner.IsSupported(dataType);
         }
+    }
 
         private static XElement MetadataEntityType(string xml, string entityTypeName)
             => XDocument.Parse(xml).Root!

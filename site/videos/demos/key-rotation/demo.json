@@ -1,6 +1,6 @@
 {
   "name": "key-rotation",
-  "posterAt": 60.0,
+  "posterAt": 82.0,
   "setup": {
     "upstream": "./upstream.mjs",
     "waitFor": "http://127.0.0.1:5561/",
@@ -18,53 +18,53 @@
     },
     {
       "id": "card-outro",
-      "title": "Rotate data keys without stopping the shop",
-      "sub": "BifrostQL reads your SQL database as a GraphQL API and lets your host rotate data encryption keys while it runs."
+      "title": "Change the data key without stopping the shop",
+      "sub": "BifrostQL is a .NET library that serves your SQL schema as a GraphQL API and gives your host live rotate and sweep calls for data keys."
     }
   ],
   "narration": {
     "segments": [
       {
         "id": "n1",
-        "text": "Here's the customers table with encrypted emails. BifrostQL reads the shop's SQL database and serves it as a GraphQL API. Someone who knew the data key left, <#0.2#> so normally you'd stop the app and rewrite every row."
+        "text": "Someone who knew the shop's data key left, and the customers table holds 1,200 encrypted emails. <#0.2#> Can we change that key while the shop stays open?"
       },
       {
         "id": "n2",
-        "text": "In SQL, each email starts with its key number. All 1,200 rows start with AgEA, key 1, while key 2 is AgIA."
+        "text": "This shop uses BifrostQL, a .NET library that serves SQL tables over GraphQL. Each encrypted email carries its key number, and this count shows all 1,200 on key 1."
       },
       {
         "id": "n3",
-        "text": "We leave traffic running. Two readers check and look up every address while a writer updates rows."
+        "text": "We leave live traffic running, because quiet demos are easy. Encrypted emails can't be compared, so two readers search the keyed fingerprint beside each one, while a writer changes emails."
       },
       {
         "id": "n4",
-        "text": "Rotation isn't automatic, so our host adds two admin endpoints. Dana reads addresses in support and gets a 403. Kim, the key administrator, rotates from 1 to 2. <#0.2#> Nobody restarts the app."
+        "text": "BifrostQL ships the rotate call, and the host's own rule gives Dana from support a 403. Kim's the key admin, <#0.2#> so key 2 goes live without a restart."
       },
       {
         "id": "n5",
-        "text": "New writes take key 2 at once, so adding new customer Dev Shah puts AgIA beside AgEA in SQL. One query reads existing customer Ada on key 1 and Dev on key 2, <#0.2#> both readable.",
+        "text": "Writes use key 2 now. Dev Shah, a new customer, gets key 2 while Ada's still on key 1, <#0.25#> and one query reads both.",
         "minimax": {
           "emotion": "happy"
         }
       },
       {
         "id": "n6",
-        "text": "Old rows stay on key 1 until a write or Kim's sweep moves them. Fewer rows are affected than re-encrypted, <#0.2#> because the sweep skips rows our writer changed."
+        "text": "Kim calls the sweep, sending an update for each old row. Where our writer already edited an email, that update changes nothing, <#0.2#> so fewer rows are affected and the newer email stays."
       },
       {
         "id": "n7",
-        "text": "In SQL, every customer row now starts with AgIA. Kim runs the sweep again, and nothing's left."
+        "text": "Back in the table, all 1,201 customers show key 2 now, our original 1,200 plus Dev Shah. A second sweep rewrites zero rows."
       },
       {
         "id": "n8",
-        "text": "Did anyone notice? Every read was right, and no write failed. <#0.2#> Ada's ciphertext changed, while her email_bidx lookup column stayed the same.",
+        "text": "Did the shop notice? Every lookup came back right, and zero writes failed. <#0.2#> The sweep re-encrypted Ada's email and left her fingerprint untouched, so search still works.",
         "minimax": {
           "emotion": "happy"
         }
       },
       {
         "id": "n9",
-        "text": "The lookup key comes from key 1 and old backups need it, so keep the old key files. <#0.15#> This only swaps the data key. A root key change still needs a restart.",
+        "text": "What someone already copied stays readable with the old key. <#0.2#> Backups and the lookup fingerprint still need the old key files, so keep them.",
         "minimax": {
           "emotion": "calm"
         }
@@ -72,7 +72,7 @@
       {
         "id": "n10",
         "at": "card-outro+0.35",
-        "text": "Kim moved every customer to key 2 without stopping the shop."
+        "text": "Kim changed the data key, and the shop stayed open."
       }
     ]
   }

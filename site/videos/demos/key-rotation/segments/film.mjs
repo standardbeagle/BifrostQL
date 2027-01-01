@@ -17,6 +17,9 @@ const DANA = {name: 'Dana', role: 'support', color: '#e3b341'}, KIM = {name: 'Ki
 const VERSIONS = 'SELECT LEFT(email, 4) AS starts_with, COUNT(*) AS customers\nFROM customers GROUP BY LEFT(email, 4) ORDER BY starts_with;';
 const byKey = (a) => Object.fromEntries(a.rows.map((r) => [r.starts_with, Number(r.customers)]));
 
+// Asked before the recording starts: the film opens on this answer.
+export const setup = (d) => consoleIn(d, () => d.cf()).first({title: 'SQL Server', endpoint: 'Shop', action: 'sql-rows', request: "SELECT TOP 3 id, name, CONCAT(LEFT(email, 26), '...') AS email\nFROM customers ORDER BY id;"}, {width: 1260});
+
 export default async function run(d) {
   const stage = stageClient(d);
   const main = consoleIn(d, () => d.cf());
@@ -25,14 +28,9 @@ export default async function run(d) {
   const started = (await stage.state()).host.readyMs; // a restart would set it anew
 
   // --- 1. Which key is a row on? ---------------------------------------------------------
-  await main.ready();
-  await d.stage();
-  await d.hideCursor();
-  await main.set(sql("SELECT TOP 3 id, name, CONCAT(LEFT(email, 26), '...') AS email\nFROM customers ORDER BY id;"));
-  await d.cf().evaluate(() => window.consoleReveal());
+  const rows = d.prep;
+  await main.open(null, {ms: 5000});
   const n1 = beat(d, 'n1');
-  await n1.at(900);
-  const rows = await main.run();
   must(rows.rows.length === 3 && rows.rows.every((r) => r.email.startsWith('AgEA')), `the addresses are encrypted under key 1 (${JSON.stringify(rows)})`);
   await n1.said;
   await main.set(sql(VERSIONS));
@@ -56,7 +54,7 @@ export default async function run(d) {
   await n4.at(4300);
   const no = await main.click();
   must(no.status === 403, `Dana may not rotate (${JSON.stringify(no)})`);
-  await n4.at(7600);
+  await n4.at(7000);
   await main.set(admin(KIM, 'rotate', {hero: {path: 'now', label: 'current key', small: true}}));
   const turned = await main.click();
   must(turned.status === 200 && turned.before === 1 && turned.now === 2, `Kim rotates from 1 to 2 (${JSON.stringify(turned)})`);
@@ -74,7 +72,7 @@ export default async function run(d) {
   await main.set(sql(VERSIONS));
   const mixed = byKey(await main.run());
   must(mixed.AgEA > 0 && mixed.AgIA > 0, `both keys are in the table (${JSON.stringify(mixed)})`);
-  await n5.at(7600);
+  await n5.at(6900);
   await main.set({title: 'GraphQL', endpoint: 'POST /graphql', caller: DANA, action: 'graphql-dana', rows: [{path: 'data.customers.data', title: 'customers', tone: {email: '#3fb950'}}],
     request: '{\n  customers(filter: { email: { _in: ["ada@example.com", "dev@example.com"] } }) {\n    data { name email }\n  }\n}'});
   const both = await main.run();
@@ -94,7 +92,7 @@ export default async function run(d) {
   await n7.at(700);
   const end = byKey(await main.run());
   must(end.AgIA === 1201 && !end.AgEA, `every row is on key 2 (${JSON.stringify(end)})`);
-  await n7.at(3400);
+  await n7.at(8200);
   await main.set(admin(KIM, 'sweep', {rows: [{path: 'batches', title: 'batches', tone: {reEncrypted: '#3fb950'}}]}));
   const again = await main.run();
   must(sum(again, 'reEncrypted') === 0, `nothing is left (${JSON.stringify(again)})`);

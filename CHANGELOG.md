@@ -260,6 +260,10 @@ apply each breaking or behaviour-change step on the way.
 
 ### Fixed
 
+- **Hiding a WordPress table no longer stops the endpoint.** With `visibility: hidden` on `wp_users` or `wp_posts`,
+  every request was answered "The server's BifrostQL configuration is invalid". The detector now leaves out the
+  `_meta` setup of a table that is hidden. A profile may hide such a table too.
+
 - **PostgreSQL: a `char(n)` value read from a row finds that row again.** A key or filter value on a `character` column is
   compared in the column's type, so the padding PostgreSQL adds to a shorter value no longer matters.
 

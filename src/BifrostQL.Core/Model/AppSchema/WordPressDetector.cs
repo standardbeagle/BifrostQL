@@ -189,7 +189,14 @@ public sealed class WordPressDetector : IAppSchemaDetector
                 if (!groupTableNames.Contains(metaFull) || !groupTableNames.Contains(parentFull))
                     continue;
 
-                foreach (var metadataKey in TableMetadataKeys(schemasByDbName, metaFull))
+                // Only where the parent is served: a hidden table takes no _meta field, and
+                // model load refuses an eav-parent that names a table it does not serve.
+                var servedParents = tables
+                    .Where(t => string.Equals(t.DbName, parentFull, StringComparison.Ordinal)
+                                && !t.CompareMetadata(MetadataKeys.Ui.Visibility, MetadataKeys.Ui.Hidden))
+                    .ToLookup(_ => metaFull, t => t.TableSchema ?? "", StringComparer.Ordinal);
+                foreach (var metadataKey in TableMetadataKeys(schemasByDbName, metaFull)
+                             .Intersect(TableMetadataKeys(servedParents, metaFull), StringComparer.Ordinal))
                 {
                     if (!additionalMetadata.TryGetValue(metadataKey, out var metaDict))
                     {

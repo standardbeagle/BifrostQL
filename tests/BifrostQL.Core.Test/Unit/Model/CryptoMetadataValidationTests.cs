@@ -122,4 +122,39 @@ public class CryptoMetadataValidationTests
         act.Should().Throw<InvalidOperationException>()
             .Which.Message.Should().Contain(MetadataKeys.Crypto.Encrypt);
     }
+
+    [Theory]
+    [InlineData("ssn_bidx", "ssn_bidx")]
+    [InlineData("ssn_bidx", "SSN_BIDX")]
+    public void Validate_TwoEncryptedColumnsSharingABlindIndex_Throws(string first, string second)
+    {
+        var act = () => ModelConfigValidator.Validate(TwoEncryptedColumns(first, second));
+
+        act.Should().Throw<InvalidOperationException>()
+            .Which.Message.Should().Contain(MetadataKeys.Crypto.BlindIndex).And.Contain("'ssn'").And.Contain("'tax_id'");
+    }
+
+    [Fact]
+    public void Validate_TwoEncryptedColumnsWithTheirOwnBlindIndex_DoesNotThrow()
+    {
+        var act = () => ModelConfigValidator.Validate(TwoEncryptedColumns("ssn_bidx", "tax_bidx"));
+
+        act.Should().NotThrow();
+    }
+
+    private static IDbModel TwoEncryptedColumns(string ssnIndex, string taxIndex)
+        => DbModelTestFixture.Create()
+            .WithTable("customers", t =>
+            {
+                t.WithSchema("dbo").WithPrimaryKey("Id");
+                foreach (var column in new[] { "ssn", "tax_id", "ssn_bidx", "tax_bidx" })
+                    t.WithColumn(column, "nvarchar", isNullable: true);
+                foreach (var (column, index) in new[] { ("ssn", ssnIndex), ("tax_id", taxIndex) })
+                {
+                    t.WithColumnMetadata(column, MetadataKeys.Crypto.Encrypt, "aes-256-gcm");
+                    t.WithColumnMetadata(column, MetadataKeys.Crypto.KeyRef, "kms:pii");
+                    t.WithColumnMetadata(column, MetadataKeys.Crypto.BlindIndex, index);
+                }
+            })
+            .Build();
 }

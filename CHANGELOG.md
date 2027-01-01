@@ -260,6 +260,7 @@ apply each breaking or behaviour-change step on the way.
 
 ### Fixed
 
+- **`<table>Aggregate` says why it refuses a column that is not in `groupBy`.** Selecting one answered `Error trying to resolve field 'status'.` once for every group. The request is now refused once, before any SQL runs, with the message that names the column and what a group row can hold.
 - **PostgreSQL: a `char(n)` value read from a row finds that row again.** A key or filter value on a `character` column is
   compared in the column's type, so the padding PostgreSQL adds to a shorter value no longer matters.
 

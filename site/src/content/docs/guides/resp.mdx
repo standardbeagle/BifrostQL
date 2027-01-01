@@ -392,7 +392,7 @@ Unsupported commands keep the connection open, even before sign-in; echoed names
 
 **Auth rate limits:** In versions after NuGet `0.4.1326`, only failed sign-ins count toward the limits. A successful sign-in doesn't count, and neither does an attempt the credential store gave no answer for. An attempt still being checked holds its place until it ends.
 
-Over each `AuthRateLimitWindow` (1 minute by default), `MaxAuthAttemptsPerAccount` defaults to 10 from one address to one account, `MaxAuthAttemptsPerSource` defaults to 100 from one address across all accounts, and `MaxAuthAttemptsPerAccountAcrossSources` defaults to 100 to one account from all addresses together. An address that signed in to the account in the last 24 hours isn't refused by that last limit. The server keeps that record in memory, so after a restart the address signs in once more.
+Over each `AuthRateLimitWindow` (1 minute by default), `MaxAuthAttemptsPerAccount` defaults to 10 from one address to one account, `MaxAuthAttemptsPerSource` defaults to 100 from one address across all accounts, and `MaxAuthAttemptsPerAccountAcrossSources` defaults to 100 to one account from all addresses together. In versions after NuGet `0.4.1326`, login names that differ only in case share one count. An address that signed in to the account in the last 24 hours isn't refused by that last limit. The server keeps that record in memory, so after a restart the address signs in once more.
 
 A connection pool that opens more than 10 connections at once before its first sign-in has the rest refused; open one connection first, or raise `MaxAuthAttemptsPerAccount`. Up to NuGet `0.4.1326`, successful logins count too, so reuse connections or raise the limit on those versions.
 

@@ -156,7 +156,8 @@ namespace BifrostQL.Server.Resp
         /// <summary>
         /// Failed authentication attempts admitted from one address to one account name within
         /// <see cref="AuthRateLimitWindow"/> before that address's further attempts on that account are
-        /// refused. Other addresses keep their own count. A sign-in does not count. Default 10.
+        /// refused. Other addresses keep their own count. Login names that differ only in case share one count.
+        /// A sign-in does not count. Default 10.
         /// Counted this way in versions after NuGet <c>0.4.1326</c>.
         /// <para>An attempt still being verified counts too, until the address has signed in to the
         /// account; from then on only finished failures do, and <see cref="MaxAuthAttemptsPerSource"/>
@@ -166,9 +167,10 @@ namespace BifrostQL.Server.Resp
 
         /// <summary>
         /// Failed authentication attempts admitted to one account name from all addresses together within
-        /// <see cref="AuthRateLimitWindow"/> before attempts on that account are refused. An address that
-        /// signed in to the account in the last 24 hours is not refused by this limit. That is remembered
-        /// in memory, so after a restart an address has to sign in once more. Default 100.
+        /// <see cref="AuthRateLimitWindow"/> before attempts on that account are refused. Login names
+        /// that differ only in case share one count. An address that signed in to the account in the last
+        /// 24 hours is not refused by this limit. That is remembered in memory, so after a restart an
+        /// address has to sign in once more. Default 100.
         /// In versions after NuGet <c>0.4.1326</c>.
         /// </summary>
         public int MaxAuthAttemptsPerAccountAcrossSources { get; set; } = 100;

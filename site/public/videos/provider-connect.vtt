@@ -1,0 +1,113 @@
+WEBVTT
+
+00:00:00.000 --> 00:00:02.498
+Dana's shop needs QuickBooks and Slack connected.
+
+00:00:02.498 --> 00:00:04.334
+Can we do that without writing OAuth
+
+00:00:04.334 --> 00:00:06.169
+code and keep tokens out of our API?
+
+00:00:06.692 --> 00:00:09.475
+Normally you'd build redirects, state checks,
+
+00:00:09.475 --> 00:00:11.516
+code exchange, and token storage.
+
+00:00:11.516 --> 00:00:13.186
+One leaked QuickBooks token
+
+00:00:13.486 --> 00:00:15.093
+exposes Dana's books.
+
+00:00:16.396 --> 00:00:18.029
+BifrostQL is a .NET library
+
+00:00:18.029 --> 00:00:20.086
+serving a SQL database as GraphQL.
+
+00:00:20.086 --> 00:00:22.445
+It runs the connect flow from settings,
+
+00:00:22.445 --> 00:00:24.562
+with the secret in the environment.
+
+00:00:25.828 --> 00:00:27.858
+One setting says who has permission
+
+00:00:27.858 --> 00:00:30.467
+to connect for the whole shop. Sam's a clerk,
+
+00:00:30.467 --> 00:00:32.729
+so BifrostQL refuses and writes no row.
+
+00:00:34.378 --> 00:00:36.748
+Dana has that permission and clicks Connect.
+
+00:00:36.748 --> 00:00:39.009
+That opens a local stand-in approval page,
+
+00:00:39.009 --> 00:00:41.325
+since a real one needs a developer account.
+
+00:00:41.823 --> 00:00:43.047
+After Dana approves,
+
+00:00:43.047 --> 00:00:45.496
+BifrostQL swaps the code and we're back.
+
+00:00:45.796 --> 00:00:48.471
+QuickBooks shows connected, with the company ID.
+
+00:00:50.149 --> 00:00:53.265
+This metadata line names a key and encrypts both
+
+00:00:53.265 --> 00:00:56.185
+token columns, so SQL shows only sealed text.
+
+00:00:56.185 --> 00:00:58.652
+The same line hides them from GraphQL.
+
+00:00:59.913 --> 00:01:01.627
+Dana's permission also lets
+
+00:01:01.627 --> 00:01:03.215
+them read the connection.
+
+00:01:03.215 --> 00:01:04.294
+Add access_token,
+
+00:01:04.594 --> 00:01:06.933
+and it isn't a field even Dana can ask for.
+
+00:01:08.698 --> 00:01:10.963
+Slack has its own settings and secret.
+
+00:01:10.963 --> 00:01:12.751
+Dana approves it the same way.
+
+00:01:12.751 --> 00:01:14.063
+Slack shows connected,
+
+00:01:14.063 --> 00:01:16.864
+with the workspace name Trail Shop on its card.
+
+00:01:17.889 --> 00:01:20.328
+When Dana disconnects, BifrostQL asks
+
+00:01:20.328 --> 00:01:22.965
+the stand-in to revoke the refresh token
+
+00:01:22.965 --> 00:01:25.602
+and clears both tokens. Dana reconnects,
+
+00:01:25.602 --> 00:01:27.843
+and BifrostQL reuses the same row.
+
+00:01:29.493 --> 00:01:31.009
+Both stand-ins are connected
+
+00:01:31.009 --> 00:01:32.470
+with no OAuth code of ours.
+

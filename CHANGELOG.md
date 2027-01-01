@@ -114,6 +114,11 @@ apply each breaking or behaviour-change step on the way.
 
 ### Fixed
 
+- **Grafana's "Save & test" works on a pgwire data source.** It sends a query that holds only a comment (`-- ping`),
+  which was refused with `42601`. A query with no statement (nothing, `;` or `--` comments) now gets PostgreSQL's
+  empty answer. A comment beside a statement is still refused.
+- **A `DATE` column arrives over pgwire as a date.** On SQL Server and MySQL it carried a time part
+  (`2026-12-01 00:00:00`), which Grafana's driver refused.
 - **An S3 request for an object's sub-resource answers `501 NotImplemented`.** `?tagging`, `?acl`, `?retention`,
   `?legal-hold`, `?versionId`, the multipart parameters and any other query parameter that selects an operation the
   S3 endpoint does not have are refused for every method, and the object stays as it is. Reading `?partNumber=1` still
@@ -173,6 +178,8 @@ apply each breaking or behaviour-change step on the way.
   before you save.
 - **A report over a saved query now runs that query's filter.** It showed the whole table. A saved query that joins
   tables, reads another table or is gone gives a message and no rows.
+- **Setting an encrypted column to null sets its `blind-index` column to null too.** This holds for inserts,
+  updates, upserts, `sync`, `save`, `updateWhere`, batches and approved writes, and needs no encryption key.
 - **A stored report that is not valid says what is wrong** when you click it, instead of showing nothing.
 - **Opening and saving a chart or a form keeps fields the editor does not use.**
 

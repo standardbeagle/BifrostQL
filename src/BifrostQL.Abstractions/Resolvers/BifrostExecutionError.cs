@@ -147,8 +147,10 @@ namespace BifrostQL.Core.Resolvers
         /// <summary>
         /// <see cref="ErrorCode"/> marking an address that names nothing the caller can see: an
         /// unknown table or key, a malformed address, or a row scoped away by the read pipeline.
-        /// The file-object seam raises it so a wire mapper can answer "not found" by condition
-        /// rather than by exception type, and tell it apart from a fault that must answer 500.
+        /// Also a nested row in <c>save</c> or <c>sync</c> that isn't under the parent it was sent
+        /// with; nothing is saved then.
+        /// <para>The file-object seam raises it so a wire mapper can answer "not found" by condition
+        /// rather than by exception type, and tell it apart from a fault that must answer 500.</para>
         /// </summary>
         public const string NotFoundCode = "NOT_FOUND";
 

@@ -1,5 +1,7 @@
+using System.Text.Json;
 using BifrostQL.Core.AppMetadata;
 using BifrostQL.Core.Model;
+using BifrostQL.Core.Resolvers;
 using Microsoft.Data.SqlClient;
 
 namespace BifrostQL.SqlServer
@@ -10,6 +12,8 @@ namespace BifrostQL.SqlServer
     /// (nvarchar) holding the qualified table name, <c>metadata</c> (nvarchar)
     /// holding the <see cref="EntityMetadata"/> for that entity serialized with
     /// the stable camelCase contract. A missing table yields an empty overlay.
+    /// A row with no name, no metadata or metadata that is not valid JSON for an
+    /// entry is skipped, the last with a warning in the log.
     /// </summary>
     public sealed class DatabaseAppMetadataSource : IAppMetadataSource
     {
@@ -47,13 +51,23 @@ namespace BifrostQL.SqlServer
 
             while (await reader.ReadAsync())
             {
-                var tableName = reader.GetString(0);
-                if (reader.IsDBNull(1))
+                if (reader.IsDBNull(0) || reader.IsDBNull(1))
                     continue;
 
+                var tableName = reader.GetString(0);
                 var entityJson = reader.GetString(1);
-                var entity = AppMetadataJson.DeserializeEntity(entityJson);
-                result[tableName] = entity;
+                if (string.IsNullOrWhiteSpace(entityJson))
+                    continue;
+
+                try
+                {
+                    result[tableName] = AppMetadataJson.DeserializeEntity(entityJson);
+                }
+                catch (JsonException ex)
+                {
+                    BifrostErrorSink.Handled(nameof(DatabaseAppMetadataSource),
+                        $"Skipped the row for '{tableName}' in [{_tableName}]: its metadata is not a valid overlay entry", ex);
+                }
             }
 
             return result;

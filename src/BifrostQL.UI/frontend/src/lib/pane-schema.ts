@@ -11,7 +11,7 @@ import { tableFilterTypeName } from './visual-filter';
  * `@bifrostql/react`'s columnLabel (a column's `label` metadata, else its
  * humanized name), the same function edit-db's grid headers use.
  */
-export const PANE_SCHEMA_QUERY = 'query PaneSchema { _dbSchema { schema dbName graphQlName labelColumn primaryKeys columns { dbName graphQlName paramType dbType scale isPrimaryKey isUnique supportsDateGrain metadata { key value } } singleJoins { fieldName sourceColumnNames destinationTable destinationColumnNames } } }';
+export const PANE_SCHEMA_QUERY = 'query PaneSchema { _maxQueryRows _dbSchema { schema dbName graphQlName labelColumn primaryKeys columns { dbName graphQlName paramType dbType scale isPrimaryKey isUnique supportsDateGrain metadata { key value } } singleJoins { fieldName sourceColumnNames destinationTable destinationColumnNames } } }';
 
 interface WireColumn { dbName?: string; graphQlName: string; paramType?: string | null; dbType?: string | null; scale?: number | null; isPrimaryKey?: boolean | null; isUnique?: boolean | null; supportsDateGrain?: boolean | null; metadata?: ReadonlyArray<{ key: string; value: string }> | null }
 interface WireJoin { fieldName: string; sourceColumnNames: string[]; destinationTable: string; destinationColumnNames?: string[] | null }
@@ -40,9 +40,9 @@ export interface PaneForeignLabel {
  * through the link (`{ customer: { region: { _eq: "West" } } }`).
  */
 export interface PaneLink { field: string; table: string }
-export interface PaneTable { schema: string; dbName: string; graphQlName: string; label: string; columns: PaneColumn[]; foreignLabels: Record<string, PaneForeignLabel>; /** Its many-to-one links, for filtering through them. */ links?: PaneLink[] }
+export interface PaneTable { schema: string; dbName: string; graphQlName: string; label: string; columns: PaneColumn[]; foreignLabels: Record<string, PaneForeignLabel>; /** Its many-to-one links, for filtering through them. */ links?: PaneLink[]; /** The server's `max-query-rows`: the most rows one request returns. */ maxQueryRows?: number }
 
-export function toPaneTables(wire: readonly WireTable[]): PaneTable[] {
+export function toPaneTables(wire: readonly WireTable[], maxQueryRows?: number | null): PaneTable[] {
   const byName = new Map(wire.map((table) => [table.graphQlName, table]));
   // One table name in two schemas (dbo.orders, sales.orders) humanizes to the
   // same "Orders": every pane's table picker then offered two identical
@@ -70,6 +70,7 @@ export function toPaneTables(wire: readonly WireTable[]): PaneTable[] {
       if (column && !foreignLabels[column.graphQlName]) foreignLabels[column.graphQlName] = { field: join.fieldName, labelColumn, ...(lookup ? { lookup } : {}) };
     }
     return {
+      ...(maxQueryRows ? { maxQueryRows } : {}),
       schema: table.schema ?? '',
       dbName: table.dbName ?? table.graphQlName,
       graphQlName: table.graphQlName,

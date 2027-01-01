@@ -27,6 +27,10 @@ namespace BifrostQL.Server.Ldap
 
         /// <summary>An anonymous bind refused because anonymous binds are disabled (the default).</summary>
         AnonymousDisabled,
+
+        /// <summary>Refused because the credential store gave no answer. No password was checked, so a
+        /// lockout policy should not count it.</summary>
+        StoreUnavailable,
     }
 
     /// <summary>

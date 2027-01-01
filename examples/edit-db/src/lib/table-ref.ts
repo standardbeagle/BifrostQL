@@ -16,6 +16,13 @@ import { coerceForGql } from './fk';
 export const TABLE_REF_LIMIT = 1000;
 export const TABLE_REF_SEARCH_LIMIT = 50;
 
+/** Whether a read of `limit` rows that returned `count` may have left some out;
+ *  the server never returns more than its `maxQueryRows`. */
+export function isListCut(count: number, limit: number, maxQueryRows: number | undefined): boolean {
+    const cap = maxQueryRows !== undefined && maxQueryRows > 0 ? Math.min(limit, maxQueryRows) : limit;
+    return count >= cap;
+}
+
 /**
  * The column used as the display label for a table's FK dropdown rows: the
  * shared {@link labelColumnOf} (row-label.ts), the same column the grid's FK

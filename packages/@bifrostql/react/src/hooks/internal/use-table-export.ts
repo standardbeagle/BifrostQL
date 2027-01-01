@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef } from 'react';
 import {
+  assertCanDownload,
   rowsToCsv,
   rowsToJson,
   rowsToTsv,
@@ -22,6 +23,14 @@ export interface UseTableExportOptions {
   table: string;
   /** Reads every row of the current query, for `allPages`. */
   fetchAll: ExportState['fetchAll'];
+}
+
+function assertCanCopy(): void {
+  if (typeof navigator === 'undefined' || !navigator.clipboard) {
+    throw new Error(
+      'Cannot copy the rows: there is no clipboard here (a browser has one on https pages and localhost only).',
+    );
+  }
 }
 
 /** Derives export actions (CSV, Excel/TSV, JSON, clipboard) from the visible,
@@ -64,16 +73,16 @@ export function useTableExport({
   // for. Writing the page happens synchronously in the caller's event (a
   // download must start inside the click); every page waits for the read.
   const withRows = useCallback(
-    (
+    async (
       allPages: boolean | undefined,
+      // Throws where the rows cannot go anywhere, before any is read.
+      assertCanWrite: () => void,
       write: (rows: Record<string, unknown>[]) => void | Promise<void>,
     ): Promise<ExportResult> => {
+      assertCanWrite();
       if (!allPages) {
-        const written = write(data);
-        return Promise.resolve(written).then(() => ({
-          rows: data.length,
-          truncated: false,
-        }));
+        await write(data);
+        return { rows: data.length, truncated: false };
       }
       const controller = new AbortController();
       reads.current.add(controller);
@@ -92,7 +101,7 @@ export function useTableExport({
 
   const exportCsv = useCallback(
     (allPages?: boolean) =>
-      withRows(allPages, (rows) => {
+      withRows(allPages, assertCanDownload, (rows) => {
         const { fields: exportFields, headers } = getExportFields();
         const csv = rowsToCsv(
           rows,
@@ -108,7 +117,7 @@ export function useTableExport({
 
   const exportExcel = useCallback(
     (allPages?: boolean) =>
-      withRows(allPages, (rows) => {
+      withRows(allPages, assertCanDownload, (rows) => {
         const { fields: exportFields, headers } = getExportFields();
         const tsv = rowsToTsv(
           rows,
@@ -124,7 +133,7 @@ export function useTableExport({
 
   const exportJson = useCallback(
     (allPages?: boolean) =>
-      withRows(allPages, (rows) => {
+      withRows(allPages, assertCanDownload, (rows) => {
         const { fields: exportFields } = getExportFields();
         const json = rowsToJson(rows, exportFields, exportConfig?.formatters);
         const filename = `${exportConfig?.filename ?? table}-export.json`;
@@ -135,10 +144,7 @@ export function useTableExport({
 
   const copyToClipboard = useCallback(
     (allPages?: boolean): Promise<ExportResult> => {
-      if (typeof navigator === 'undefined' || !navigator.clipboard) {
-        return Promise.resolve({ rows: 0, truncated: false });
-      }
-      return withRows(allPages, (rows) => {
+      return withRows(allPages, assertCanCopy, (rows) => {
         const { fields: exportFields, headers } = getExportFields();
         const tsv = rowsToTsv(
           rows,

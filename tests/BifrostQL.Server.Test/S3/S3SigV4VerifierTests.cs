@@ -101,6 +101,25 @@ namespace BifrostQL.Server.Test.S3
         }
 
         [Fact]
+        public async Task Unknown_disabled_and_wrongly_signed_keys_get_the_same_answer()
+        {
+            async Task<(int, string, string)> Answer(IS3AccessKeyStore store, bool corrupt)
+            {
+                var ctx = S3TestSigner.BuildHeaderSigned(signTime: SignTime);
+                if (corrupt)
+                    ctx.Request.Headers["Authorization"] = ctx.Request.Headers["Authorization"].ToString()[..^8] + "deadbeef";
+                var refusal = (await Verifier(store).Invoking(v => v.VerifyAsync(ctx.Request, CancellationToken.None))
+                    .Should().ThrowAsync<S3ProtocolException>()).Which;
+                return (refusal.HttpStatus, refusal.Code, refusal.Message);
+            }
+
+            var unknown = await Answer(new FakeS3AccessKeyStore(), corrupt: false);
+
+            (await Answer(StoreWith(enabled: false), corrupt: false)).Should().Be(unknown);
+            (await Answer(StoreWith(), corrupt: true)).Should().Be(unknown);
+        }
+
+        [Fact]
         public async Task Disabled_access_key_is_rejected_indistinguishably()
         {
             var ctx = S3TestSigner.BuildHeaderSigned(signTime: SignTime);

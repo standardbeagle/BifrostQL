@@ -21,7 +21,7 @@ import { columnFormatter } from "../lib/format-value";
 import { defaultColumnWidth } from "./useColumnSizingPersistence";
 import { detectContentKind, isBinaryDbType, isDeferredGridColumn, isLargeValueColumn, isJsonColumn } from "../lib/content-detect";
 import {
-    getFilterOperators,
+    getColumnFilterOperators,
     getRowPkValue,
     collectFilterErrors,
     serializeColumnFilters,
@@ -397,7 +397,7 @@ export const getTableColumns = (table: Table, schema: SchemaContextValue, onExpa
             const memberJoin = !anchorJoin
                 ? table.singleJoins.find((j: Join) => (j.sourceColumnNames ?? []).includes(c.name))
                 : undefined;
-            const operators = getFilterOperators(c.paramType);
+            const operators = getColumnFilterOperators(c);
 
             const def = anchorJoin
                 ? buildJoinColumn(c, anchorJoin, table, schema, operators, onOpenColumn)
@@ -614,18 +614,26 @@ export interface UseDataTableOptions {
      * sent its read twice and aborted the first (UI-028).
      */
     waitForPageSize?: boolean;
+    /**
+     * This grid is the one the route opened, so the header's quick search in
+     * the URL is its own, even when the route scopes it by `id`.
+     */
+    routeGrid?: boolean;
 }
 
 export function useDataTable(table: Table | null, id?: string, filterTable?: string, filterColumn?: string, onExpandContent?: (rowIndex: number, columnName: string) => void, onOpenColumn?: (panel: DrillFrame) => void, options?: UseDataTableOptions): UseDataTableResult {
     const { search } = useSearchParams();
     const navigate = useNavigate();
     // A grid scoped by `id` (a drill child grid, or a by-key lookup) shows a
-    // different row set than the main grid, which owns the URL's filter, cf, gb
-    // and gs params. It reads none of them and keeps its column filters in
-    // local state: the main grid's filters name the main table's columns, and a
+    // different row set than the main grid, which owns the URL's cf, gb and gs
+    // params. It reads none of them and keeps its column filters in local
+    // state: the main grid's filters name the main table's columns, and a
     // drill grid's filters written to `cf` would filter the main grid too.
+    // `filter`, the header's quick search, is written for the table of the open
+    // route, so the grid that route scopes reads it, inside its scope.
     const scopedById = !!id;
-    const filterString = scopedById ? '' : search.get('filter') ?? '';
+    const readsQuickSearch = !scopedById || !!options?.routeGrid;
+    const filterString = readsQuickSearch ? search.get('filter') ?? '' : '';
     const cfParam = scopedById ? '' : search.get('cf') ?? '';
     const gbParam = scopedById ? null : search.get('gb');
     const gsParam = scopedById ? null : search.get('gs');
@@ -698,15 +706,16 @@ export function useDataTable(table: Table | null, id?: string, filterTable?: str
     // same-named column) until the effect below drops it from the URL, so
     // Back/Forward cannot reapply it to a new schema. A gb set after that is
     // honoured normally.
-    const [groupingTable, setGroupingTable] = useState(table?.name);
+    const [seenGrouping, setSeenGrouping] = useState({ table: table?.name, gb: gbParam });
     const [staleGbParam, setStaleGbParam] = useState<string | null>(null);
-    if (groupingTable !== table?.name) {
-        setGroupingTable(table?.name);
-        setStaleGbParam(gbParam);
-    } else if (staleGbParam !== null && gbParam !== staleGbParam) {
-        setStaleGbParam(null);
+    // Carried over means unchanged by the switch: a gb that arrives with its
+    // table (Back, a link) is that table's own.
+    const carriedOver = seenGrouping.table !== table?.name && gbParam === seenGrouping.gb;
+    if (seenGrouping.table !== table?.name || seenGrouping.gb !== gbParam) {
+        setSeenGrouping({ table: table?.name, gb: gbParam });
+        setStaleGbParam(carriedOver ? gbParam : null);
     }
-    const groupingSuppressed = groupingTable !== table?.name || (gbParam !== null && gbParam === staleGbParam);
+    const groupingSuppressed = carriedOver || (gbParam !== null && gbParam === staleGbParam);
     const groupingColumn = useMemo(
         () => groupingSuppressed ? null : groupingColumnFromUrl(gbParam, table),
         [groupingSuppressed, gbParam, table],
@@ -936,13 +945,13 @@ export function useDataTable(table: Table | null, id?: string, filterTable?: str
 
     // Removing the header quick search (its filter chip) rewrites only `filter`.
     const onClearQuickSearch = useCallback(() => {
-        if (scopedById) return;
+        if (!readsQuickSearch) return;
         const params = new URLSearchParams(search);
         params.delete('filter');
         setPageIndex(0);
         const qs = params.toString();
         navigate(qs ? `?${qs}` : '?');
-    }, [scopedById, search, navigate]);
+    }, [readsQuickSearch, search, navigate]);
 
     // "Clear all" drops the column filters and the quick search in ONE URL
     // write: two writes from the same `search` would each restore what the
@@ -950,13 +959,15 @@ export function useDataTable(table: Table | null, id?: string, filterTable?: str
     const onClearAllFilters = useCallback(() => {
         setColumnFilters([]);
         setPageIndex(0);
-        if (scopedById) return;
+        // A scoped grid's column filters are local; only the URL's quick
+        // search may be its to remove.
+        if (scopedById && !(readsQuickSearch && filterString)) return;
         const params = new URLSearchParams(search);
-        params.delete('cf');
+        if (!scopedById) params.delete('cf');
         params.delete('filter');
         const qs = params.toString();
         navigate(qs ? `?${qs}` : '?');
-    }, [scopedById, search, navigate]);
+    }, [scopedById, readsQuickSearch, filterString, search, navigate]);
 
     const onPageIndexChange = useCallback((newPageIndex: number) => {
         setPageIndex(newPageIndex);

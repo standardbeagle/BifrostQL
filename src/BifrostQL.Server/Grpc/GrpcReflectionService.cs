@@ -69,8 +69,7 @@ namespace BifrostQL.Server.Grpc
                 {
                     await foreach (var request in requestStream.ReadAllAsync(reads.Token))
                     {
-                        var contract = await _contracts.DescribeAsync(userContext);
-                        var visibleSet = FileDescriptorSet.Parser.ParseFrom(GrpcDescriptorSetWriter.Write(contract));
+                        var visibleSet = await _contracts.DescribeAsync(userContext);
                         var response = Answer(request, visibleSet);
                         await responseStream.WriteAsync(response);
                     }

@@ -531,6 +531,9 @@ namespace BifrostQL.Core.Resolvers
                 ? ""
                 : $" ORDER BY {string.Join(",", keyColumns.Select(c => dialect.EscapeIdentifier(c.ColumnName)))}";
             var keysPerStatement = Math.Max(1, (parameterLimit - scopeValues.Count) / keyColumns.Count);
+            // A composite key is one OR term, and SQLite refuses an expression deeper than 1000.
+            if (keyColumns.Count > 1)
+                keysPerStatement = Math.Min(keysPerStatement, 500);
             var loaded = new List<IReadOnlyDictionary<string, object?>>(keys.Count);
             for (var start = 0; start < keys.Count; start += keysPerStatement)
             {

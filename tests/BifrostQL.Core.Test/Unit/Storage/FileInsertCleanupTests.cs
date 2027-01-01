@@ -135,6 +135,24 @@ public sealed class FileInsertCleanupTests : IDisposable
         Files().Should().ContainSingle();
     }
 
+    /// <summary>The host's missing bucket is its own fault, in the words <c>_fileUpload</c> uses, not an error without a reason.</summary>
+    [Fact]
+    public void AColumnWithoutABucket_IsRefusedAsAStorageFailure()
+    {
+        var model = DbModelTestFixture.Create()
+            .WithTable("papers", t => t.WithSchema("dbo").WithPrimaryKey("id")
+                .WithColumn("scan", "nvarchar").WithColumnMetadata("scan", MetadataKeys.FileStorage.File, "document"))
+            .Build();
+        var insert = FileInsert.Bind(new FileStorageService(), model.Tables.Single(), model, new Dictionary<string, object?>
+        {
+            ["scan"] = new Dictionary<string, object?> { ["content"] = new byte[] { 1, 2, 3 } },
+        });
+
+        var act = insert.CheckFiles;
+
+        act.Should().Throw<BifrostExecutionError>().Which.ErrorCode.Should().Be(FileStorageErrors.StorageFailedCode);
+    }
+
     private async Task<FileInsert> InsertAsync(FileStorageService? storage = null, string provider = "local")
     {
         var model = DbModelTestFixture.Create()

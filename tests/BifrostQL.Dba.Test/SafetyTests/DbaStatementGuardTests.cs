@@ -42,6 +42,31 @@ public sealed class DbaStatementGuardTests
     }
 
     [Theory]
+    [InlineData("BEGIN", "postgres", true)]
+    [InlineData("BEGIN /* try it */ TRAN", "sqlserver", true)]
+    [InlineData("START TRANSACTION READ ONLY", "mysql", true)]
+    [InlineData("BEGIN TRAN UPDATE t SET a = 1 COMMIT", "sqlserver", null)]
+    [InlineData("BEGIN TRY SELECT 1 END TRY BEGIN CATCH THROW END CATCH", "sqlserver", null)]
+    [InlineData("COMMIT", "sqlite", false)]
+    [InlineData("END", "postgres", false)]
+    [InlineData("UPDATE t SET a = 'BEGIN'", "sqlite", null)]
+    public void Tells_what_a_statement_does_to_the_transaction(string sql, string provider, bool? opens)
+    {
+        DbaStatementGuard.OpensTransaction(sql, Engine(provider)).Should().Be(opens);
+    }
+
+    [Theory]
+    [InlineData("SELECT replace(a, 'x', 'y') FROM t", true)]
+    [InlineData("WITH q AS (SELECT 1) SELECT * FROM q", true)]
+    [InlineData("WITH q AS (DELETE FROM t RETURNING a) SELECT * FROM q", false)]
+    [InlineData("INSERT INTO t VALUES (1) RETURNING a", false)]
+    [InlineData("BEGIN", false)]
+    public void Tells_a_statement_that_can_be_cancelled_partway(string sql, bool expected)
+    {
+        DbaStatementGuard.CanCancelPartway(sql, BifrostDbProvider.PostgreSql).Should().Be(expected);
+    }
+
+    [Theory]
     [InlineData("SELECT 1; DROP TABLE t", "sqlite")]
     [InlineData("SELECT 1; DROP TABLE t", "sqlserver")]
     [InlineData("SELECT $$;$$; DROP TABLE t", "postgres")]

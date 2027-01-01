@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import type { Table } from '../types/schema';
-import { filterAllowedTables } from './useSchema';
+import { filterAllowedTables, hideUnlistedChildren } from './useSchema';
 
 const table = (graphQlName: string, dbName = graphQlName): Table =>
     ({ graphQlName, dbName, name: graphQlName } as Table);
@@ -20,5 +20,28 @@ describe('filterAllowedTables', () => {
     it('keeps everything when no list is given', () => {
         expect(filterAllowedTables(all, undefined)).toBe(all);
         expect(filterAllowedTables(all, [])).toBe(all);
+    });
+});
+
+describe('hideUnlistedChildren', () => {
+    const bridge = (junctionTable: string, targetTable: string) => ({ junctionTable, targetTable });
+    const link = (destinationTable: string) => ({ destinationTable });
+
+    it('keeps a bridge only when both its tables are listed, and every parent link', () => {
+        const students = {
+            ...table('students'),
+            singleJoins: [link('schools')],
+            multiJoins: [link('enrollments'), link('notes')],
+            manyToManyJoins: [bridge('enrollments', 'courses'), bridge('memberships', 'clubs'), bridge('notes', 'authors')],
+        } as unknown as Table;
+        const shown = [students, table('enrollments'), table('courses'), table('clubs'), table('notes')]
+            .map((t) => ({ ...t, multiJoins: t.multiJoins ?? [], singleJoins: t.singleJoins ?? [] }));
+
+        const [cut] = hideUnlistedChildren(shown);
+
+        expect(cut.multiJoins.map((j) => j.destinationTable)).toEqual(['enrollments', 'notes']);
+        expect(cut.manyToManyJoins?.map((m) => m.targetTable)).toEqual(['courses']);
+        expect(cut.singleJoins.map((j) => j.destinationTable)).toEqual(['schools']);
+        expect(cut.dependentJoins).toBe(students.multiJoins);
     });
 });

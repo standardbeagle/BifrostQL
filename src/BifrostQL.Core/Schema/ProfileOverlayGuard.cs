@@ -23,7 +23,7 @@ namespace BifrostQL.Core.Schema;
 /// <c>display-format</c>, <c>display-format-preview</c>, <c>chat-tool-description</c>), the wording
 /// or code of a refusal;</item>
 /// <item>hide a table or column (<c>visibility: hidden</c>, or more schemas in
-/// <c>schema-excluded</c>);</item>
+/// <c>schema-excluded</c>), which also drops the <c>eav-*</c> keys of a hidden table's meta table;</item>
 /// <item>name more columns in <c>policy-read-deny</c>, <c>policy-write-deny</c> and
 /// <c>policy-self-deny</c>;</item>
 /// <item>keep some, not none, of the base's tokens in <c>policy-actions</c>, <c>chat-connector</c> and
@@ -37,7 +37,8 @@ namespace BifrostQL.Core.Schema;
 /// update), <c>policy-actions</c> on a table the base leaves without any policy, the
 /// <c>polymorphic-*</c> keys on such a table over columns the base neither hides nor encrypts, and
 /// the chat connector keys on a table the base gives no <c>chat-connector</c>;</item>
-/// <item>set <c>policy-default: deny</c>, over <c>allow</c> too.</item>
+/// <item>set <c>policy-default: deny</c>, over <c>allow</c> too;</item>
+/// <item>give <c>grpc-write</c> any value but <c>enabled</c>, which closes the gRPC write methods.</item>
 /// </list>
 /// A profile whose metadata stops a trail from following its table's <c>auto-filter</c>, such as a
 /// row filter added to the history table, is refused too.
@@ -108,6 +109,13 @@ public static class ProfileOverlayGuard
         MetadataKeys.Relationships.PolymorphicMap,
     };
 
+    // What the base's app detection says of a meta table. It leaves them out of a model that hides
+    // the parent table, where they would name a table that is not served.
+    private static readonly HashSet<string> EavKeys = new(StringComparer.OrdinalIgnoreCase)
+    {
+        MetadataKeys.Eav.Parent, MetadataKeys.Eav.ForeignKey, MetadataKeys.Eav.Key, MetadataKeys.Eav.Value,
+    };
+
     /// <summary>
     /// Throws <see cref="ProfileOverlayWideningException"/> naming every refused change when
     /// <paramref name="profileModel"/> changes a rule of <paramref name="baseModel"/> it may not and
@@ -124,7 +132,7 @@ public static class ProfileOverlayGuard
         throw new ProfileOverlayWideningException(
             $"Profile '{profile.Name}' metadata widens the base rules: {string.Join("; ", widened)}. " +
             "A profile overlay may set labels, descriptions and other presentation keys, add links and chat tables, " +
-            "and tighten tenant, soft-delete, visibility and policy rules; every other key must keep its base value. " +
+            "tighten tenant, soft-delete, visibility and policy rules, and close gRPC writes; every other key must keep its base value. " +
             "Remove the change, or set 'allowWidening: true' on the profile to allow it.");
     }
 
@@ -167,7 +175,10 @@ public static class ProfileOverlayGuard
                 baseRestricted = true; // an unparseable base policy is restricted: fail closed
             }
             CompareKeys(name, baseTable.Metadata, profileTable.Metadata, baseRestricted, widened,
-                linkable: !baseRestricted && LinkColumnsArePlain(baseTable, profileTable));
+                linkable: !baseRestricted && LinkColumnsArePlain(baseTable, profileTable),
+                metaParentHidden: profileModel.HiddenTables.Any(t =>
+                    string.Equals(t.TableSchema, baseTable.TableSchema, StringComparison.OrdinalIgnoreCase)
+                    && string.Equals(t.DbName, Value(baseTable.Metadata, MetadataKeys.Eav.Parent), StringComparison.OrdinalIgnoreCase)));
 
             foreach (var baseColumn in baseTable.Columns)
             {
@@ -186,7 +197,7 @@ public static class ProfileOverlayGuard
     // Every key either side sets, so a key no list above names is compared too.
     private static void CompareKeys(
         string where, IDictionary<string, object?> baseMetadata, IDictionary<string, object?> profileMetadata,
-        bool baseRestricted, List<string> widened, bool linkable = false)
+        bool baseRestricted, List<string> widened, bool linkable = false, bool metaParentHidden = false)
     {
         foreach (var key in baseMetadata.Keys.Union(profileMetadata.Keys, StringComparer.Ordinal))
         {
@@ -196,7 +207,9 @@ public static class ProfileOverlayGuard
                 continue;
             var allowed = baseValue is null
                 ? MayAdd(key, profileValue!, baseMetadata, baseRestricted, linkable)
-                : profileValue is not null && Narrows(key, baseValue, profileValue);
+                : profileValue is null
+                    ? metaParentHidden && EavKeys.Contains(key)
+                    : Narrows(key, baseValue, profileValue);
             if (!allowed)
                 widened.Add(MayHoldASecret(key)
                     ? $"{where} '{key}' changes (values not shown)"
@@ -219,7 +232,7 @@ public static class ProfileOverlayGuard
                    && Value(baseMetadata, MetadataKeys.Cdc.EmitEvents) is null;
         if (string.Equals(key, MetadataKeys.Policy.Actions, StringComparison.OrdinalIgnoreCase))
             return !baseRestricted;
-        return DeniesByDefault(key, profileValue);
+        return DeniesByDefault(key, profileValue) || KeepsGrpcWritesClosed(key, profileValue);
     }
 
     private static bool DeniesByDefault(string key, string value)
@@ -238,7 +251,15 @@ public static class ProfileOverlayGuard
            || (SubsetKeys.Contains(key) && Tokens(profileValue) is { Count: > 0 } kept && kept.IsSubsetOf(Tokens(baseValue)))
            || (string.Equals(key, MetadataKeys.Policy.Actions, StringComparison.OrdinalIgnoreCase)
                && KeepsSomeActions(baseValue, profileValue))
+           || KeepsGrpcWritesClosed(key, profileValue)
            || DeniesByDefault(key, profileValue);
+
+    // 'enabled' is the one value that opens the gRPC write methods; any other closes them, over an
+    // unset base too, so a base that withdraws its opt-in does not turn such a profile into an error.
+    private static bool KeepsGrpcWritesClosed(string key, string profileValue)
+        => string.Equals(key, MetadataKeys.Grpc.WriteEnabled, StringComparison.OrdinalIgnoreCase)
+           // Compared as IDbTable.CompareMetadata, which the gate asks, compares it.
+           && !string.Equals(profileValue, MetadataKeys.Grpc.Enabled, StringComparison.InvariantCultureIgnoreCase);
 
     // policy-actions as the policy itself reads it: every action the profile keeps is the base's,
     // with the same grants. With none left the key would say nothing, and the table would have no policy.

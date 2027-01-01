@@ -1,0 +1,197 @@
+name: .NET tests
+
+# The epic tier, for dotnet.yml (pull requests, main, tags) and merge-batch.yml (a merge batch). A file of its own because a
+# called workflow may ask for no more rights than its caller has: dotnet.yml's pack-publish asks for the publishing ones,
+# which no batch gets.
+
+on:
+  workflow_call:
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
+
+jobs:
+  # Epic tier: the fast merge gate. Test projects build their single current
+  # TFM (net10.0) and the Fuzz category is excluded. The full net9/10/11
+  # matrix and the fuzzers run in dotnet.yml's release-tests, which gates
+  # its pack-publish on version tags.
+  build-test:
+
+    runs-on: ubuntu-latest
+    # A hang fails the job instead of running to the 6 h default (usual: ~11 min).
+    timeout-minutes: 40
+
+    services:
+      sqlserver:
+        image: mcr.microsoft.com/mssql/server:2022-latest
+        env:
+          ACCEPT_EULA: Y
+          MSSQL_SA_PASSWORD: Bifrost!CI!Test1234
+        ports:
+          - 1433:1433
+        options: >-
+          --health-cmd "/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P 'Bifrost!CI!Test1234' -No -Q 'SELECT 1' || /opt/mssql-tools/bin/sqlcmd -S localhost -U sa -P 'Bifrost!CI!Test1234' -Q 'SELECT 1' || exit 1"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 20
+          --health-start-period 30s
+
+      mysql:
+        # The default max_connections of 151 was exhausted by the parallel
+        # xunit fixtures (each test class opens its own DB), so bump to 500
+        # via the --max-connections server arg.
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: bifrost_ci_test
+          MYSQL_DATABASE: bifrost_ci
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd "mysqladmin ping -h localhost -uroot -pbifrost_ci_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 20
+          --health-start-period 20s
+
+    steps:
+      - uses: actions/checkout@v7
+      - name: Start Postgres (pg_stat_statements preloaded, loopback only)
+        # Not a service container: services take no server args, and
+        # shared_preload_libraries only takes effect at server start, so the DBA
+        # top-queries path (pg_stat_statements) could not run in CI. The flags
+        # match docker-compose.test.yml; the port binds to 127.0.0.1 only.
+        run: |
+          docker run -d --name bifrost-pg -p 127.0.0.1:5432:5432 \
+            -e POSTGRES_PASSWORD=bifrost_ci_test -e POSTGRES_DB=bifrost_ci \
+            postgres:16 \
+            -c max_connections=500 -c fsync=off -c synchronous_commit=off -c full_page_writes=off \
+            -c shared_preload_libraries=pg_stat_statements -c compute_query_id=on -c track_io_timing=on
+          for i in $(seq 1 60); do
+            docker exec bifrost-pg pg_isready -U postgres -h 127.0.0.1 && exit 0
+            sleep 1
+          done
+          docker logs bifrost-pg
+          exit 1
+      - name: Start MinIO (loopback only)
+        # The S3-compatible store of the direct-transfer tests; the same image as docker-compose.test.yml.
+        run: |
+          docker run -d --name bifrost-minio -p 127.0.0.1:9000:9000 \
+            -e MINIO_ROOT_USER=bifrost_ci -e MINIO_ROOT_PASSWORD=bifrost_ci_test \
+            --entrypoint minio bitnamilegacy/minio:2025.7.23-debian-12-r5@sha256:6dabb4a2088c9a79908de3bc05f4586c23ad2182c8908e7e3acbf61c1467fb20 \
+            server /bitnami/minio/data
+          for i in $(seq 1 60); do
+            curl -fsS http://127.0.0.1:9000/minio/health/ready && exit 0
+            sleep 1
+          done
+          docker logs bifrost-minio
+          exit 1
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          version: 11.1.1
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          # The current Node LTS, as in every workflow. The workspace tooling uses
+          # node:sqlite (Node 22+), which errored under Node 20.
+          node-version: 26
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - name: Build desktop UI SPA
+        # wwwroot is Vite output and gitignored, so CI must build it before the
+        # dotnet build: the UI host tests serve it, and the .UI csproj copies
+        # wwwroot/** into bin. The script installs the workspace, builds the
+        # packages the SPA imports, then the SPA (the same script local test runs use).
+        run: ./scripts/build-ui-spa.sh
+      - name: Setup .NET 9.0
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 9.0.x
+      - name: Setup .NET 10.0
+        # Projects multi-target net10.0; pin the SDK instead of relying on
+        # whatever the runner image happens to preinstall.
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+      - name: Setup .NET 11.0
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 11.0.x
+      - name: Cache NuGet packages
+        uses: actions/cache@v6
+        with:
+          path: ~/.nuget/packages
+          key: ${{ runner.os }}-nuget-${{ hashFiles('**/*.csproj', 'global.json') }}
+          restore-keys: |
+            ${{ runner.os }}-nuget-
+      - name: Install grpcurl (GrpcCrossLanguageSmokeTests)
+        run: |
+          curl -fsSL -o /tmp/grpcurl.tar.gz https://github.com/fullstorydev/grpcurl/releases/download/v1.9.4/grpcurl_1.9.4_linux_x86_64.tar.gz
+          echo "97e13d58d2733a0e62cd2571d1d5f0c02823f0d25282f08bddedf1ad9c5d1736  /tmp/grpcurl.tar.gz" | sha256sum -c -
+          sudo tar -xzf /tmp/grpcurl.tar.gz -C /usr/local/bin grpcurl
+          grpcurl --version
+      - name: Restore dependencies
+        run: dotnet restore
+      - name: Build
+        run: dotnet build --no-restore --configuration Release
+      - name: Test Core
+        # Fuzz tests are excluded from the epic-tier merge gate; they run in
+        # the release-tests job that gates pack-publish.
+        run: dotnet test tests/BifrostQL.Core.Test/BifrostQL.Core.Test.csproj --no-build --verbosity normal --configuration Release --filter "Category!=Fuzz" --collect:"XPlat Code Coverage" --results-directory ./coverage/core
+      - name: Upload Core coverage
+        uses: actions/upload-artifact@v7
+        with:
+          name: core-coverage
+          path: coverage/core
+      - name: Test Server
+        # Postgres is set so the project's Postgres-gated tests run here, not only in the
+        # release tier: connector sink (token refresh race), provider connections, inbound
+        # hooks, API tokens, gRPC and RESP types. SQL Server and MySQL stay unset; their
+        # Server tests run in the release tier.
+        env:
+          BIFROST_TEST_POSTGRES: "Host=localhost;Port=5432;Database=bifrost_ci;Username=postgres;Password=bifrost_ci_test"
+        run: dotnet test tests/BifrostQL.Server.Test/BifrostQL.Server.Test.csproj --no-build --verbosity normal --configuration Release
+      - name: Test Host
+        # In-memory ASP.NET host (Mvc.Testing) over the Sqlite dialect — no
+        # external service containers required.
+        run: dotnet test tests/BifrostQL.Host.Test/BifrostQL.Host.Test.csproj --no-build --verbosity normal --configuration Release
+      - name: Test MCP
+        run: dotnet test tests/BifrostQL.Mcp.Test/BifrostQL.Mcp.Test.csproj --no-build --verbosity normal --configuration Release --filter "Category!=Fuzz"
+      - name: Test public API consumers
+        run: dotnet test tests/BifrostQL.PublicApi.Test/BifrostQL.PublicApi.Test.csproj --no-build --verbosity normal --configuration Release --filter "Category!=Fuzz"
+      - name: Test CLI tool
+        run: dotnet test tests/BifrostQL.Tool.Test/BifrostQL.Tool.Test.csproj --no-build --verbosity normal --configuration Release --filter "Category!=Fuzz"
+      - name: Test UI
+        # Pure xunit logic tests for the desktop tool — no GUI/display needed.
+        run: dotnet test tests/BifrostQL.UI.Tests/BifrostQL.UI.Tests.csproj --no-build --verbosity normal --configuration Release
+      - name: Configure MySQL (max_connections, local_infile)
+        # GH Actions services don't expose post-image server args, so the
+        # server is configured at runtime via SET GLOBAL. The default 151
+        # connection ceiling is lifted because the parallel xunit fixtures
+        # otherwise blow past it with `Too many connections`. local_infile
+        # lets the MySQL bulk batch stream its staging load; without it the
+        # tests only exercise the chunked fallback (and the streaming test fails).
+        # innodb_flush_log_at_trx_commit=0 and sync_binlog=0 are the dynamic half of
+        # docker-compose.test.yml's durability flags (skip-log-bin and
+        # innodb-doublewrite=0 need a restart): commits stop waiting for the disk.
+        run: mysql --protocol=TCP -h 127.0.0.1 -P 3306 -uroot -pbifrost_ci_test -e "SET GLOBAL max_connections=500; SET GLOBAL local_infile=1; SET GLOBAL innodb_flush_log_at_trx_commit=0; SET GLOBAL sync_binlog=0;"
+
+      - name: Test Integration (Sqlite + SqlServer + Postgres + MySQL)
+        # Sqlite tests use in-memory shared cache and always run. The other
+        # three suites gate on their respective BIFROST_TEST_* env vars and
+        # exercise the dialect-specific SQL contract end-to-end against the
+        # service containers above.
+        env:
+          BIFROST_TEST_SQLSERVER: "Server=localhost,1433;Database=master;User Id=sa;Password=Bifrost!CI!Test1234;TrustServerCertificate=True;Encrypt=False"
+          BIFROST_TEST_POSTGRES: "Host=localhost;Port=5432;Database=bifrost_ci;Username=postgres;Password=bifrost_ci_test"
+          BIFROST_TEST_MYSQL: "Server=localhost;Port=3306;Database=bifrost_ci;User Id=root;Password=bifrost_ci_test;AllowPublicKeyRetrieval=True;SslMode=Preferred;AllowLoadLocalInfile=true"
+          BIFROST_TEST_MINIO: "http://127.0.0.1:9000"
+        run: dotnet test tests/BifrostQL.Integration.Test/BifrostQL.Integration.Test.csproj --no-build --verbosity normal --configuration Release
+      - name: Test Dba (Performance pane, all engines)
+        # Includes the Postgres top-queries facts, which need the preloaded
+        # pg_stat_statements started above.
+        env:
+          BIFROST_TEST_SQLSERVER: "Server=localhost,1433;Database=master;User Id=sa;Password=Bifrost!CI!Test1234;TrustServerCertificate=True;Encrypt=False"
+          BIFROST_TEST_POSTGRES: "Host=localhost;Port=5432;Database=bifrost_ci;Username=postgres;Password=bifrost_ci_test"
+          BIFROST_TEST_MYSQL: "Server=localhost;Port=3306;Database=bifrost_ci;User Id=root;Password=bifrost_ci_test;AllowPublicKeyRetrieval=True;SslMode=Preferred;AllowLoadLocalInfile=true"
+        run: dotnet test tests/BifrostQL.Dba.Test/BifrostQL.Dba.Test.csproj --no-build --verbosity normal --configuration Release

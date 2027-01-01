@@ -44,8 +44,8 @@ namespace BifrostQL.Core.Modules.Cdc
         private readonly PathCache<Inputs> _pathCache;
         private readonly OutboxDispatcher? _dispatcher;
 
-        /// <summary>Re-queues dead rows in the outbox of <paramref name="pathCache"/>'s first endpoint.</summary>
-        /// <param name="pathCache">The endpoint cache; the first endpoint's outbox is the one the dispatcher drains.</param>
+        /// <summary>Re-queues dead rows in the outbox of <paramref name="pathCache"/>'s first endpoint by path.</summary>
+        /// <param name="pathCache">The endpoint cache; the outbox of the first endpoint by path (ordinal order) is the one the dispatcher drains.</param>
         /// <param name="dispatcher">When given, woken after a re-queue so the rows go at once.</param>
         public OutboxRequeue(PathCache<Inputs> pathCache, OutboxDispatcher? dispatcher = null)
         {
@@ -55,7 +55,7 @@ namespace BifrostQL.Core.Modules.Cdc
 
         /// <summary>
         /// Re-queues the dead-lettered rows <paramref name="filter"/> matches (all of them when
-        /// null) in the first endpoint's outbox and returns how many. Throws
+        /// null) in the outbox of the first endpoint by path (ordinal order) and returns how many. Throws
         /// <see cref="InvalidOperationException"/> when the model configures no outbox.
         /// </summary>
         public async Task<int> RequeueAsync(OutboxRequeueFilter? filter = null, CancellationToken cancellationToken = default)

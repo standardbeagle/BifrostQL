@@ -156,18 +156,21 @@ public sealed class PolicyGateTests
                     // Count request-attributed loads of the production schema loader: a cache in
                     // front of AddBifrostQL's own, delegating to it, so every consumer goes
                     // through it. The HttpContext is read from the accessor the host populates.
-                    var production = (PathCache<Inputs>)services
-                        .Last(d => d.ServiceType == typeof(PathCache<Inputs>)).ImplementationInstance!;
-                    var counting = new PathCache<Inputs>();
-                    var requestContext = new HttpContextAccessor();
-                    foreach (var path in production.Paths)
-                        counting.AddLoader(path, () =>
-                        {
-                            if (requestContext.HttpContext is not null)
-                                Interlocked.Increment(ref modelLoads.Value);
-                            return production.GetValueAsync(path);
-                        });
-                    services.AddSingleton(counting);
+                    var registered = services.Last(d => d.ServiceType == typeof(PathCache<Inputs>));
+                    services.AddSingleton(provider =>
+                    {
+                        var production = (PathCache<Inputs>)registered.ImplementationFactory!(provider);
+                        var counting = new PathCache<Inputs>();
+                        var requestContext = new HttpContextAccessor();
+                        foreach (var path in production.Paths)
+                            counting.AddLoader(path, () =>
+                            {
+                                if (requestContext.HttpContext is not null)
+                                    Interlocked.Increment(ref modelLoads.Value);
+                                return production.GetValueAsync(path);
+                            });
+                        return counting;
+                    });
                     captured = services;
                 });
                 web.Configure(app =>

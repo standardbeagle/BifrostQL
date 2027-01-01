@@ -1,4 +1,6 @@
 using BifrostQL.Core.Model;
+using BifrostQL.Core.Modules.Approval;
+using BifrostQL.Core.Modules.History;
 using BifrostQL.Core.QueryModel;
 using BifrostQL.Core.Resolvers;
 
@@ -109,7 +111,7 @@ public abstract class SoftDeleteMutationTransformerBase : MetadataMutationTransf
         // allow it, and then only for callers holding the named role.
         if (mutationType == MutationType.Delete && IsHardDeleteRequested(context))
         {
-            var denial = GetHardDeleteDenial(table, context);
+            var denial = GetHardDeleteDenial(table, context) ?? GetApprovalGateDenial(table, context);
             if (denial != null)
             {
                 return new MutationTransformResult
@@ -182,6 +184,17 @@ public abstract class SoftDeleteMutationTransformerBase : MetadataMutationTransf
 
         return $"Hard delete on '{table.TableSchema}.{table.DbName}' requires role '{requiredRole}'.";
     }
+
+    /// <summary>
+    /// Refuses a hard delete that would wait for approval. The queue keeps a change's verb and values,
+    /// not its module arguments, so the approval would soft-delete the row and the approver would see no
+    /// difference. The retention purge is not refused: it goes to the gate like any other write.
+    /// </summary>
+    private static string? GetApprovalGateDenial(IDbTable table, MutationTransformContext context)
+        => ApprovalConfig.FromTable(table).RequiresApproval && !HistoryErasure.IsErasurePurge(context.UserContext)
+            ? $"Hard delete on '{table.TableSchema}.{table.DbName}' is not available: deletes of this table wait for approval, " +
+              $"and an approved delete is a soft delete. Send the delete without '{SoftDeleteModuleApi.HardDeleteArg}'."
+            : null;
 
     private static IReadOnlyList<string> ExtractRoles(IDictionary<string, object?> userContext)
     {

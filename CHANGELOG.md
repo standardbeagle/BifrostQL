@@ -72,6 +72,7 @@ apply each breaking or behaviour-change step on the way.
 
 ## Unreleased
 
+- **A server-rendered insert form checks a key the user types.** `BifrostFormValidator` skipped every primary key, so a blank key, or text in a number key, passed validation on a table whose key the database doesn't generate, although `BifrostFormBuilder` marks that field required. A posted key is now checked like any other field; a key that isn't posted is still left to the database.
 - **A table shows rows written elsewhere in the desktop app.** A record saved in a form, or changed by a statement in
   the SQL editor, was missing from the Data tab for up to five minutes. The table now reads its rows again. A page
   that embeds the editor can ask for the same after its own writes with `notifyRowsChanged()`.

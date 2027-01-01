@@ -13,7 +13,8 @@ namespace BifrostQL.Core.Forms
     {
         /// <summary>
         /// Validates a dictionary of form field values against the table schema.
-        /// Skips IDENTITY columns (auto-generated) and primary keys during insert validation.
+        /// Skips IDENTITY columns, which the database generates. A primary key the database does not
+        /// generate is checked on insert when the form posts it, and left to the database when it doesn't.
         /// </summary>
         public ValidationResult Validate(IReadOnlyDictionary<string, string?> formValues, IDbTable table, FormMode mode)
         {
@@ -48,7 +49,7 @@ namespace BifrostQL.Core.Forms
 
             foreach (var column in table.Columns)
             {
-                if (ShouldSkipValidation(column, mode))
+                if (ShouldSkipValidation(column, mode, formValues.ContainsKey(column.ColumnName)))
                     continue;
 
                 formValues.TryGetValue(column.ColumnName, out var value);
@@ -85,7 +86,7 @@ namespace BifrostQL.Core.Forms
                 errors.Add(new ValidationError(column.ColumnName, message));
         }
 
-        private static bool ShouldSkipValidation(ColumnDto column, FormMode mode)
+        private static bool ShouldSkipValidation(ColumnDto column, FormMode mode, bool posted)
         {
             if (column.IsIdentity)
                 return true;
@@ -93,11 +94,12 @@ namespace BifrostQL.Core.Forms
             if (mode == FormMode.Delete)
                 return !column.IsPrimaryKey;
 
-            // Skip primary keys during Insert/Update (they're typically auto-generated or set via WHERE clause)
-            if (mode != FormMode.Delete && column.IsPrimaryKey)
-                return true;
+            if (!column.IsPrimaryKey)
+                return false;
 
-            return false;
+            // An update's key only addresses the row. An insert's key may come from a column
+            // default, so one that isn't posted is the database's to fill or refuse.
+            return mode == FormMode.Update || !posted;
         }
 
         /// <summary>

@@ -5,6 +5,7 @@ using BifrostQL.Core.Modules.OperationId;
 using BifrostQL.Core.Resolvers;
 using BifrostQL.Core.Schema;
 using BifrostQL.Model;
+using BifrostQL.Server.Logging;
 using GraphQL;
 using GraphQL.Transport;
 using GraphQL.Types;
@@ -282,8 +283,8 @@ namespace BifrostQL.Server
     /// </summary>
     internal sealed class UnknownBifrostEndpointException : Exception
     {
-        public UnknownBifrostEndpointException(string? pathBase, string? path)
-            : base($"No BifrostQL endpoint registered for pathBase='{pathBase}' path='{path}'.")
+        public UnknownBifrostEndpointException(string? pathBase, string? path, string? hint = null)
+            : base($"No BifrostQL endpoint registered for pathBase='{LogText.Escape(pathBase)}' path='{LogText.Escape(path)}'.{hint}")
         {
         }
 
@@ -291,6 +292,12 @@ namespace BifrostQL.Server
         {
         }
     }
+
+    /// <summary>
+    /// Marks a call of the workflow executor. <paramref name="Endpoint"/> is the host's
+    /// <c>Workflows:Endpoint</c>, used when no request path names an endpoint.
+    /// </summary>
+    internal sealed record WorkflowCall(string? Endpoint);
 
     public class BifrostDocumentExecutor : IDocumentExecuter
     {
@@ -300,8 +307,8 @@ namespace BifrostQL.Server
             _documentExecutor = documentExecutor ?? throw new ArgumentNullException(nameof(documentExecutor));
         }
 
-        /// <summary>The endpoint of a document that runs outside a request; null selects the only one.</summary>
-        internal string? EndpointWithoutRequest { get; init; }
+        /// <summary>Set by the workflow executor; null for a GraphQL request, which only its path can route.</summary>
+        internal WorkflowCall? Workflow { get; init; }
 
         public async Task<ExecutionResult> ExecuteAsync(ExecutionOptions options)
         {
@@ -313,7 +320,7 @@ namespace BifrostQL.Server
             var userContext = options.UserContext as IDictionary<string, object?> ?? new Dictionary<string, object?>();
             var (setup, error) = await BifrostExecutionPipeline.PrepareAsync(
                 services, context,
-                () => ResolveExtensionsAsync(extensionsLoader, context, EndpointWithoutRequest),
+                () => ResolveExtensionsAsync(extensionsLoader, context, Workflow),
                 userContext,
                 context?.TraceIdentifier ?? Guid.NewGuid().ToString("N"));
             if (setup is null)
@@ -331,46 +338,46 @@ namespace BifrostQL.Server
         }
 
         /// <summary>
-        /// The endpoint a document runs on: the one the request's path names, or, outside a request,
-        /// <paramref name="endpointWithoutRequest"/>. Without either, the only registered one; among
-        /// several nothing is guessed (<see cref="UnknownBifrostEndpointException"/>).
+        /// The endpoint a document runs on: the one the request's path names. A workflow call with no
+        /// request, or with one whose path names none, uses <see cref="WorkflowCall.Endpoint"/> when
+        /// the host set it. Without either, the only registered one; among several nothing is guessed
+        /// (<see cref="UnknownBifrostEndpointException"/>).
         /// </summary>
         internal static async Task<Inputs> ResolveExtensionsAsync(
-            PathCache<Inputs> cache, HttpContext? context, string? endpointWithoutRequest = null)
+            PathCache<Inputs> cache, HttpContext? context, WorkflowCall? workflow = null)
         {
-            if (context is null)
-            {
-                if (NormalizePathKey(endpointWithoutRequest) is { Length: > 0 } named)
-                    return cache.HasPath(named)
-                        ? await cache.GetValueAsync(named)
-                        : throw new UnknownBifrostEndpointException(
-                            $"Workflows:Endpoint '{endpointWithoutRequest}' is not a registered GraphQL endpoint.");
-                if (cache.Count > 1)
-                    throw new UnknownBifrostEndpointException(
-                        $"{cache.Count} GraphQL endpoints are registered and no request names one; set Workflows:Endpoint to the one that workflows started without a request use.");
-                return await FirstEndpointAsync(cache);
-            }
-
             // When using app.Map(), the matched path moves to PathBase and Path becomes the remainder.
-            // Try PathBase first (where app.Map puts the endpoint path), then Path, then first registered.
+            // Try PathBase first (where app.Map puts the endpoint path), then Path.
             // The PathCache is ordinal-keyed while app.Map matches case-insensitively, so a
             // request to /GraphQL/sales arrives with that casing but the loader is registered
             // under the lowercase key. Normalize the lookup key so mixed-case paths resolve.
-            var pathBase = NormalizePathKey(context.Request.PathBase.Value);
+            var pathBase = NormalizePathKey(context?.Request.PathBase.Value);
             if (!string.IsNullOrEmpty(pathBase) && cache.HasPath(pathBase))
                 return await cache.GetValueAsync(pathBase);
 
-            var path = NormalizePathKey(context.Request.Path.Value);
+            var path = NormalizePathKey(context?.Request.Path.Value);
             if (!string.IsNullOrEmpty(path) && cache.HasPath(path))
                 return await cache.GetValueAsync(path);
 
-            // No explicit path match. Falling back to the first registered endpoint is only
+            // A workflow started by a timer, a hosted service or a route of the host's own.
+            if (NormalizePathKey(workflow?.Endpoint) is { Length: > 0 } named)
+                return cache.HasPath(named)
+                    ? await cache.GetValueAsync(named)
+                    : throw new UnknownBifrostEndpointException(
+                        $"Workflows:Endpoint '{workflow!.Endpoint}' is not a registered GraphQL endpoint.");
+
+            // No endpoint named. Falling back to the first registered endpoint is only
             // safe with a single endpoint (single-DB deployment). With multiple endpoints,
             // serving the first DB's schema for an unmatched path silently answers the query
             // against the wrong database — reject instead so a caller can't cross DB
             // boundaries by hitting an unrouted path.
             if (cache.Count > 1)
-                throw new UnknownBifrostEndpointException(pathBase, path);
+                throw context is null
+                    ? new UnknownBifrostEndpointException(
+                        $"{cache.Count} GraphQL endpoints are registered and no request names one; set Workflows:Endpoint to the one that workflows started without a request use.")
+                    : new UnknownBifrostEndpointException(pathBase, path, workflow is null
+                        ? null
+                        : " A workflow run from a route that names no endpoint needs one: set Workflows:Endpoint.");
 
             return await FirstEndpointAsync(cache);
         }

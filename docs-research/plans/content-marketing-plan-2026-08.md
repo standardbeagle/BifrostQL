@@ -76,7 +76,7 @@ Written twice: canonical version on the docs site, dev.to adaptation
 |---|---------|-----------|--------------|
 | 1 | GraphQL API from any SQL database in 5 minutes | `getting-started/` rewrite | launch-style walkthrough, SQLite → workbench |
 | 2 | Connecting your database (SQL Server, Postgres, MySQL, SQLite conn strings + auth) | `getting-started/connect-a-database` (new) | "one connection string, full API" |
-| 3 | Query WordPress data over GraphQL | polish `guides/wordpress.mdx` | "your WP database is already an API" |
+| 3 | Query WordPress data over GraphQL | polish `guides/wordpress.md` | "your WP database is already an API" |
 | 4 | Blog schema quickstart | `getting-started/app-schemas/blog` (new) | build a headless blog backend |
 | 5 | CRM schema quickstart (incl. `crm.bifrost.json` app-metadata forms/grids) | `.../crm` | CRM backend + admin UI, zero code |
 | 6 | E-commerce schema quickstart | `.../ecommerce` | storefront data layer |

@@ -14,71 +14,38 @@ namespace BifrostQL.Mcp
     internal static class ToolJson
     {
         /// <summary>
-        /// Resolves a caller-named table against the tables that caller may READ. The
-        /// prompt-style failure lists only the VISIBLE tables, so a mistyped table name
-        /// never enumerates the schema past the caller's authorization, and a
-        /// read-denied table resolves exactly like a non-existent one — no oracle
-        /// (protocol-adapter-security invariant 4).
-        /// </summary>
-        internal static IDbTable ResolveTable(
-            IDbModel model, IDictionary<string, object?> userContext, string tableName)
-        {
-            // Resolution itself is against the FULL model on purpose: a policy-denied
-            // table must still reach the transformer pipeline so the caller gets the
-            // AUTHORITATIVE server-side rejection, the same condition every other
-            // adapter raises for it (invariant 10 — one condition, one wire status
-            // across adapters; the shared conformance kit pins this).
-            var visible = SchemaReadVisibility.Project(model, userContext);
-            return ResolveTable(model, visible, tableName);
-        }
-
-        internal static IDbTable ResolveTable(
-            IDbModel model, IReadOnlyList<VisibleTable> visible, string tableName) =>
-            FindUnambiguous(model, visible, tableName)
-            // The FAILURE message is an introspection surface: it names only the tables
-            // this caller may READ (invariant 4).
-            ?? throw new ToolPromptException(SchemaDescriber.UnknownTableMessage(visible, tableName));
-
-        /// <summary>
-        /// Table lookup that never guesses between schemas. A <c>schema.name</c> argument
-        /// resolves exactly. A bare name two schemas both define cannot be narrowed by its
-        /// text, and the first-match pick (the prior behavior) silently bound the caller's
-        /// operation to an arbitrary schema's table, with THAT table's policy/tenant scope.
+        /// Resolves the table a write tool names, over the tables that name stands for to this
+        /// caller and <paramref name="action"/> (<see cref="SchemaReadVisibility.AddressableTables"/>):
+        /// a table it may read or, failing that, one it may write this way. A table closed to the
+        /// caller gets the prompt a missing one gets, before any other argument is looked at
+        /// (invariant 9). The prompt lists only the tables the caller may READ (invariant 4).
         ///
-        /// <para>A cross-schema duplicate is first narrowed by the caller's READABLE set:
-        /// exactly one readable candidate is the only table this caller can mean (and keeps
-        /// the tool usable — and silent about the hidden twin — for a caller who can read
-        /// just one of them); zero readable candidates fall through to the caller's
-        /// visibility-scoped unknown-table prompt, indistinguishable from a name that does
-        /// not exist (invariant 4); two or more readable candidates are genuinely ambiguous
-        /// for this caller, and the refusal discloses nothing hidden.</para>
+        /// <para>A <c>schema.name</c> argument resolves exactly when that table is open to the
+        /// caller; otherwise it is taken as a bare name, which may hold a dot. A bare name never picks between
+        /// schemas: one table left is the only one this caller can mean, more than one is refused
+        /// as ambiguous, and the refusal discloses nothing hidden.</para>
         /// </summary>
-        private static IDbTable? FindUnambiguous(
-            IDbModel model, IReadOnlyList<VisibleTable> visible, string tableName)
+        internal static IDbTable ResolveTable(
+            IDbModel model, IDictionary<string, object?> userContext, string tableName, PolicyAction action)
         {
-            var qualified = FindQualified(model, tableName);
-            if (qualified is not null)
-                return qualified;
-
-            var matches = model.Tables
-                .Where(t => string.Equals(t.DbName, tableName, StringComparison.OrdinalIgnoreCase))
-                .ToList();
-            if (matches.Count <= 1)
-                return matches.Count == 1 ? matches[0] : null;
-
-            var readable = matches
-                .Where(t => SchemaReadVisibility.Find(visible, t) is not null)
-                .ToList();
-            if (readable.Count == 1)
-                return readable[0];
-            if (readable.Count == 0)
-                return null; // caller's unknown-table prompt — same answer as nonexistent
-
-            throw Ambiguous(tableName);
+            var addressable = FindQualified(model, tableName) is { } qualified
+                ? SchemaReadVisibility.AddressableTables(new[] { qualified }, action, userContext)
+                : Array.Empty<IDbTable>();
+            if (addressable.Count == 0)
+                addressable = SchemaReadVisibility.AddressableTables(
+                    model.Tables.Where(t => string.Equals(t.DbName, tableName, StringComparison.OrdinalIgnoreCase)),
+                    action, userContext);
+            return addressable.Count switch
+            {
+                1 => addressable[0],
+                0 => throw new ToolPromptException(SchemaDescriber.UnknownTableMessage(
+                    SchemaReadVisibility.Project(model, userContext), tableName)),
+                _ => throw Ambiguous(tableName),
+            };
         }
 
         /// <summary>
-        /// The refusal for a bare name two READABLE tables share. It names the qualified form
+        /// The refusal for a bare name that two tables open to the caller share. It names the qualified form
         /// the unknown-table list already offers (<see cref="SchemaReadVisibility.ClientName"/>),
         /// so the caller can send back a name that resolves.
         /// </summary>
@@ -106,9 +73,7 @@ namespace BifrostQL.Mcp
         /// Resolves a caller-named table to the caller's READABLE projection of it, or throws the
         /// same "unknown table" prompt a NON-EXISTENT table gets — so a read-denied table is
         /// indistinguishable from one that does not exist (invariant 4), exactly as
-        /// <c>bifrost_describe_table</c> already answers. Unlike <see cref="ResolveTable(IDbModel,IDictionary{string,object?},string)"/>
-        /// (which returns the raw table on purpose so a data operation reaches the pipeline for the
-        /// authoritative rejection), the aggregate/search/row-context tools build column/key error
+        /// <c>bifrost_describe_table</c> already answers. The aggregate/search/row-context tools build column/key error
         /// PROMPTS off the resolved table BEFORE execution; resolving those through the visible
         /// projection keeps a denied table's column and key names — and its very existence — out of
         /// those prompts. Returns the <see cref="VisibleTable"/> so callers use its readable columns.

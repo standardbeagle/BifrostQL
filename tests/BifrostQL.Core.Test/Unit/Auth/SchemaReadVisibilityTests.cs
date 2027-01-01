@@ -65,6 +65,41 @@ public class SchemaReadVisibilityTests
         .WithMultiLink("customers", "id", "orders", "customer_id", "orders")
         .Build();
 
+    [Theory]
+    // orders is readable: it is addressable for every action, and the pipeline decides the write.
+    [InlineData("orders", PolicyAction.Read, false, true)]
+    [InlineData("orders", PolicyAction.Update, false, true)]
+    [InlineData("orders", PolicyAction.Update, true, true)]
+    // ledger grants update alone.
+    [InlineData("ledger", PolicyAction.Update, false, true)]
+    [InlineData("ledger", PolicyAction.Delete, false, false)]
+    [InlineData("ledger", PolicyAction.Create, false, false)]
+    [InlineData("ledger", PolicyAction.Read, false, false)]
+    // A read-only caller writes nothing, so the grant does not open the table to it.
+    [InlineData("ledger", PolicyAction.Update, true, false)]
+    // An unparseable policy opens nothing.
+    [InlineData("broken", PolicyAction.Update, false, false)]
+    public void A_table_is_addressable_when_readable_or_writable_with_the_action(
+        string name, PolicyAction action, bool readOnly, bool expected)
+    {
+        var context = Ctx("u1", "member");
+        if (readOnly) ReadOnlyCaller.Mark(context);
+        var table = Model().Tables.Single(t => t.DbName == name);
+
+        SchemaReadVisibility.AddressableTables(new[] { table }, action, context).Should().HaveCount(expected ? 1 : 0);
+    }
+
+    [Fact]
+    public void A_shared_name_stands_for_the_readable_table_before_a_write_only_one()
+    {
+        var model = Model();
+        var orders = model.Tables.Single(t => t.DbName == "orders");
+        var ledger = model.Tables.Single(t => t.DbName == "ledger");
+
+        SchemaReadVisibility.AddressableTables(new[] { ledger, orders }, PolicyAction.Update, Ctx("u1", "member"))
+            .Should().ContainSingle().Which.Should().BeSameAs(orders);
+    }
+
     private static VisibleTable Table(IReadOnlyList<VisibleTable> visible, string name) =>
         SchemaReadVisibility.FindByClientName(visible, name)
             ?? throw new InvalidOperationException($"'{name}' should be visible");

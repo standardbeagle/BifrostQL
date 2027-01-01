@@ -1,0 +1,5 @@
+// One flow, two databases under it. The paths are from the repository's root; "server" needs ERASED_POSTGRES, a connection string without a database.
+binder "sqlite" driver="dotnet tests/statewalk/ErasedUndo.Driver/bin/Release/net10.0/ErasedUndo.Driver.dll sqlite" { performs "Person.*"; observes "Person"; }
+binder "postgres" driver="dotnet tests/statewalk/ErasedUndo.Driver/bin/Release/net10.0/ErasedUndo.Driver.dll postgres" { performs "Person.*"; observes "Person"; }
+configuration "memory" { use "sqlite"; }
+configuration "server" { use "postgres"; }

@@ -109,6 +109,33 @@ namespace BifrostQL.Server.Test.Pgwire
             PgWireTestHarness.CollectFilterValues(captured.Intent.Query.Filter).Should().Contain(5L);
         }
 
+        [Theory]
+        [InlineData("-- ping")]
+        [InlineData("")]
+        public async Task A_prepared_query_without_a_statement_describes_as_no_data_and_executes_empty(string sql)
+        {
+            var executor = PgWireTestHarness.UsersExecutor(TwoUsers(), out var captured);
+            await using var harness = new PgWireTestHarness(executor);
+            var client = (await harness.OpenSessionAsync()).Client;
+
+            await client.SendParseAsync("", sql);
+            await client.SendDescribeStatementAsync("");
+            await client.SendBindAsync("", "");
+            await client.SendDescribePortalAsync("");
+            await client.SendExecuteAsync("");
+            await client.SendSyncAsync();
+            var result = await client.ReadExtendedUntilReadyAsync().WaitAsync(Timeout);
+
+            result.HasError.Should().BeFalse();
+            result.MessageOrder.Should().Equal(
+                PgWireProtocol.ParseComplete,
+                PgWireProtocol.ParameterDescription, PgWireProtocol.NoData,
+                PgWireProtocol.BindComplete, PgWireProtocol.NoData,
+                (byte)'I', // EmptyQueryResponse
+                PgWireProtocol.ReadyForQuery);
+            captured.ExecuteCount.Should().Be(0);
+        }
+
         [Fact]
         public async Task MultipleBindExecute_OnOnePreparedStatement_UseDifferentParamValues()
         {

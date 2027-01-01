@@ -23,7 +23,9 @@ namespace BifrostQL.Server.Auth
         /// <summary>
         /// Maps <paramref name="principal"/>'s claims into an <see cref="AppIdentity"/>.
         /// Throws <see cref="ArgumentNullException"/> when the principal is null and
-        /// <see cref="ArgumentException"/> when no usable subject claim is present.
+        /// <see cref="ArgumentException"/> when no usable subject claim is present. The built-in
+        /// mappers throw <see cref="InvalidOperationException"/> when the subject or the tenant claim
+        /// carries two different values.
         /// </summary>
         AppIdentity Map(ClaimsPrincipal principal);
     }
@@ -79,7 +81,7 @@ namespace BifrostQL.Server.Auth
             if (principal == null)
                 throw new ArgumentNullException(nameof(principal));
 
-            var id = FindFirst(principal, "sub", ClaimTypes.NameIdentifier);
+            var id = SingleValueClaim.Read(principal, "sub", ClaimTypes.NameIdentifier);
             if (string.IsNullOrWhiteSpace(id))
                 throw new ArgumentException(
                     $"OIDC principal for provider '{Provider}' has no subject claim.", nameof(principal));
@@ -99,7 +101,7 @@ namespace BifrostQL.Server.Auth
             string? tenantId = null;
             if (_mapping.TenantClaimType != null)
             {
-                var rawTenant = FindFirst(principal, WithInboundAlias(_mapping.TenantClaimType));
+                var rawTenant = SingleValueClaim.Read(principal, _mapping.TenantClaimType, InboundAlias(_mapping.TenantClaimType));
                 tenantId = string.IsNullOrWhiteSpace(rawTenant) ? null : rawTenant;
             }
 
@@ -128,22 +130,22 @@ namespace BifrostQL.Server.Auth
         }
 
         /// <summary>
+        /// The type the JWT handlers' default inbound claim map renames <paramref name="claimType"/>
+        /// to (<c>tid</c> becomes <c>http://schemas.microsoft.com/identity/claims/tenantid</c>), or
+        /// none when it keeps its name.
+        /// </summary>
+        private static string[] InboundAlias(string claimType)
+            => Microsoft.IdentityModel.JsonWebTokens.JsonWebTokenHandler.DefaultInboundClaimTypeMap
+                   .TryGetValue(claimType, out var mapped)
+               && !string.IsNullOrEmpty(mapped) && !string.Equals(mapped, claimType, StringComparison.Ordinal)
+                ? new[] { mapped }
+                : Array.Empty<string>();
+
+        /// <summary>
         /// Returns the first non-empty value across the supplied claim types, in order.
         /// Lets a mapper read the raw OIDC claim type and still work when ASP.NET's inbound
         /// claim mapping has already rewritten it to a <see cref="ClaimTypes"/> URI.
         /// </summary>
-        /// <summary>
-        /// <paramref name="claimType"/>, and the type the JWT handlers' default inbound claim map
-        /// renames it to when there is one (<c>tid</c> becomes
-        /// <c>http://schemas.microsoft.com/identity/claims/tenantid</c>).
-        /// </summary>
-        private static string[] WithInboundAlias(string claimType)
-            => Microsoft.IdentityModel.JsonWebTokens.JsonWebTokenHandler.DefaultInboundClaimTypeMap
-                   .TryGetValue(claimType, out var mapped)
-               && !string.IsNullOrEmpty(mapped) && !string.Equals(mapped, claimType, StringComparison.Ordinal)
-                ? new[] { claimType, mapped }
-                : new[] { claimType };
-
         private static string? FindFirst(ClaimsPrincipal principal, params string[] claimTypes)
         {
             foreach (var claimType in claimTypes)
@@ -214,13 +216,14 @@ namespace BifrostQL.Server.Auth
         /// Returns the mapper for <paramref name="principal"/>'s issuer, or <c>null</c> when
         /// the principal carries no issuer claim or no mapper is registered for it (e.g. a
         /// local-auth principal, which the caller maps through the local claim path instead).
+        /// Throws <see cref="InvalidOperationException"/> when it carries two different issuers.
         /// </summary>
         public IOidcClaimMapper? ResolveFor(ClaimsPrincipal principal)
         {
             if (principal == null)
                 throw new ArgumentNullException(nameof(principal));
 
-            var issuer = principal.FindFirstValue("iss");
+            var issuer = SingleValueClaim.Read(principal, "iss");
             if (string.IsNullOrWhiteSpace(issuer))
                 return null;
 

@@ -72,6 +72,12 @@ apply each breaking or behaviour-change step on the way.
 
 ## Unreleased
 
+### Added
+
+- **`bifrost undo-scrub` clears erased rows from the undo store.** It reads the `erase` entries of the history tables
+  and clears the stored values of the deltas written before each one. Run it once after upgrading if retention purges
+  a `deferrable` table, and after restoring the undo store from a backup. From .NET it is `DeferredErasedRows.ClearRecordedErasuresAsync`.
+
 ### Changed
 
 - **Breaking: pgwire: `PgWireOptions.ScramIterations` and `ScramSaltLength` declare the SCRAM settings of the credential store.**
@@ -82,6 +88,13 @@ apply each breaking or behaviour-change step on the way.
   counts per address and bind DN. The new `MaxBindAttemptsPerAccountAcrossSources` (100) counts per bind DN over all
   addresses; an address that signed in to that DN in the last 24 hours is not refused by it. `MaxBindAttemptsPerSource`
   (100) still counts per address over all accounts.
+- **A retention purge of a `deferrable` table erases the row from the undo store too.** `retain`, and `ttl` on a table
+  without `soft-delete`, record no change set for the purge, and clear the values in the row's older deltas in the same
+  transaction. `undo` and `rejectDeferredChangeSet` pass such a row over, report it in `conflicts` with the new reason
+  `ERASED`, and reverse the rest of the set. The purge's `delete` event is not held by `hold-events`. A purge reads the
+  keys of the table's deltas, so add the index on `change_set_deltas."table"` shown in the deferred effects guide.
+  A delta now names its row by the key as stored, also where the caller spelled it in another letter case. A dialect of
+  your own can override the new `ISqlDialect.CommittedRowsTableHint`.
 - **Breaking: a profile overlay may set only the keys BifrostQL names; any other key keeps its base value.** An
   overlay may set labels, descriptions, display formats and refusal wording, declare chat tables and connectors
   the base does not, add `polymorphic-*` links to a table without a policy, add a `concurrency-token`, and
@@ -105,8 +118,15 @@ apply each breaking or behaviour-change step on the way.
   inside `page`, `groupByGrain`, `measures` and `orderBy` are refused the same way. So are a `page` that is not an
   object and a declarative tool's `detail` that is not a string.
 
+- **An identity with more than one tenant value is refused.** The same value twice is still one value.
+
 ### Fixed
 
+- **Grafana's "Save & test" works on a pgwire data source.** It sends a query that holds only a comment (`-- ping`),
+  which was refused with `42601`. A query with no statement (nothing, `;` or `--` comments) now gets PostgreSQL's
+  empty answer. A comment beside a statement is still refused.
+- **A `DATE` column arrives over pgwire as a date.** On SQL Server and MySQL it carried a time part
+  (`2026-12-01 00:00:00`), which Grafana's driver refused.
 - **An S3 request for an object's sub-resource answers `501 NotImplemented`.** `?tagging`, `?acl`, `?retention`,
   `?legal-hold`, `?versionId`, the multipart parameters and any other query parameter that selects an operation the
   S3 endpoint does not have are refused for every method, and the object stays as it is. Reading `?partNumber=1` still
@@ -166,6 +186,8 @@ apply each breaking or behaviour-change step on the way.
   before you save.
 - **A report over a saved query now runs that query's filter.** It showed the whole table. A saved query that joins
   tables, reads another table or is gone gives a message and no rows.
+- **Setting an encrypted column to null sets its `blind-index` column to null too.** This holds for inserts,
+  updates, upserts, `sync`, `save`, `updateWhere`, batches and approved writes, and needs no encryption key.
 - **A stored report that is not valid says what is wrong** when you click it, instead of showing nothing.
 - **Opening and saving a chart or a form keeps fields the editor does not use.**
 

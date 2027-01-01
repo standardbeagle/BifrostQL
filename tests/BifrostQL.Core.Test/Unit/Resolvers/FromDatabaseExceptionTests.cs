@@ -227,6 +227,28 @@ public class FromDatabaseExceptionTests
             new FakeDbException("failed", null, new System.ComponentModel.Win32Exception(5))).Should().BeFalse();
     }
 
+    /// <summary>Not a value the type cannot read, so the code stays; a front door that words bad input can tell.</summary>
+    [Theory]
+    [InlineData("HelpLink.EvtID", "515", null)] // null for a required column
+    [InlineData("HelpLink.EvtID", "2628", null)] // text too long
+    [InlineData("HelpLink.EvtID", "8152", null)] // text too long, before SQL Server 2019
+    [InlineData("Server Error Code", 1048, "23000")]
+    [InlineData("Server Error Code", 1364, "HY000")]
+    [InlineData("Server Error Code", 1406, "22001")]
+    [InlineData("unused", null, "23502")]
+    [InlineData("unused", null, "22001")]
+    public void AValueItsColumnCannotStore_KeepsTheDatabaseErrorCode_AndIsTold(string key, object? number, string? sqlState)
+    {
+        var driver = new FakeDbException("failed", sqlState);
+        if (number is not null) driver.Data[key] = number;
+
+        var error = BifrostExecutionError.FromDatabaseException(driver);
+
+        error.ErrorCode.Should().Be(BifrostExecutionError.DatabaseErrorCode);
+        BifrostExecutionError.IsUnstorableValue(error).Should().BeTrue();
+        BifrostExecutionError.IsUnstorableValue(new FakeDbException("failed", "22003")).Should().BeFalse();
+    }
+
     [Theory]
     [InlineData("23502")] // not_null_violation: an integrity failure the classifier does not name
     [InlineData("P0001")] // raise_exception: a trigger's own text, unlisted

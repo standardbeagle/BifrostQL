@@ -136,8 +136,15 @@ public sealed class MutationTransformResult
         {
             ErrorCode = ErrorCode,
             IsDeclaredRefusal = DeclaredRefusal,
+            IsValueRefusal = RefusesValue,
         };
     }
+
+    /// <summary>
+    /// True when the refusal is of a value the caller sent
+    /// (<see cref="Resolvers.BifrostExecutionError.IsValueRefusal"/>). Only the engine sets it.
+    /// </summary>
+    internal bool RefusesValue { get; init; }
 
     /// <summary>
     /// True when <see cref="ErrorCode"/> is one the model declares for the refusal
@@ -726,6 +733,7 @@ public sealed class MutationTransformersWrap : IMutationTransformers
         // it null → generic fault.
         string? errorCode = null;
         var declaredRefusal = false;
+        var refusesValue = false;
         var combinedFilter = context.RequiredScope;
         StateTransitionInfo? stateTransition = null;
         var conflictOnNoRows = false;
@@ -737,7 +745,7 @@ public sealed class MutationTransformersWrap : IMutationTransformers
         // chain the host composed: the read twin is decided in LinkRead.TryScope at the read funnel.
         // A chain that carries the policy transformer judges it there, with the same function.
         if (Auth.LinkRead.ColumnFor(table) is not null && !_transformers.Any(t => t is PolicyMutationTransformer)
-            && PolicyMutationTransformer.Refuse(table, context.Model.TypeMapper, currentType, currentData, context.UserContext) is { } linkRefusal)
+            && PolicyMutationTransformer.Refuse(table, context.Model.TypeMapper, currentType, currentData, context.UserContext, context.MutationState) is { } linkRefusal)
             return linkRefusal;
 
         context.RequestedAction = mutationType;
@@ -768,6 +776,7 @@ public sealed class MutationTransformersWrap : IMutationTransformers
                 errors = result.Errors;
                 errorCode = result.ErrorCode;
                 declaredRefusal = result.DeclaredRefusal;
+                refusesValue = result.RefusesValue;
                 break;
             }
 
@@ -903,6 +912,8 @@ public sealed class MutationTransformersWrap : IMutationTransformers
             SelfDeny = selfDeny,
             SelfDenyInsertCheck = selfDenyInsertCheck,
             DeclaredRefusal = declaredRefusal,
+            // A later judge that replaced the refusal with a denial takes the value refusal with it.
+            RefusesValue = refusesValue && errorCode != Resolvers.BifrostExecutionError.AccessDeniedCode,
         };
     }
 

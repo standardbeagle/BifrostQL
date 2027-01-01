@@ -44,6 +44,8 @@ namespace BifrostQL.Server.Test
             await _keepAlive.OpenAsync();
             await Exec("CREATE TABLE members (id INTEGER PRIMARY KEY, first_name TEXT, salary REAL)");
             await Exec("CREATE TABLE ledger (id INTEGER PRIMARY KEY, amount REAL)");
+            await Exec("CREATE TABLE teams (team_id INTEGER PRIMARY KEY, name TEXT, budget REAL, \"cost-code\" TEXT)");
+            await Exec("CREATE TABLE visits (visit_id INTEGER PRIMARY KEY, team_id INTEGER, member_id INTEGER, place TEXT)");
         }
 
         public async ValueTask DisposeAsync()
@@ -63,6 +65,71 @@ namespace BifrostQL.Server.Test
             ":root { policy-admin-role: admin }",
             "main.members { policy-actions: read; policy-read-deny: salary }",
             "main.ledger { policy-actions: read[admin],update }",
+            "main.teams { policy-actions: read; policy-read-deny: budget,cost-code }",
+            "main.visits { policy-actions: read; policy-read-deny: team_id }",
+        };
+
+        /// <summary>
+        /// Every place of the overlay that names a column of its own table, of a linked table or
+        /// through a path, each once with a readable name and once with a closed one. The labels
+        /// hold none of the closed names, so the whole response body can be searched for them.
+        /// </summary>
+        private static AppMetadataModel OverlayNamingColumnsEverywhere() => new()
+        {
+            Entities = new Dictionary<string, EntityMetadata>
+            {
+                ["main.teams"] = new EntityMetadata
+                {
+                    Label = "Teams",
+                    Grid = new GridPresetMetadata
+                    {
+                        DefaultFilters = new[] { "name = red", "name = red and cost-code = 7" },
+                        DefaultSort = new[] { "name desc", "name desc, budget desc" },
+                        SavedViews = new Dictionary<string, SavedViewMetadata>
+                        {
+                            ["top"] = new SavedViewMetadata
+                            {
+                                Name = "Top teams",
+                                Columns = new[] { "name", "budget" },
+                                Filters = new[] { "name = red", "budget > 10" },
+                                Sort = new[] { "name", "budget desc" },
+                            },
+                        },
+                    },
+                    Relationships = new Dictionary<string, RelationshipMetadata>
+                    {
+                        ["trips"] = new RelationshipMetadata
+                        {
+                            TargetEntity = "main.visits",
+                            Kind = RelationshipKind.ChildCollection,
+                            ForeignKeyField = "team_id",
+                            DisplayColumns = new[] { "place", "team_id" },
+                        },
+                    },
+                },
+                ["main.members"] = new EntityMetadata
+                {
+                    Label = "Members",
+                    Grid = new GridPresetMetadata
+                    {
+                        DefaultFilters = new[]
+                        {
+                            "first_name = teams.name", "first_name = teams.budget", "first_name = \"main\".\"ledger\".\"id\"",
+                        },
+                    },
+                    Relationships = new Dictionary<string, RelationshipMetadata>
+                    {
+                        ["trips"] = new RelationshipMetadata
+                        {
+                            TargetEntity = "main.visits",
+                            Kind = RelationshipKind.ChildCollection,
+                            ForeignKeyField = "member_id",
+                        },
+                    },
+                },
+                ["main.visits"] = new EntityMetadata { Label = "Visits" },
+                ["main.ledger"] = new EntityMetadata { Label = "Books" },
+            },
         };
 
         private static AppMetadataModel Overlay() => new()
@@ -274,7 +341,153 @@ namespace BifrostQL.Server.Test
                 "RequireAuth = false is the explicit opt-in that used to be the default");
         }
 
+        [Theory]
+        [InlineData("plain-user")]
+        [InlineData(null)]
+        public async Task No_part_of_the_overlay_names_a_closed_table_or_column(string? user)
+        {
+            // null: a caller who is not signed in, on an endpoint that admits one.
+            var client = await StartAsync(overlay: OverlayNamingColumnsEverywhere());
+
+            var body = await GetBody(client, user);
+
+            foreach (var name in new[] { "budget", "cost-code", "cost_code", "ledger" })
+                body.Should().NotContain(name);
+            var teams = AppMetadataJson.Deserialize(body).Entities["main.teams"];
+            teams.Grid!.DefaultFilters.Should().Equal("name = red");
+            teams.Grid.DefaultSort.Should().Equal("name desc");
+            var view = teams.Grid.SavedViews["top"];
+            view.Name.Should().Be("Top teams");
+            view.Columns.Should().Equal("name");
+            view.Filters.Should().Equal("name = red");
+            view.Sort.Should().Equal("name");
+        }
+
+        [Fact]
+        public async Task A_child_collection_names_only_readable_columns_of_its_target()
+        {
+            // team_id is readable on teams and closed on visits, the table the link's columns
+            // belong to; member_id exists on visits only.
+            var client = await StartAsync(overlay: OverlayNamingColumnsEverywhere());
+
+            var overlay = AppMetadataJson.Deserialize(await GetBody(client, "plain-user"));
+
+            var ofTeams = overlay.Entities["main.teams"].Relationships["trips"];
+            ofTeams.DisplayColumns.Should().Equal("place");
+            ofTeams.ForeignKeyField.Should().BeNull();
+            overlay.Entities["main.members"].Relationships["trips"].ForeignKeyField.Should().Be("member_id");
+        }
+
+        [Fact]
+        public async Task A_path_to_a_readable_column_stays_in_a_filter()
+        {
+            var client = await StartAsync(overlay: OverlayNamingColumnsEverywhere());
+
+            var overlay = AppMetadataJson.Deserialize(await GetBody(client, "plain-user"));
+
+            overlay.Entities["main.members"].Grid!.DefaultFilters.Should().Equal("first_name = teams.name");
+        }
+
+        [Fact]
+        public async Task An_admin_caller_gets_every_name_the_overlay_holds()
+        {
+            // Control for the three facts above: the names are there to be served.
+            var client = await StartAsync(overlay: OverlayNamingColumnsEverywhere());
+
+            var overlay = AppMetadataJson.Deserialize(await GetBody(client, "root", "admin"));
+
+            overlay.Should().BeEquivalentTo(OverlayNamingColumnsEverywhere());
+        }
+
+        [Theory]
+        [InlineData("plain-user", null)]
+        [InlineData("root", "admin")]
+        [InlineData(null, null)]
+        public async Task An_overlay_of_workflows_alone_answers_no_workflow(string? user, string? role)
+        {
+            var client = await StartAsync(overlay: Overlay() with { Entities = new Dictionary<string, EntityMetadata>() });
+
+            var overlay = AppMetadataJson.Deserialize(await GetBody(client, user, role));
+
+            overlay.Workflows.Should().BeEmpty();
+            overlay.Entities.Should().BeEmpty();
+        }
+
+        [Fact]
+        public async Task A_profile_the_host_gives_a_caller_narrows_the_overlay_too()
+        {
+            var profile = new BifrostQL.Core.Modules.BifrostProfile
+            {
+                Name = "front-desk",
+                Modules = Array.Empty<string>(),
+                Metadata = new[] { "main.teams { visibility: hidden }", "main.visits { policy-read-deny: team_id,place }" },
+            };
+            var client = await StartAsync(overlay: OverlayNamingColumnsEverywhere(), assigned: profile);
+
+            var overlay = AppMetadataJson.Deserialize(await GetBody(client, "plain-user"));
+
+            overlay.Entities.Keys.Should().BeEquivalentTo("main.members", "main.visits");
+            overlay.Entities["main.members"].Grid!.DefaultFilters.Should().BeEmpty(
+                "the one filter that stays without the profile names a table the profile hides");
+        }
+
+        [Fact]
+        public async Task An_entry_with_null_parts_leaves_the_others_served()
+        {
+            // `"fields": null` and `"grid": { "savedViews": { "x": null } }` are valid JSON.
+            var overlay = new AppMetadataModel
+            {
+                Entities = new Dictionary<string, EntityMetadata>
+                {
+                    ["main.teams"] = AppMetadataJson.DeserializeEntity(
+                        """
+                        { "label": "Teams", "displayFields": null, "fields": null, "relationships": { "x": null },
+                          "grid": { "defaultColumns": ["name", null], "defaultFilters": [null], "defaultSort": [null],
+                                    "bulkActions": null, "savedViews": { "x": null, "y": { "columns": null } } } }
+                        """),
+                    ["main.visits"] = null!,
+                    ["main.members"] = new EntityMetadata { Label = "Members" },
+                },
+            };
+            var client = await StartAsync(overlay: overlay);
+
+            var served = AppMetadataJson.Deserialize(await GetBody(client, "plain-user"));
+
+            served.Entities.Keys.Should().BeEquivalentTo("main.teams", "main.members");
+            served.Entities["main.teams"].Grid!.DefaultColumns.Should().Equal("name");
+            served.Entities["main.teams"].Grid!.SavedViews.Keys.Should().Equal("y");
+        }
+
         // ---- helpers ----
+
+        private static async Task<string> GetBody(HttpClient client, string? user, string? role = null)
+        {
+            var request = new HttpRequestMessage(HttpMethod.Get, "/_app-metadata");
+            if (user is not null)
+                request.Headers.Add(RoleHeaderAuthHandler.UserHeader, user);
+            if (role is not null)
+                request.Headers.Add(RoleHeaderAuthHandler.RoleHeader, role);
+
+            using var response = await client.SendAsync(request);
+            response.StatusCode.Should().Be(HttpStatusCode.OK);
+            return await response.Content.ReadAsStringAsync();
+        }
+
+        /// <summary>The default identity projection, with the profile a host assigns its callers.</summary>
+        private sealed class ProfileAssigningFactory : IBifrostAuthContextFactory
+        {
+            private readonly BifrostQL.Core.Modules.BifrostProfile _profile;
+            public ProfileAssigningFactory(BifrostQL.Core.Modules.BifrostProfile profile) => _profile = profile;
+
+            public IDictionary<string, object?> CreateUserContext(Microsoft.AspNetCore.Http.HttpContext context)
+                => Stamp(BifrostAuthContextFactory.Instance.CreateUserContext(context));
+
+            private IDictionary<string, object?> Stamp(IDictionary<string, object?> projected)
+                => new Dictionary<string, object?>(projected)
+                {
+                    [BifrostQL.Core.Modules.BifrostProfile.UserContextKey] = _profile,
+                };
+        }
 
         private static async Task<AppMetadataModel> GetOverlay(
             HttpClient client, string user, string? role = null)
@@ -294,7 +507,8 @@ namespace BifrostQL.Server.Test
         /// gate facts exercise the real DEFAULT rather than a value the fixture supplied — a
         /// fixture that always sets it cannot prove what the default is.
         /// </summary>
-        private async Task<HttpClient> StartAsync(bool? requireAuth = null)
+        private async Task<HttpClient> StartAsync(
+            bool? requireAuth = null, AppMetadataModel? overlay = null, BifrostQL.Core.Modules.BifrostProfile? assigned = null)
         {
             DbConnFactoryResolver.Register(BifrostDbProvider.Sqlite, cs => new SqliteDbConnFactory(cs));
             var builder = new HostBuilder().ConfigureWebHost(web =>
@@ -305,15 +519,22 @@ namespace BifrostQL.Server.Test
                     services.AddAuthentication(RoleHeaderAuthHandler.SchemeName)
                         .AddScheme<AuthenticationSchemeOptions, RoleHeaderAuthHandler>(
                             RoleHeaderAuthHandler.SchemeName, _ => { });
-                    services.AddBifrostAppMetadata(new IAppMetadataSource[] { new StaticSource(Overlay()) });
-                    services.AddBifrostEndpoints(o => o.AddEndpoint(e =>
+                    services.AddBifrostAppMetadata(new IAppMetadataSource[] { new StaticSource(overlay ?? Overlay()) });
+                    if (assigned is not null)
+                        services.AddSingleton<IBifrostAuthContextFactory>(new ProfileAssigningFactory(assigned));
+                    services.AddBifrostEndpoints(o =>
                     {
-                        e.ConnectionString = _connString;
-                        e.Provider = "sqlite";
-                        e.Path = "/graphql";
-                        e.Metadata = Metadata;
-                        e.DisableAuth = true;
-                    }));
+                        if (assigned is not null)
+                            o.AddProfile(assigned);
+                        o.AddEndpoint(e =>
+                        {
+                            e.ConnectionString = _connString;
+                            e.Provider = "sqlite";
+                            e.Path = "/graphql";
+                            e.Metadata = Metadata;
+                            e.DisableAuth = true;
+                        });
+                    });
                 });
                 web.Configure(app =>
                 {

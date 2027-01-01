@@ -72,6 +72,8 @@ public sealed class UserContextCopySourceScanTests
         ["BifrostQL.Core/Model/MetadataDictionary.cs|source"] = 1,
         ["BifrostQL.Core/Resolvers/MetaSchemaResolver.cs|kv => kv.Key, kv => kv.Value"] = 2,
         ["BifrostQL.Server/AppMetadataVisibility.cs|kv => kv.Key, kv => kv.Value, StringComparer.Ordinal"] = 1,
+        // The entries of an app metadata file (saved views, relationships), without its null ones.
+        ["BifrostQL.Core/AppMetadata/AppMetadataLoader.cs|kv => kv.Key, kv => kv.Value"] = 1,
         // The operation-id fingerprint canonicalises write values ordinally on purpose.
         ["BifrostQL.Core/Modules/OperationId/OperationFingerprint.cs|kv => kv.Key, kv => kv.Value, StringComparer.Ordinal"] = 1,
         // An intent write's recorded fingerprint copies its row values ordinally, like the GraphQL path's.

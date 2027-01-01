@@ -127,7 +127,7 @@ export default defineConfig({
 						{ label: 'Chat Connectors', slug: 'guides/chat-connectors' },
 						{ label: 'MCP Server (Agent Tools)', slug: 'guides/mcp-server' },
 						{ label: 'Authoring MCP Tools', slug: 'guides/mcp-tool-authoring' },
-						{ label: 'React Hooks & Components', slug: 'guides/react-hooks' },
+						{ label: 'React Hooks and Tables', slug: 'guides/react-hooks' },
 						{ label: 'Embeddable Data Editor', slug: 'guides/embedded-editor' },
 						{ label: 'Binary Transport', slug: 'guides/binary-transport' },
 						{ label: 'Authoring a Protocol Adapter', slug: 'guides/protocol-adapters' },

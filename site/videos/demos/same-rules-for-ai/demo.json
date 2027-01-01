@@ -1,0 +1,74 @@
+{
+  "name": "same-rules-for-ai",
+  "posterAt": 40,
+  "setup": {
+    "upstream": "./upstream.mjs",
+    "waitFor": "http://127.0.0.1:5441/",
+    "upstreamReadyMs": 240000
+  },
+  "segments": [
+    {
+      "id": "film",
+      "type": "browser",
+      "raw": true,
+      "contentFrame": "app",
+      "url": "http://127.0.0.1:5441/",
+      "script": "./segments/film.mjs",
+      "endAt": "mark:tagline-0.7"
+    },
+    {
+      "id": "card-outro",
+      "title": "The AI can't see what you can't",
+      "sub": "BifrostQL is a .NET library that applies your row and column rules to what an AI assistant asks.",
+      "cta": {
+        "cmd": "dotnet add package BifrostQL.Mcp"
+      }
+    }
+  ],
+  "narration": {
+    "segments": [
+      {
+        "id": "n1",
+        "text": "Here are five orders, west and east. Wes covers the west region and should only see its orders, <#0.2#> but an AI on a shared database login reads all five."
+      },
+      {
+        "id": "n2",
+        "text": "You can write in the prompt to only talk about west's orders, <#0.2#> but the login still reads every row, so nothing stops it."
+      },
+      {
+        "id": "n3",
+        "text": "The shop puts BifrostQL, a .NET library, in front of SQL Server, and the AI asks it over MCP. One rule limits orders to a region. Each person's access token names their region. Another hides customers' email. <#0.2#> Tables without a rule stay open to everyone with a token, so check them all.",
+        "minimax": {
+          "emotion": "calm"
+        }
+      },
+      {
+        "id": "n4",
+        "text": "Wes and Eve connect Claude Code with their own tokens and ask, word for word: \"Which orders are still open, and who are they for?\""
+      },
+      {
+        "id": "n5",
+        "text": "On the left, Wes gets orders 1 and 4 for Ada Park. Eve gets order 5 for Ben Ortiz. <#0.25#> That's the same question, same assistant, same database.",
+        "minimax": {
+          "emotion": "happy"
+        }
+      },
+      {
+        "id": "n6",
+        "text": "Wes asks: \"What is Ben Ortiz's email address, and did order 2 ship?\" Looking up order 2 finds nothing, because it's an east order. Email isn't in the tables the assistant sees, <#0.2#> so it can't answer either one."
+      },
+      {
+        "id": "n7",
+        "text": "Both were there all along: order 2, east and shipped, and Ben's email. <#0.2#> BifrostQL checks the rules on every AI request, however you word the question.",
+        "minimax": {
+          "emotion": "happy"
+        }
+      },
+      {
+        "id": "n8",
+        "at": "card-outro+0.35",
+        "text": "Now the AI shows Wes only west's orders, and Eve only east's."
+      }
+    ]
+  }
+}

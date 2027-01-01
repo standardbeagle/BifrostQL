@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "tools": [
+    {
+      "name": "orders_a_customer_is_waiting_for",
+      "description": "What a customer is still waiting for: their open orders.",
+      "params": {
+        "customerId": { "type": "id", "table": "dbo.customers", "description": "The customer's number." }
+      },
+      "root": { "table": "dbo.customers", "byId": "customerId", "fields": ["id", "name"] },
+      "include": [
+        {
+          "relation": "orders",
+          "as": "stillOpen",
+          "filter": { "status": { "_eq": "open" } },
+          "fields": ["id", "status"],
+          "sort": "-id",
+          "limit": 5
+        }
+      ]
+    }
+  ]
+}

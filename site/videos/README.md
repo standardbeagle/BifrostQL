@@ -85,7 +85,6 @@ start.
 | `workbench-erd` | `BifrostQL.UI` headless | ER diagram: foreign keys, collapsed junction, column expand, N-hop filter, click-to-open |
 | `mcp-tools` | `BifrostQL.Host` + MCP HTTP | Live MCP session in a rendered console: initialize, tools/list, real query/aggregate/search calls |
 | `mcp-opencode` | `BifrostQL.Host` + MCP HTTP + OpenCode | A real coding agent (DeepSeek v4 Flash via OpenRouter) answers a data question through the bifrost tools; closes with an on-camera sqlite verification (needs OPENROUTER_KEY) |
-| `chat-connectors` | `BifrostQL.Host` (ChatDemo) + chat SPA | Chat over the database: explore tool chips, media grid from blobs, plan proposal approved (needs an API key, below) |
 
 The workbench scenes use Quick Start's **full** blog dataset (500 posts), so
 grouping and pivoting have something to show.
@@ -107,16 +106,6 @@ terminal would have been fake). The Streamable HTTP transport now gives a
 driveable surface: the `mcp-tools` scene renders a console page and performs
 the REAL JSON-RPC session against the running host while recording — every
 displayed response is the live server's answer, so the no-staging rule holds.
-
-**The chat scene calls a real model.** `chat-connectors` refuses to run without
-a key: `ANTHROPIC_API_KEY` (direct Anthropic), or `OPENROUTER_KEY` (routed
-through OpenRouter's Anthropic-compatible endpoint via the chat module's
-`BaseUrl` override). Keys come from the environment or a git-ignored repo-root
-`.env.local`; they flow into child process environments only and are never
-logged. Its
-narration deliberately never quotes model output — it describes the mechanics
-(tool chips, the media route, the proposal card), which are on screen whatever
-the model happens to say.
 
 The ER diagram used to be listed here: the pane could not load because the
 `singleJoins` projection in `src/BifrostQL.Core/Resolvers/MetaSchemaResolver.cs`
@@ -147,6 +136,12 @@ demos, the stage that runs BifrostQL behind them, and two thin wrappers:
 | `stage/doors.mjs` | A host's front doors through real clients: the take's certificate and login secrets, psql, redis-cli and curl on OData |
 | `stage/schema-page.mjs` | A dark SSMS-style page of a SQL Server schema (tables, keys, row counts) |
 | `stage/console-page.mjs` | Pages in large type: a GraphQL/SQL console whose Run button sends the real request, a settings file and a source excerpt read from disk |
+| `stage/shop-assistant.mjs` | The Shop database behind `hosts/McpHost`, and real coding-assistant sessions over its MCP server, one per person |
+| `stage/assistant.mjs` | One headless Claude Code session with a single MCP server, and the page that shows its steps |
+| `stage/mcp-client.mjs` | A small MCP client over Streamable HTTP, for takes that show the raw calls |
+| `stage/shop-chat.mjs` | The Shop database behind `hosts/ChatHost`, and real chats held with its chat endpoints |
+| `stage/shop-app.mjs` | The shop's own web app: the orders page with the chat panel beside it |
+| `stage/model-proxy.mjs` | Lets a chat host on the runner call a real model while the model key stays on your machine |
 | `assets/sb-logo-light.png` | The band logo every demo uses |
 
 Takes, the voice cache and stage logs live in `demos/<name>/out/` (gitignored).
@@ -280,6 +275,24 @@ For the other films: multi-tenant (two `startHost` with different metadata or
 auth settings), bulk insert and RESP (a host with those adapters in
 `settings`, a lane showing the real client output), UI features (`startUi`
 with `httpBridge: true` for the SQL console).
+
+### Films with a model in them
+
+The answers in these films are a real model's, collected while the stage comes
+up and shown at the voice's pace. The take checks every claim the voice makes
+against that session's answers and tool results, and throws when one doesn't
+hold. A take can therefore fail on a wording the model picked that day; run it
+again, or make the claim one that holds however the model puts it.
+
+- The MCP films run Claude Code on the runner, with its own login.
+  A session whose answer names the recording's temporary folder is asked again,
+  at most twice.
+- These films need `AGNT_REF=13d0a17315` or later: that engine keeps the space
+  before `.NET` in a caption.
+- The chat films (`claude-tools`, `chat-in-your-app`, `ai-change`) need the
+  proxy running while they render, in a second terminal:
+  `beaglectl secret run OPENROUTER_API_KEY -- node site/videos/stage/model-proxy.mjs`.
+  It listens on port 5440, so only one of them can render at a time.
 
 ### Writing the take
 

@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Trail Shop · Integrations</title>
+<style>
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;background:#f4f6f3;color:#1d2a22;overflow:hidden;font:24px/1.35 Inter,'Segoe UI',system-ui,sans-serif}
+  header{display:flex;align-items:center;justify-content:space-between;height:88px;padding:0 34px;background:#1f4d3a;color:#fff}
+  header b{font-size:30px}
+  #who{text-align:right;line-height:1.3;font-weight:700}#who span{display:block;font-size:22px;font-weight:500;color:#cfe3d8}
+  main{padding:18px 34px}
+  h1{margin:0;font-size:32px}
+  #note{height:54px;margin:10px 0 14px;display:flex;align-items:center;border-radius:10px;padding:0 18px;font-size:24px;font-weight:700;visibility:hidden}
+  #note.ok{visibility:visible;background:#d8f2e0;color:#11562d}#note.bad{visibility:visible;background:#fde2df;color:#931f16}
+  section{display:flex;align-items:center;justify-content:space-between;height:146px;margin-bottom:18px;padding:0 26px;background:#fff;border:2px solid #d5ddd6;border-radius:14px}
+  h2{margin:0 0 4px;font-size:32px}
+  .state{color:#5b6a60}.connected .state{color:#11703a;font-weight:700}
+  .account{white-space:nowrap;font-weight:700;border-radius:8px}
+  a,button{display:inline-block;min-width:170px;text-align:center;font:700 25px Inter,'Segoe UI',system-ui,sans-serif;border-radius:10px;padding:13px 20px;border:2px solid #1f4d3a;background:#1f4d3a;color:#fff;text-decoration:none;cursor:pointer}
+  button{background:#fff;color:#1f4d3a}
+  footer{position:fixed;left:34px;top:598px;font-size:22px;font-weight:600;color:#4c5b51}
+  @media (max-width:800px){header,main{padding-left:24px;padding-right:24px}footer{left:24px}section{padding:0 20px}#note{font-size:22px;line-height:1.15;padding:0 14px}}
+</style>
+</head>
+<body>
+<header><b>Trail Shop</b><div id="who"></div></header>
+<main><h1>Integrations</h1><div id="note" role="status"></div><div id="list"></div></main>
+<footer>BifrostQL · connect flow from settings · local stand-ins</footer>
+<script>
+  const HERE = '/settings/integrations';
+  const TITLES = {quickbooks: 'QuickBooks', slack: 'Slack'};
+  const $ = (id) => document.getElementById(id);
+  const json = async (url, body) => (await fetch(url, body && {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)})).json();
+  const note = (text, kind) => { $('note').textContent = text; $('note').className = kind; };
+  const el = (tag, props, ...children) => { const e = Object.assign(document.createElement(tag), props); e.append(...children); return e; };
+
+  async function draw() {
+    const [me, providers, answer] = await Promise.all([json('/auth/session'), json('/connect/providers'),
+      json('/graphql', {query: '{ integration_connections { data { id provider status external_account_id external_account_name } } }'})]);
+    $('who').replaceChildren(`signed in as ${me.displayName}`, el('span', {textContent: me.roles.join(', ')}));
+    const rows = answer.data?.integration_connections?.data;
+    $('list').replaceChildren(...providers.map(({name}) => {
+      const row = rows?.find((r) => r.provider === name);
+      const connected = row?.status === 'connected';
+      const text = el('div', {}, el('h2', {textContent: TITLES[name]}),
+        el('span', {className: 'state', textContent: !rows ? 'status not shown to a clerk' : connected ? 'connected' : 'not connected'}));
+      if (connected) text.append(' · ', el('span', {className: 'account', textContent: row.external_account_name ?? `company ID ${row.external_account_id}`}));
+      const action = connected
+        ? el('button', {type: 'button', textContent: 'Disconnect', onclick: () => disconnect(row)})
+        : el('a', {textContent: 'Connect', href: `/connect/${name}/start?return=${encodeURIComponent(HERE)}`});
+      return el('section', {id: name, className: connected ? 'connected' : ''}, text, action);
+    }));
+  }
+
+  async function disconnect({id, provider}) {
+    const {status, error} = await json(`/connect/${id}/disconnect`, {});
+    await draw();
+    note(error ?? `${TITLES[provider]} is ${status}.`, error ? 'bad' : 'ok');
+  }
+
+  const back = new URLSearchParams(location.search);
+  history.replaceState(null, '', HERE);
+  draw().then(() => {
+    if (back.has('error')) note(back.get('error'), 'bad');
+    if (back.has('connected')) note(`${TITLES[back.get('connected')]} is connected.`, 'ok');
+    window.ready = true;
+  });
+</script>
+</body>
+</html>

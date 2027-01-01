@@ -629,6 +629,20 @@ export function signedIn({issuer, audience, people}) {
 export const selectColumns = (sql) => sql.replace(/^\s*SELECT\s+(TOP\s+\d+\s+)?/i, '').split(/\s+FROM\s+/i)[0]
   .split(/,(?![^(]*\))/).map((c) => c.trim().split(/\s+AS\s+/i).pop());
 
+// The settings and environment that let a host's chat call a real model through
+// model-proxy.mjs, which has to be running. The host trusts the proxy's
+// certificate beside the machine's own; the key it sends is this run's token.
+export function modelAccess(model, port = 5440) {
+  const dir = path.join(os.homedir(), 'work/scratch/bifrost-videos/model-proxy');
+  if (!fs.existsSync(path.join(dir, 'token'))) throw new Error('no model proxy: start site/videos/stage/model-proxy.mjs first');
+  const bundle = path.join(dir, 'bundle.crt');
+  fs.writeFileSync(bundle, fs.readFileSync('/etc/ssl/certs/ca-certificates.crt', 'utf8') + fs.readFileSync(path.join(dir, 'proxy.crt'), 'utf8'));
+  return {
+    chat: {Model: model, MaxTokens: 4096, BaseUrl: `https://localhost:${port}`},
+    env: {ANTHROPIC_API_KEY: fs.readFileSync(path.join(dir, 'token'), 'utf8').trim(), SSL_CERT_FILE: bundle},
+  };
+}
+
 // Bring a stage up from a demo's upstream script with teardown on any failure.
 export async function runUpstream(name, workDir, up, {roots = []} = {}) {
   const stage = new Stage({name, workDir, roots});

@@ -1,0 +1,116 @@
+WEBVTT
+
+00:00:00.002 --> 00:00:02.196
+Here's a shop's SQL Server orders table.
+
+00:00:02.196 --> 00:00:04.500
+The warehouse needs every order Sam ships,
+
+00:00:04.800 --> 00:00:07.184
+but today the warehouse goes down halfway through.
+
+00:00:08.475 --> 00:00:10.970
+You save the order, then call the warehouse.
+
+00:00:10.970 --> 00:00:12.671
+If that call never gets there,
+
+00:00:12.971 --> 00:00:15.324
+the order is saved and the warehouse never
+
+00:00:15.324 --> 00:00:17.900
+hears about it, unless somebody built retries.
+
+00:00:17.900 --> 00:00:19.581
+You've probably debugged that.
+
+00:00:20.849 --> 00:00:23.589
+BifrostQL is a .NET library that serves SQL
+
+00:00:23.589 --> 00:00:26.648
+as GraphQL. One setting marks orders, so updates
+
+00:00:26.648 --> 00:00:29.706
+and events in your outbox share one transaction.
+
+00:00:29.706 --> 00:00:32.765
+BifrostQL sends them to the warehouse's address.
+
+00:00:34.068 --> 00:00:36.236
+On the right, a local stand-in plays
+
+00:00:36.236 --> 00:00:38.706
+the warehouse. Sam marks order 5 shipped,
+
+00:00:38.706 --> 00:00:41.236
+and the signed event arrives and verifies.
+
+00:00:43.001 --> 00:00:44.736
+Is it really one transaction?
+
+00:00:44.736 --> 00:00:46.052
+A batch ships order 1,
+
+00:00:46.052 --> 00:00:47.967
+adds an order for a customer who
+
+00:00:47.967 --> 00:00:49.762
+doesn't exist, and rolls back.
+
+00:00:50.062 --> 00:00:52.772
+Order 1 stays open. The outbox has nothing new.
+
+00:00:54.622 --> 00:00:57.192
+We stop the stand-in, so the warehouse is down.
+
+00:00:57.711 --> 00:00:59.274
+Sam ships Ada Park's order 1.
+
+00:00:59.274 --> 00:01:01.431
+The save doesn't wait for the warehouse.
+
+00:01:01.731 --> 00:01:03.779
+Row 3 waits in the outbox.
+
+00:01:05.033 --> 00:01:06.512
+Attempts on row 3 climb,
+
+00:01:06.512 --> 00:01:08.300
+and the log says it'll retry.
+
+00:01:09.861 --> 00:01:11.235
+We restart the stand-in.
+
+00:01:11.585 --> 00:01:14.396
+Ada's order arrives with key 3 matching row 3.
+
+00:01:14.396 --> 00:01:15.862
+Nobody had to resend it.
+
+00:01:16.472 --> 00:01:18.822
+The warehouse gets order 4's event but hangs
+
+00:01:18.822 --> 00:01:20.851
+up before answering. BifrostQL resends
+
+00:01:20.851 --> 00:01:22.827
+it; the receiver skips the known key.
+
+00:01:23.227 --> 00:01:25.226
+By default, retries stop after 72
+
+00:01:25.226 --> 00:01:27.164
+hours and at least ten failures.
+
+00:01:27.164 --> 00:01:28.739
+The outbox keeps the event
+
+00:01:28.739 --> 00:01:30.314
+until someone requeues it.
+
+00:01:31.428 --> 00:01:32.690
+Sam shipped Ada's order,
+
+00:01:32.690 --> 00:01:34.741
+and the warehouse still heard about it.
+

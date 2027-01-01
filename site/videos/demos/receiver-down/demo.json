@@ -1,0 +1,97 @@
+{
+  "name": "receiver-down",
+  "posterAt": 69,
+  "setup": {
+    "upstream": "./upstream.mjs",
+    "waitFor": "http://127.0.0.1:5621/",
+    "upstreamReadyMs": 180000
+  },
+  "segments": [
+    {
+      "id": "film",
+      "type": "browser",
+      "raw": true,
+      "contentFrame": "app",
+      "url": "http://127.0.0.1:5621/",
+      "script": "./segments/film.mjs",
+      "keep": [
+        [
+          "mark:open",
+          "mark:wait-5"
+        ],
+        [
+          "mark:arrives-5",
+          "mark:wait-4"
+        ],
+        [
+          "mark:arrives-4",
+          "end"
+        ]
+      ],
+      "endAt": "mark:tagline-0.7"
+    },
+    {
+      "id": "card-outro",
+      "title": "The receiver was down. Nothing was lost.",
+      "sub": "BifrostQL is a .NET library that serves your SQL database as a GraphQL API and delivers changes from your outbox table.",
+      "dur": 2.7
+    }
+  ],
+  "narration": {
+    "segments": [
+      {
+        "id": "n1",
+        "text": "Here's a shop's SQL Server orders table. The warehouse needs every order Sam ships, <#0.2#> but today the warehouse goes down halfway through."
+      },
+      {
+        "id": "n2",
+        "text": "You save the order, then call the warehouse. If that call never gets there, <#0.2#> the order is saved and the warehouse never hears about it, unless somebody built retries. You've probably debugged that."
+      },
+      {
+        "id": "n3",
+        "text": "BifrostQL is a .NET library that serves SQL as GraphQL. One setting marks orders, so updates and events in your outbox share one transaction. BifrostQL sends them to the warehouse's address."
+      },
+      {
+        "id": "n4",
+        "text": "On the right, a local stand-in plays the warehouse. Sam marks order 5 shipped, and the signed event arrives and verifies."
+      },
+      {
+        "id": "n5",
+        "text": "Is it really one transaction? A batch ships order 1, adds an order for a customer who doesn't exist, and rolls back. <#0.2#> Order 1 stays open. The outbox has nothing new."
+      },
+      {
+        "id": "n6",
+        "text": "We stop the stand-in, so the warehouse is down."
+      },
+      {
+        "id": "n7",
+        "text": "Sam ships Ada Park's order 1. The save doesn't wait for the warehouse. <#0.2#> Row 3 waits in the outbox.",
+        "minimax": {
+          "emotion": "happy"
+        }
+      },
+      {
+        "id": "n8",
+        "text": "Attempts on row 3 climb, and the log says it'll retry."
+      },
+      {
+        "id": "n9",
+        "text": "We restart the stand-in. <#0.25#> Ada's order arrives with key 3 matching row 3. Nobody had to resend it.",
+        "minimax": {
+          "emotion": "happy"
+        }
+      },
+      {
+        "id": "n10",
+        "text": "The warehouse gets order 4's event but hangs up before answering. BifrostQL resends it; the receiver skips the known key. <#0.3#> By default, retries stop after 72 hours and at least ten failures. The outbox keeps the event until someone requeues it.",
+        "minimax": {
+          "emotion": "calm"
+        }
+      },
+      {
+        "id": "n11",
+        "text": "Sam shipped Ada's order, and the warehouse still heard about it."
+      }
+    ]
+  }
+}

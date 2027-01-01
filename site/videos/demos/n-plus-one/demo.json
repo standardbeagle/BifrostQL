@@ -1,0 +1,90 @@
+{
+  "name": "n-plus-one",
+  "posterAt": 62.0,
+  "setup": {
+    "upstream": "./upstream.mjs",
+    "waitFor": "http://127.0.0.1:5371/",
+    "upstreamReadyMs": 180000
+  },
+  "segments": [
+    {
+      "id": "film",
+      "type": "browser",
+      "raw": true,
+      "contentFrame": "app",
+      "url": "http://127.0.0.1:5371/",
+      "script": "./segments/film.mjs",
+      "keep": [
+        [
+          "mark:open",
+          "end"
+        ]
+      ],
+      "endAt": "mark:tagline-0.7"
+    },
+    {
+      "id": "card-outro",
+      "title": "One query per table, no matter how many rows",
+      "sub": "BifrostQL is a .NET library that reads your SQL schema and serves nested GraphQL queries in one trip."
+    }
+  ],
+  "narration": {
+    "segments": [
+      {
+        "id": "n1",
+        "text": "This shop's order list took <#0.2#> 101 database trips to load 100 orders and their customers. <#0.2#> Nobody noticed in code review."
+      },
+      {
+        "id": "n2",
+        "text": "Here's the C# method with Dapper, a small SQL library, and every line looks fine. <#0.2#> It loads the orders first. <#0.2#> Then each row asks for its customer, so the loop runs a customer query."
+      },
+      {
+        "id": "n3",
+        "text": "SQL Server counts one query on orders and 100 on customers, making <#0.15#> 101 trips. <#0.2#> That's the N+1 problem: one query for the list, plus one per row."
+      },
+      {
+        "id": "n4",
+        "text": "Now packing wants to see what goes in the box, so Maya adds an items column with product names."
+      },
+      {
+        "id": "n5",
+        "text": "That adds 100 queries on order_items. <#0.15#> These 100 orders hold 197 lines, and each line asks for its product, making <#0.2#> 398 trips. <#0.2#> You've probably shipped this too."
+      },
+      {
+        "id": "n6",
+        "text": "BifrostQL is a .NET library that reads your database schema and serves a GraphQL API. <#0.2#> Three lines in Program.cs add it to the same app, with no SQL and no loading code to write."
+      },
+      {
+        "id": "n6b",
+        "text": "This one request asks for orders, customers, items, and products."
+      },
+      {
+        "id": "n7",
+        "text": "Beside Maya's 398 trips, BifrostQL runs <#0.2#> four queries, one per table, sent together in one trip.",
+        "minimax": {
+          "emotion": "happy"
+        }
+      },
+      {
+        "id": "n8",
+        "text": "We fill Maya's order list from that answer, and every row matches: all 100 orders, customers, and items are the same both ways."
+      },
+      {
+        "id": "n9",
+        "text": "Whether it's 10 or 100 orders, this request takes four queries in one trip. <#0.2#> One more related table in the request adds one query.",
+        "minimax": {
+          "emotion": "calm"
+        }
+      },
+      {
+        "id": "n9b",
+        "text": "Maya ships the page packing asked for, loaded in a single trip."
+      },
+      {
+        "id": "n10",
+        "at": "card-outro+0.35",
+        "text": "Maya's order list takes one trip now, instead of 398."
+      }
+    ]
+  }
+}

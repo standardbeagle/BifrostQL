@@ -1,3 +1,4 @@
+using BifrostQL.Core.Observers;
 using BifrostQL.Core.Resolvers;
 using Microsoft.AspNetCore.Connections;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
@@ -122,6 +123,9 @@ namespace BifrostQL.Server.Ldap
             // explicitly — never an ambient wildcard (AGENTS.md "Listener exposure posture").
             services.PostConfigure<KestrelServerOptions>(kestrel =>
             {
+                kestrel.ApplicationServices.GetRequiredService<LdapConnectionLimiter>()
+                    .ReportTo(kestrel.ApplicationServices.GetService<EngineMetrics>());
+
                 kestrel.Listen(options.BindAddress, options.Port, listen =>
                     listen.UseConnectionHandler<LdapConnectionHandler>());
 

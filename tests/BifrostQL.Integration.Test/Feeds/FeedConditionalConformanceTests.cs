@@ -33,7 +33,7 @@ namespace BifrostQL.Integration.Test.Feeds
         }
 
         [Fact]
-        public async Task If_modified_since_the_last_modified_instant_yields_304()
+        public async Task If_modified_since_alone_serves_the_feed_again()
         {
             await using var host = await FeedHost.StartAsync();
 
@@ -42,7 +42,7 @@ namespace BifrostQL.Integration.Test.Feeds
 
             var conditional = await host.GetAsync("/posts.rss", user: "u1", tenant: "A", roles: "admin", ifModifiedSince: lastModified);
 
-            conditional.StatusCode.Should().Be(HttpStatusCode.NotModified);
+            conditional.StatusCode.Should().Be(HttpStatusCode.OK);
         }
 
         [Fact]

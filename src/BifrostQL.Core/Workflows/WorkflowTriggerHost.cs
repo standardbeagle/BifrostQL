@@ -11,20 +11,6 @@ public sealed class WorkflowTriggerHost : IStateTransitionObserver, IMutationObs
 {
     public const string SuppressTriggersKey = "_bifrostSuppressWorkflowTriggers";
 
-    /// <summary>
-    /// The user-context entries that speak of the write that set a workflow off, not of its caller:
-    /// the reason given for it, and what the engine says about a write of its own (its identity, the
-    /// values a re-encryption read, a retention purge). The workflow's writes are the caller's.
-    /// A new entry of this kind belongs here.
-    /// </summary>
-    private static readonly string[] TriggeringWriteKeys =
-    {
-        Modules.StateAudit.TransitionReason.UserContextKey,
-        PolicyIdentity.EngineContextKey,
-        Modules.Crypto.EncryptOnWriteMutationTransformer.ReEncryptionGuardKey,
-        Modules.History.HistoryErasure.ContextKey,
-    };
-
     private readonly IReadOnlyDictionary<string, WorkflowDefinition> _workflows;
     private readonly IWorkflowRunner _runner;
 
@@ -115,9 +101,10 @@ public sealed class WorkflowTriggerHost : IStateTransitionObserver, IMutationObs
         IDictionary<string, object?> userContext,
         CancellationToken cancellationToken)
     {
-        var scopedContext = UserContexts.Copy(userContext);
-        foreach (var key in TriggeringWriteKeys)
-            scopedContext.Remove(key);
+        // The workflow's writes are the caller's: neither the engine's marks nor the reason given
+        // for the write that set the workflow off speaks of them.
+        var scopedContext = UserContexts.Copy(EngineWriteMarks.Without(userContext));
+        scopedContext.Remove(Modules.StateAudit.TransitionReason.UserContextKey);
         scopedContext[SuppressTriggersKey] = WorkflowTriggerSuppression.Instance;
         await _runner.RunAsync(workflow, inputs, scopedContext, cancellationToken);
     }

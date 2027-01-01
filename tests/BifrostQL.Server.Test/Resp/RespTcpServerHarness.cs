@@ -98,7 +98,7 @@ namespace BifrostQL.Server.Test.Resp
                 .AddSingleton(_host.Services.GetRequiredService<IQueryIntentExecutor>())
                 .AddSingleton(_host.Services.GetRequiredService<IMutationIntentExecutor>())
                 .AddSingleton(_options)
-                .AddSingleton(RespScanCursorKey.Resolve(_options, NullLogger.Instance))
+                .AddSingleton(new RespScanCursorPolicy(_options.ScanCursorTtl))
                 .BuildServiceProvider();
             var handler = new RespConnectionHandler(
                 _credentials, BifrostAuthContextFactory.Instance, handlerServices, _options, RespDataHandlers.All());

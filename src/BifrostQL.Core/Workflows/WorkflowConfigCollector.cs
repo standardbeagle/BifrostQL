@@ -1,4 +1,5 @@
 using BifrostQL.Core.AppMetadata;
+using BifrostQL.Core.Model;
 
 namespace BifrostQL.Core.Workflows;
 
@@ -40,7 +41,7 @@ public static class WorkflowConfigCollector
         {
             ValidateWorkflow(workflow);
             if (!workflows.TryAdd(workflow.Name, workflow))
-                throw new InvalidOperationException(ErrorMessage);
+                throw Invalid($"two workflows are named '{workflow.Name}'; names are compared without regard to case.");
         }
 
         return workflows;
@@ -55,40 +56,40 @@ public static class WorkflowConfigCollector
     private static void ValidateWorkflow(WorkflowDefinition workflow)
     {
         if (workflow is null)
-            throw new InvalidOperationException(ErrorMessage);
+            throw Invalid("a workflow is null.");
 
         if (string.IsNullOrWhiteSpace(workflow.Name))
-            throw new InvalidOperationException(ErrorMessage);
+            throw Invalid("a workflow has no name.");
 
         if (workflow.Trigger is null
             || string.IsNullOrWhiteSpace(workflow.Trigger.Type)
             || !TriggerTypes.Contains(workflow.Trigger.Type))
         {
-            throw new InvalidOperationException(ErrorMessage);
+            throw Invalid($"workflow '{workflow.Name}' has no trigger of a known type.");
         }
 
         if (workflow.Steps is null || workflow.Steps.Count == 0)
-            throw new InvalidOperationException(ErrorMessage);
+            throw Invalid($"workflow '{workflow.Name}' has no steps.");
 
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var step in workflow.Steps)
         {
-            ValidateStep(step);
+            ValidateStep(workflow.Name, step);
             if (!names.Add(step.Name))
-                throw new InvalidOperationException(ErrorMessage);
+                throw Invalid($"workflow '{workflow.Name}' has two steps named '{step.Name}'.");
         }
     }
 
-    private static void ValidateStep(WorkflowStep step)
+    private static void ValidateStep(string workflow, WorkflowStep step)
     {
         if (step is null)
-            throw new InvalidOperationException(ErrorMessage);
+            throw Invalid($"workflow '{workflow}' has a step that is null.");
 
         if (string.IsNullOrWhiteSpace(step.Name)
             || string.IsNullOrWhiteSpace(step.Type)
             || !StepTypes.Contains(step.Type))
         {
-            throw new InvalidOperationException(ErrorMessage);
+            throw Invalid($"workflow '{workflow}' has a step '{step.Name}' without a name or a known type.");
         }
 
         var requiredFields = RequiredPayloadFields(step.Type);
@@ -96,17 +97,21 @@ public static class WorkflowConfigCollector
             return;
 
         if (step.Payload is null || step.Payload.Value.ValueKind != System.Text.Json.JsonValueKind.Object)
-            throw new InvalidOperationException(ErrorMessage);
+            throw Invalid($"step '{step.Name}' of workflow '{workflow}' has no payload.");
 
         foreach (var field in requiredFields)
         {
             if (!step.Payload.Value.TryGetProperty(field, out var value)
                 || value.ValueKind is System.Text.Json.JsonValueKind.Null or System.Text.Json.JsonValueKind.Undefined)
             {
-                throw new InvalidOperationException(ErrorMessage);
+                throw Invalid($"the payload of step '{step.Name}' of workflow '{workflow}' has no '{field}'.");
             }
         }
     }
+
+    // The message is a constant: a host may show it. The detail travels inside, for the log.
+    private static InvalidOperationException Invalid(string detail)
+        => new(ErrorMessage, new ModelConfigValidationException(detail));
 
     private static string[] RequiredPayloadFields(string type) => type.ToLowerInvariant() switch
     {

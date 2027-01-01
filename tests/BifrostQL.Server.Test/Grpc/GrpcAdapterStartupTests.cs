@@ -21,6 +21,7 @@ namespace BifrostQL.Server.Test.Grpc
         {
             var executor = Substitute.For<IQueryIntentExecutor>();
             executor.GetModelAsync("/graphql").Returns(Task.FromResult(model));
+            executor.GetModelAsync("/graphql", Arg.Any<IDictionary<string, object?>?>()).Returns(Task.FromResult(model));
             return new GrpcContractProvider(executor, new GrpcWireOptions { Endpoint = "/graphql" });
         }
 
@@ -98,7 +99,7 @@ namespace BifrostQL.Server.Test.Grpc
             await provider.EnsureBuiltAsync(default);
 
             var full = provider.FullContract.Messages.Single(m => m.Name == "UsersRow");
-            var filtered = provider.Generate(Admin()).Contract.Messages.Single(m => m.Name == "UsersRow");
+            var filtered = (await provider.DescribeAsync(Admin())).Messages.Single(m => m.Name == "UsersRow");
 
             foreach (var name in new[] { "id", "name", "aaa" })
                 filtered.Fields.Single(f => f.Name == name).Number
@@ -139,6 +140,11 @@ namespace BifrostQL.Server.Test.Grpc
         {
             var model = Substitute.For<IDbModel>();
             model.Tables.Returns(tables);
+            model.TryGetTableFromDbName(Arg.Any<string>(), Arg.Any<string>(), out Arg.Any<IDbTable?>()).Returns(call =>
+            {
+                call[2] = tables.SingleOrDefault(t => t.TableSchema == call.ArgAt<string>(0) && t.DbName == call.ArgAt<string>(1));
+                return call[2] is not null;
+            });
             return model;
         }
 

@@ -103,8 +103,9 @@ public sealed class SqliteSchemaReader : ISchemaReader, ITableGrantReader
                 };
 
                 tableColumns.Add(column);
-                allColumns.Add(column);
             }
+            tableColumns = ColumnDto.DeduplicateGraphQlNames(tableColumns);
+            allColumns.AddRange(tableColumns);
 
             var graphQlName = tableName.ToGraphQl("tbl");
             var dbTable = new DbTable

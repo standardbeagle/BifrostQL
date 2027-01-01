@@ -74,11 +74,32 @@ apply each breaking or behaviour-change step on the way.
 
 ### Added
 
+- **`<table>History` follows the table's `auto-filter`.** Give the history table a nullable column with the name, type
+  and size of each column the filter scopes reads on, and every entry records the row's value there (the old value for
+  a delete; a filter only a profile sets is recorded by writes through that profile). The trail then applies the
+  table's own filter: the same alternatives, the same bypass role, and `ACCESS_DENIED` for a missing claim. Entries
+  without a value in those columns, such as older ones, are read only by the bypass role until you fill the columns
+  in. A history table with an `auto-filter` or `policy-row-scope` of its own keeps that one. When the columns are not
+  there, model load logs a warning and the trail reads as before; `:root { history-require-scope: enabled }` makes it
+  a load error. A profile that stops the trail from following the filter needs `allowWidening`.
+
 - **`bifrost undo-scrub` clears erased rows from the undo store.** It reads the `erase` entries of the history tables
   and clears the stored values of the deltas written before each one. Run it once after upgrading if retention purges
   a `deferrable` table, and after restoring the undo store from a backup. From .NET it is `DeferredErasedRows.ClearRecordedErasuresAsync`.
 
 ### Changed
+
+- **gRPC server reflection and the data calls share one contract.** Reflection describes the methods and fields the
+  caller's own calls serve, from the same model, with the field numbers the server decodes, in write requests too.
+  Each reflection request is answered from the schema as loaded at that moment. A caller who may not see a table's
+  whole key is shown `List`, `Stream` and `Insert` for it, not the methods that address a row by key. Export the
+  descriptor set again for clients generated from one.
+- **A trail entry shows each recorded column as the row itself does.** Blind-index and `visibility: hidden` columns
+  are in neither image nor in `changed_columns`, for older entries too; blind-index columns are no longer recorded.
+  `changed_columns` leaves out a column the caller may not read, and the policy applies to the key in `entity_id` and
+  to the scope columns, whose fields are nullable when some caller may not read them. `before`, `after` and
+  `changed_columns` cannot be used in `filter` or `sort` when the table has a column that is encrypted, hidden or
+  withheld from the caller: that answers `ACCESS_DENIED`.
 
 - **A retention purge of a `deferrable` table erases the row from the undo store too.** `retain`, and `ttl` on a table
   without `soft-delete`, record no change set for the purge, and clear the values in the row's older deltas in the same
@@ -123,6 +144,14 @@ apply each breaking or behaviour-change step on the way.
   rules are checked. The `audit_log` row of a state transition is written the same way, and when `audit_log` itself
   needs approval, the row is queued; before, it was refused. A value that such a write stored in an `encrypt` column
   before this version is stored as it was sent: write it again to have it encrypted.
+- **A SQLite table whose column names differ only in characters GraphQL does not allow loads.** `first-name` and
+  `first_name` become `first_name` and `first_name_1`, as on the other engines.
+- **The engine metrics count every write.** Only a write that changed a row was counted, always as a success, so a
+  failing or refused write did not show, and writes had no durations. Each mutation field and each adapter write is
+  now one `write` request with an outcome of `success`, `error` or `denied`, and records its transformer and SQL
+  durations. A batch or a nested save is one request, not one per row. A write that matched no row, or was queued for
+  approval, is a success. A replayed operation id is not counted. The public class `EngineMetricsMutationObserver`
+  is removed; `AddBifrostPrometheus` is all a host needs.
 - **Aggregates over a composite foreign key count only the row's own relations.** A declarative MCP include's
   `aggregate` joined on the first key column alone, so it summed and counted other rows' records. GraphQL `_agg`,
   which refused a composite key, now answers, joining on every column, and both now answer on a table whose primary
@@ -312,6 +341,29 @@ apply each breaking or behaviour-change step on the way.
   PostgreSQL or SQLite is refused the same way. An update that sets the values the row already holds is still
   approved. A client's own write that matches no row is the no-op it was.
 
+- **Approving a queued update no longer overwrites somebody else's edit.** On a table with `approval` and
+  `concurrency-token`, the queue kept the raised token, not the one the requester had read. So an update of a row
+  nobody had touched answered `CONFLICT` and could never be approved, and an update of a row somebody had edited
+  once since the request was written over that edit. A date-time token always answered `CONFLICT`, and a SQL Server
+  `rowversion` was refused as missing. The queue now keeps the version the requester read: `approve` writes the row
+  if it is still at that version and raises the token once, and otherwise answers `CONFLICT` and leaves the change
+  `pending`.
+  **Updates of such a table that were queued before this version can't be approved.** They don't say which version
+  the requester read. `approve` answers `CONFLICT` for them: reject them and have them sent again.
+
+- **Approving a queued delete asks its condition.** A delete that sent more than the key, such as
+  `orders(delete: { id: 1, status: "draft" })`, was approved by key alone, so the row went even when its status had
+  changed since the request. `approve` now applies the condition the requester sent. When it no longer holds, `approve`
+  answers `CONFLICT`, the row stays, and the change stays `pending`. This includes deletes that are already queued.
+
+- **More queued changes can be approved.** A change to an enum column was refused as not a valid value. A change
+  to a table whose policy closes a column that BifrostQL fills itself, such as `policy-write-deny: updated_by`, was
+  refused with `ACCESS_DENIED`. A change of either kind that is already queued must be rejected and sent again.
+  A change that writes an infinity or a NaN to a floating-point column could not be queued at all.
+  A time that server code or a typed protocol sends is now written as the same write without the gate writes it, in
+  every date-time column and not only the concurrency token. MySQL refused such a UTC time with `INVALID_VALUE` at
+  `approve`, and SQLite stored the time in another spelling.
+
 - **A `pattern`, `minlength` or `maxlength` the server cannot use is refused at startup.** A pattern with a
   backreference or a lookaround loaded, and then every write with a value in that column answered `DATABASE_ERROR`; a
   length like `ten` failed every write of its table and every `_dbSchema` read. The configuration is now invalid, and the
@@ -341,6 +393,27 @@ apply each breaking or behaviour-change step on the way.
 
 - **`LEN` in a computed expression counts characters on MySQL.** It counted bytes, so `LEN` of `José` answered 5 where
   the other engines answer 4. `BYTE_LEN` still counts the bytes of a binary value.
+
+- **Workflow definitions that cannot be loaded refuse every request before it writes.** With two workflows of one
+  name the host answered reads, and every write answered `INVALID_OPERATION` although its row was stored. Reads and
+  writes now answer `The server's BifrostQL configuration is invalid; an operator must correct it. The server log
+  names the problem.`, and the log names the workflow. `IWorkflowRunner.RunAsync` returns a failed run with that
+  message and the code `invalid_configuration`. An observer of a committed write that cannot be built is logged and no
+  longer turns the write's answer into an error.
+
+- **A state transition made by a triggered workflow starts no other workflow.** That was documented, and held for
+  `on-mutation` triggers only, so two workflows could move a row back and forth without end. The transition is still
+  audited. If you chained `on-state-transition` workflows, put the later steps in the first one. Transitions made by a
+  client or by a manual workflow start workflows as before.
+
+- **The trace of a workflow's `parallel` step lists its inner steps.** They were missing, so a failed run did not say
+  which one failed. They come before the `parallel` entry, in the order you wrote them. A step that never ran because
+  another one had failed says `Workflow step did not run, because another step failed.`
+
+- **A workflow's insert step hands on the key of the row it wrote.** Its output held only the values sent, so
+  `{{ steps.order.id }}` was null. It now has the key columns too, by GraphQL field name, for a number the database
+  gave (0 included), also as part of a composite key. A key that a column default or a trigger fills is known only for
+  a single-column key on PostgreSQL.
 
 - **A broken state machine names the key that is wrong.** Model load logged a state-machine mistake as
   `[state-column]: 'status' - Invalid state-machine metadata.` The line now names the key, its value and the reason,
@@ -372,6 +445,14 @@ apply each breaking or behaviour-change step on the way.
   accepted ones. `approver-role` and `self-approve` on a table that has neither `approval: enabled` nor an
   `until-approved` hold did nothing; they are now refused too, as `history-table` without `history` is. Remove them, or
   add the key they belong to.
+
+- **A change over two tables can be reviewed when only one of them has `hold-events: until-approved`.** The timed
+  release left such a change set to a reviewer, but `deferredReviewQueue` did not show it and approve and reject
+  refused it. Unless it was undone in its window, its events stayed parked for good. It is now in the queue. To decide
+  it, a reviewer must be allowed to approve every `until-approved` table in it, and the requester only if each of
+  those tables allows `self-approve`; the other tables ask for no approver. Seeing it still takes `read` on every
+  table, and rejecting it the right to write every table it restores. Change sets that are stuck today appear in the
+  queue after the update.
 
 ## 0.4.63 — 2026-12-31 (one SQL statement per table, edit-db on React 19)
 

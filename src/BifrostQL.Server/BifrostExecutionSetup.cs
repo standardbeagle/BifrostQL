@@ -109,6 +109,7 @@ namespace BifrostQL.Server
             Inputs sharedExtensions;
             try
             {
+                Core.Workflows.WorkflowDefinitionsCheck.ThrowIfInvalid(services);
                 sharedExtensions = await loadEndpoint();
             }
             catch (UnknownBifrostEndpointException ex)

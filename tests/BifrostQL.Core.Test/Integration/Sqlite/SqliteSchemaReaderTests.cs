@@ -712,5 +712,23 @@ public sealed class SqliteSchemaReaderTests : IAsyncLifetime
             "UNIQUE constraint should be present in ColumnConstraints");
     }
 
+    [Fact]
+    public async Task ReadSchema_ColumnsWithOneGraphQlName_GetDistinctNames()
+    {
+        await using (var create = _connection.CreateCommand())
+        {
+            create.CommandText = "CREATE TABLE People (Id INTEGER PRIMARY KEY, \"first-name\" TEXT, first_name TEXT)";
+            await create.ExecuteNonQueryAsync();
+        }
+
+        var schema = await _reader.ReadSchemaAsync(_connection);
+
+        var table = schema.Tables.Single(t => t.DbName == "People");
+        table.ColumnLookup["first-name"].GraphQlName.Should().Be("first_name");
+        table.ColumnLookup["first_name"].GraphQlName.Should().Be("first_name_1");
+        schema.RawColumns.Where(c => c.TableName == "People").Select(c => c.GraphQlName)
+            .Should().OnlyHaveUniqueItems();
+    }
+
     #endregion
 }

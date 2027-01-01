@@ -1,3 +1,4 @@
+using BifrostQL.Core.Observers;
 using BifrostQL.Core.Model;
 using BifrostQL.Core.Modules;
 using BifrostQL.Core.Modules.OperationId;
@@ -302,11 +303,29 @@ public sealed class MutationIntentExecutor : IMutationIntentExecutor
                 as Microsoft.Extensions.Logging.ILoggerFactory)?.CreateLogger(nameof(BifrostErrorSink)));
     }
 
-    public async Task<MutationIntentResult> ExecuteAsync(MutationIntent intent, CancellationToken cancellationToken = default)
+    /// <summary>
+    /// The registry an intent is counted in, or null: no scrape surface, or the intent is part of a
+    /// request that is already counted (<see cref="EngineWriteMeasurement.OwnsIntents"/>).
+    /// </summary>
+    private EngineMetrics? RequestMetrics
+        => EngineWriteMeasurement.Current is not { OwnsIntents: true }
+           && _services?.GetService(typeof(EngineMetrics)) is EngineMetrics { Enabled: true } metrics
+            ? metrics
+            : null;
+
+    public Task<MutationIntentResult> ExecuteAsync(MutationIntent intent, CancellationToken cancellationToken = default)
+        => RequestMetrics is { } metrics
+            ? MeasuredAsync(metrics, intent, cancellationToken)
+            : ExecuteIntentAsync(intent, cancellationToken);
+
+    private Task<MutationIntentResult> MeasuredAsync(EngineMetrics metrics, MutationIntent intent, CancellationToken cancellationToken)
+        => EngineWriteMeasurement.MeasureAsync(metrics, () => ExecuteIntentAsync(intent, cancellationToken));
+
+    private async Task<MutationIntentResult> ExecuteIntentAsync(MutationIntent intent, CancellationToken cancellationToken)
     {
         if (intent is null) throw new ArgumentNullException(nameof(intent));
 
-        var inputs = await IntentEndpointResolver.ResolveAsync(_endpoints, intent.Endpoint);
+        var inputs = await IntentEndpointResolver.ResolveAsync(_endpoints, intent.Endpoint, _services);
         // The stamped profile's model, as the GraphQL write path resolves it (IntentEndpointResolver.ResolveModel).
         var model = IntentEndpointResolver.ResolveModel(
             inputs, intent.UserContext, intent.Endpoint, nameof(MutationIntentExecutor)).Model;
@@ -457,12 +476,22 @@ public sealed class MutationIntentExecutor : IMutationIntentExecutor
         };
     }
 
-    public async Task<MutationBatchIntentResult> ExecuteBatchAsync(
+    public Task<MutationBatchIntentResult> ExecuteBatchAsync(
         MutationBatchIntent intent, CancellationToken cancellationToken = default)
+        => RequestMetrics is { } metrics
+            ? MeasuredBatchAsync(metrics, intent, cancellationToken)
+            : ExecuteBatchIntentAsync(intent, cancellationToken);
+
+    private Task<MutationBatchIntentResult> MeasuredBatchAsync(
+        EngineMetrics metrics, MutationBatchIntent intent, CancellationToken cancellationToken)
+        => EngineWriteMeasurement.MeasureAsync(metrics, () => ExecuteBatchIntentAsync(intent, cancellationToken));
+
+    private async Task<MutationBatchIntentResult> ExecuteBatchIntentAsync(
+        MutationBatchIntent intent, CancellationToken cancellationToken)
     {
         if (intent is null) throw new ArgumentNullException(nameof(intent));
 
-        var inputs = await IntentEndpointResolver.ResolveAsync(_endpoints, intent.Endpoint);
+        var inputs = await IntentEndpointResolver.ResolveAsync(_endpoints, intent.Endpoint, _services);
         // The stamped profile's model, as the GraphQL write path resolves it (IntentEndpointResolver.ResolveModel).
         var model = IntentEndpointResolver.ResolveModel(
             inputs, intent.UserContext, intent.Endpoint, nameof(MutationIntentExecutor)).Model;

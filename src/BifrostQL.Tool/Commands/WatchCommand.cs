@@ -1,7 +1,7 @@
-using System.Diagnostics;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
 using BifrostQL.Core.Model;
-using BifrostQL.Model;
-using Microsoft.Data.SqlClient;
 
 namespace BifrostQL.Tool.Commands;
 
@@ -137,57 +137,46 @@ public sealed class WatchCommand : ICommand
         return 0;
     }
 
+    /// <summary>
+    /// A hash of the schema the server would read from this database, through the same provider
+    /// and schema reader it serves with: tables and views, their columns, foreign keys, indexes.
+    /// </summary>
     internal static async Task<string> GetSchemaHashAsync(string connectionString)
     {
-        await using var connection = new SqlConnection(connectionString);
+        var factory = DbConnFactoryResolver.Create(connectionString);
+        await using var connection = factory.GetConnection();
         await connection.OpenAsync();
+        var schema = await factory.SchemaReader.ReadSchemaAsync(connection);
 
-        // Get a hash of the current schema state
-        var hashParts = new List<string>();
-
-        // Table count and names
-        await using (var cmd = connection.CreateCommand())
+        // Readers do not all order what they return, so each part is sorted by its own text:
+        // two reads of one schema must hash the same.
+        var parts = new List<string>();
+        parts.AddRange(schema.Tables.OfType<DbTable>().Select(t => JsonSerializer.Serialize(new { t.TableSchema, t.DbName, t.TableType })));
+        parts.AddRange(schema.RawColumns.Select(c => JsonSerializer.Serialize(new
         {
-            cmd.CommandText = @"
-                SELECT TABLE_SCHEMA, TABLE_NAME, COLUMN_NAME, DATA_TYPE 
-                FROM INFORMATION_SCHEMA.COLUMNS 
-                WHERE TABLE_TYPE = 'BASE TABLE'
-                ORDER BY TABLE_SCHEMA, TABLE_NAME, ORDINAL_POSITION";
-            
-            await using var reader = await cmd.ExecuteReaderAsync();
-            while (await reader.ReadAsync())
-            {
-                var schema = reader.GetString(0);
-                var table = reader.GetString(1);
-                var column = reader.GetString(2);
-                var type = reader.GetString(3);
-                hashParts.Add($"{schema}.{table}.{column}:{type}");
-            }
-        }
+            c.TableSchema,
+            c.TableName,
+            c.ColumnName,
+            c.OrdinalPosition,
+            c.DeclaredDataType,
+            c.ParameterDataType,
+            c.CharacterMaxLength,
+            c.NumericPrecision,
+            c.NumericScale,
+            c.Collation,
+            c.NativeEnumValues,
+            c.IsNullable,
+            c.IsIdentity,
+            c.IsComputed,
+            c.HasDefault,
+            c.IsPrimaryKey,
+            c.IsUnique,
+        })));
+        parts.AddRange(schema.ForeignKeys.Select(k => JsonSerializer.Serialize(k)));
+        parts.AddRange(schema.Indexes.Select(i => JsonSerializer.Serialize(i)));
+        parts.Sort(StringComparer.Ordinal);
 
-        // Foreign keys
-        await using (var cmd = connection.CreateCommand())
-        {
-            cmd.CommandText = @"
-                SELECT 
-                    OBJECT_SCHEMA_NAME(parent_object_id) + '.' + OBJECT_NAME(parent_object_id),
-                    COL_NAME(parent_object_id, parent_column_id),
-                    OBJECT_SCHEMA_NAME(referenced_object_id) + '.' + OBJECT_NAME(referenced_object_id),
-                    COL_NAME(referenced_object_id, referenced_column_id)
-                FROM sys.foreign_key_columns
-                ORDER BY constraint_object_id";
-            
-            await using var reader = await cmd.ExecuteReaderAsync();
-            while (await reader.ReadAsync())
-            {
-                hashParts.Add($"FK:{reader.GetString(0)}.{reader.GetString(1)}->{reader.GetString(2)}.{reader.GetString(3)}");
-            }
-        }
-
-        // Compute hash
-        var combined = string.Join("|", hashParts);
-        using var sha256 = System.Security.Cryptography.SHA256.Create();
-        var hash = sha256.ComputeHash(System.Text.Encoding.UTF8.GetBytes(combined));
-        return Convert.ToHexString(hash);
+        var combined = string.Join("\n", parts);
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(combined)));
     }
 }

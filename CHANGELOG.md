@@ -72,6 +72,9 @@ apply each breaking or behaviour-change step on the way.
 
 ## Unreleased
 
+- **`bifrost watch` works, on every engine.** On SQL Server every check failed with `Invalid column name
+  'TABLE_TYPE'`, and it opened a PostgreSQL, MySQL or SQLite connection string with the SQL Server driver. It now
+  reads the schema as the server does, and also notices changes to views and indexes.
 - **A cleared checkbox passes form validation.** `BifrostFormValidator` refused a submission that left a `NOT NULL`
   boolean unchecked ("is required"), although a browser posts nothing for it and the generated form does not ask for
   it. Its absence is now accepted; a column you configure as `Required` must still be checked.

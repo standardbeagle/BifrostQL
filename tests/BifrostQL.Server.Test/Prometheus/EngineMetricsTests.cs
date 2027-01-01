@@ -99,6 +99,18 @@ namespace BifrostQL.Server.Test.Prometheus
         }
 
         [Fact]
+        public void A_connection_is_counted_across_a_change_of_enabled()
+        {
+            var metrics = new EngineMetrics();
+            metrics.ConnectionOpened(EngineAdapter.Pgwire);
+            metrics.ConnectionOpened(EngineAdapter.Pgwire);
+            metrics.Enabled = true;
+            metrics.ConnectionClosed(EngineAdapter.Pgwire);
+
+            metrics.Snapshot().Connections.Single(c => c.Adapter == EngineAdapter.Pgwire).Active.Should().Be(1);
+        }
+
+        [Fact]
         public void Histogram_buckets_are_cumulative_ascending_with_inf_last()
         {
             var metrics = new EngineMetrics(enabled: true);

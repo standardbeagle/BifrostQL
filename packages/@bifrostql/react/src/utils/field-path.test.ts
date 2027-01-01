@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { readField } from './field-path';
+import { readField, readGroupField } from './field-path';
 
 describe('readField', () => {
   it('reads a column and a dotted path', () => {
@@ -23,5 +23,25 @@ describe('readField', () => {
       'x',
       'y',
     ]);
+  });
+});
+
+describe('readGroupField', () => {
+  it('reads one value through to-one links', () => {
+    expect(readGroupField({ client: { name: 'Acme' } }, 'client.name')).toBe(
+      'Acme',
+    );
+  });
+
+  it('refuses a to-many link as the server answers it: a page of rows', () => {
+    const row = { id: 1, contacts: { total: 2, data: [{ name: 'Ann' }] } };
+    expect(() => readGroupField(row, 'contacts.name')).toThrow(
+      /reads through a list/,
+    );
+    expect(() => readGroupField(row, 'contacts.data')).toThrow(
+      /reads through a list/,
+    );
+    // A to-many link's count is one value per row.
+    expect(readGroupField(row, 'contacts.total')).toBe(2);
   });
 });

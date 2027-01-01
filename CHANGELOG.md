@@ -260,6 +260,14 @@ apply each breaking or behaviour-change step on the way.
 
 ### Fixed
 
+- **`@bifrostql/react`: an expired session is one event.** A read refused with an expired session was sent four times, and `onSessionExpired` ran each time; reads that failed together each called `refreshToken`. The refused read is now sent once (after its one refresh), and the requests of one `BifrostProvider` that fail together share one `refreshToken` call and one `onSessionExpired`. Other failures are retried as before.
+- **`@bifrostql/react`: `useBifrostTable` runs under React Native with its defaults.** It crashed on the missing `window.location`; URL sync is now off where there is no page address. `exportCsv`, `exportExcel`, `exportJson`, `triggerDownload` and `copyToClipboard` reported success where there is no document or clipboard, and now reject (`triggerDownload` throws). `fetchAll` gives the rows there.
+- **`@bifrostql/react`: `BifrostTable` shows a refused save at the cell.** The server's sentence stands under the cell, closed and reopened, until the cell is saved, sent again or discarded. Without `onSaveError` the edit used to vanish with no word. `editing.dirtyRows` carries it as `refusedCells`.
+- **`@bifrostql/react`: a row action with `permission: 'update'` shows whenever the caller may update.** It was hidden on a table without `onRowUpdate`, although the action runs the page's own code.
+- **`@bifrostql/react`: no editor on a column that no write can change.** A primary-key column, and a column the database or the server fills (identity, computed, stamped), opened an editor in an editable table. `usePolicy(table).writable` answers `false` for a column that is filled for you.
+- **`@bifrostql/react`: `BifrostTable`'s Next button ends on a last page that is full.** It led to an empty page. `Pagination` takes the row count as `total`.
+- **`@bifrostql/react`: `FilterBuilder` follows a column's `filterType`.** Every column was filtered with `_contains`, which the server refuses on a number or a date. `number` and `select` send `_eq`, `date` the whole day, and the value control matches. Set `filterType` on every filterable column that is not text.
+- **`@bifrostql/react`: three smaller corrections.** `groupBy` through a to-many relation throws as documented instead of drawing one empty group; `useBifrostDiff` refetches nothing after a diff with no changes; `usePolicy` outside a provider names itself in the error.
 - **In a WordPress network, a second site's rows link to that site.** `wp_2_postmeta.post_id` led to `wp_posts`, the
   main site's posts, so a query showed another site's post and gave no error. It now leads to `wp_2_posts`, and the
   further sites get the links, labels and `_meta` the main site has, with authors from the shared `wp_users`. The

@@ -111,6 +111,31 @@ public sealed class HostedSpaPolicyTests
             .GetProperty("roles").GetString().Should().Be(HostedSpaLogins.Officer.Roles);
     }
 
+    // ---- the sign-in table: visibility: visible, no write-requires on roles ----
+
+    [Fact]
+    public async Task AppUsers_PasswordHashIsNotServed_AndOnlyTheAdminWritesRoles()
+    {
+        await using var factory = new PolicyFactory();
+
+        var officer = factory.CreateClient();
+        await HostedSpaLogins.SignInAsync(officer, HostedSpaLogins.Officer);
+        Errors(await GraphQlAsync(officer, "{ app_users { data { password_hash } } }")).Should().NotBeEmpty();
+        var writeRoles = $"mutation {{ app_users(update: {{ user_id: {HostedSpaLogins.Finance.UserId}, roles: \"member\" }}) }}";
+        Errors(await GraphQlAsync(officer, writeRoles)).Should().ContainSingle().Which.Should().Be(FieldWriteDenied);
+        Errors(await GraphQlAsync(officer,
+                $"mutation {{ app_users(update: {{ user_id: {HostedSpaLogins.Finance.UserId}, display_name: \"Sam\" }}) }}"))
+            .Should().BeEmpty("control: the officer may update the row");
+
+        var admin = factory.CreateClient();
+        await HostedSpaLogins.SignInAsync(admin, HostedSpaLogins.Admin);
+        Errors(await GraphQlAsync(admin, "{ app_users { data { password_hash } } }")).Should().NotBeEmpty();
+        Errors(await GraphQlAsync(admin, writeRoles)).Should().BeEmpty();
+
+        ColumnFlag(await DbSchemaAsync(factory, HostedSpaLogins.Officer), "app_users", "roles", "writable").Should().BeFalse();
+        ColumnFlag(await DbSchemaAsync(factory, HostedSpaLogins.Admin), "app_users", "roles", "writable").Should().BeTrue();
+    }
+
     // ---- policy-row-scope: user_id = {user_id}; policy-row-scope-exempt: members.manage ----
 
     [Fact]

@@ -23,7 +23,8 @@ namespace BifrostQL.Server
             IReadOnlyList<string> metadataRules,
             IReadOnlyList<IMetadataSource> metadataSources,
             BifrostProfileRegistry registry,
-            IReadOnlyList<BifrostQL.Core.Operations.IBifrostOperation>? operations = null)
+            IReadOnlyList<BifrostQL.Core.Operations.IBifrostOperation>? operations = null,
+            IReadOnlyList<SignInTable>? signInTables = null)
         {
             IDictionary<string, IDictionary<string, object?>>? additionalMetadata = null;
             if (metadataSources.Count > 0)
@@ -42,7 +43,8 @@ namespace BifrostQL.Server
             });
             var rules = EndpointConfigurationException.From(() => new MetadataLoader(metadataRules));
             // Read once, then build a model+schema per profile from the shared read.
-            var loader = new DbModelLoader(connFactory, rules);
+            var loader = new DbModelLoader(
+                connFactory, rules, new SignInTables(signInTables ?? Array.Empty<SignInTable>(), rules));
             var read = await loader.ReadAsync();
             // Pre-load enum lookup values once (async DB read) so the
             // synchronous per-profile cache can attach the enum map.

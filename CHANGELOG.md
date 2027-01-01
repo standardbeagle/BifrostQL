@@ -89,6 +89,14 @@ apply each breaking or behaviour-change step on the way.
 
 ### Changed
 
+- **Breaking: the table `AddBifrostLocalAuth` signs users in from is served only when a rule names it.** No endpoint
+  and no profile serves a table named as `LocalAuthOptions.UserTable` until the endpoint's base metadata names it without
+  a wildcard and sets it visible: `dbo.app_users { visibility: visible; policy-actions: read }`, with the actions your
+  app needs. Opened, its `PasswordHashColumn` is never served, and its `RolesColumn` is written only by callers a
+  `write-requires` rule on that column names and by the `policy-admin-role`. A computed column over the hash, `search`
+  on it, or `deferrable` on the table is a load error. Set the rule where an app, an adapter or the API tokens' people
+  lookup (`ApiTokens:People:Table`, or `person_id`'s foreign key) reads the table through BifrostQL. The host logs a warning at start with the rule to set;
+  `visibility: hidden` on the table ends it. Signing in and changing a password are unaffected.
 - **gRPC server reflection and the data calls share one contract.** Reflection describes the methods and fields the
   caller's own calls serve, from the same model, with the field numbers the server decodes, in write requests too.
   Each reflection request is answered from the schema as loaded at that moment. A caller who may not see a table's
@@ -149,6 +157,10 @@ apply each breaking or behaviour-change step on the way.
   '_hardDelete'.", and nothing is queued. This holds for `_batch`, `delta` and mutation intents too. A change that is
   already queued is still approved as a soft delete.
 
+- **`retain` on a table with `approval: enabled` is refused at startup.** Each purge pass queued the expired rows for
+  approval once more, and approving one answered `CONFLICT`, so no row was ever purged. Remove `approval` or `retain`.
+  Reject the changes that the purge already queued.
+
 ### Fixed
 
 - **A `;` inside a text literal of a computed column is part of the text.** `computed-expr` and `computed-sql`
@@ -167,6 +179,11 @@ apply each breaking or behaviour-change step on the way.
 - **`ROUND(amount, 2)` works on a PostgreSQL `numeric` column.** The digit count was bound as a type `round` does not
   take, so selecting the column failed with a database error. A whole number written in a `computed-expr` is also
   bound as an integer on every database, where it was a decimal, which the SQLite driver binds as text.
+- **A `ttl` purge queues a row for approval once.** On a table with `approval: enabled`, each pass queued every expired
+  row again while the first delete was still pending. A pass now passes over a row whose purge is pending. Approving
+  the change deletes the row. After a rejection, the next pass queues the row again. Purges queued before the upgrade
+  are not recognised, so their rows are queued one more time.
+
 - **What an approved change sets off follows the usual rules.** A workflow started by an approved change now runs its
   writes like any other write: `encrypt` columns are encrypted, their `blind-index` is filled in and their validation
   rules are checked. The `audit_log` row of a state transition is written the same way, and when `audit_log` itself
@@ -176,6 +193,10 @@ apply each breaking or behaviour-change step on the way.
 - **`bifrostql_engine_active_connections` moves.** Nothing updated it. It now counts the admitted connections of
   pgwire, RESP, LDAP (with LDAPS), gRPC and the binary WebSocket, by `adapter` label; `ldap` and `binary` are new
   values. A door with nobody connected reads 0. Plain HTTP requests are not counted.
+- **`_table` reads tables on PostgreSQL and MySQL.** The table name was quoted for SQL Server on every database, so each
+  call failed there.
+- **A workflow's `query` step reads a table that has a hidden column.** The step returns the columns the endpoint
+  serves; before, any `visibility: hidden` column made it fail.
 - **`bifrostql_prometheus_last_success_timestamp_seconds` is the time the served series was collected.** It was the
   time of the scrape, so a cached series looked newer than its data. A stale series now reports it too.
 - **OData `$metadata` declares `Precision` and `Scale` on decimal properties.** With no `Scale`, CSDL reads
@@ -275,6 +296,9 @@ apply each breaking or behaviour-change step on the way.
   uniqueidentifier belongs, or a number out of range, answered `DATABASE_ERROR` on SQL Server, and some bad dates did on
   MySQL. Both now answer `INVALID_VALUE`, as PostgreSQL did: SQLSTATE `22000` over pgwire, where it was `HV000`. The
   database's own text stays in the server log.
+- **The Redis port serves `HMGET` and `HMSET`.** StackExchange.Redis sends them for `HashGet` and `HashSet` with several
+  fields, and got `ERR unknown command`. `HMGET` answers each field as `HGET` does, in one read. `HMSET` writes as `HSET`
+  does and answers `OK`, or nil when it reached no row, which that client throws on.
 - **`MGET` and `EXISTS` on text, date and GUID keys read each table in one statement.** Every key not found cost a
   statement of its own, and a date key in `yyyy-MM-dd` form cost one even when found. A key is now read alone only when
   it could be another spelling of a row the batch returned, such as a different case under a case-insensitive collation.

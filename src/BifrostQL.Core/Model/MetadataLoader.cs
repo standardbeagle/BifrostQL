@@ -104,6 +104,23 @@ namespace BifrostQL.Core.Model
         }
 
         /// <summary>
+        /// The value the last rule that names the table gives <paramref name="key"/>, or null. Only a
+        /// plain <c>schema.table</c> selector names a table: one with a <c>*</c> or <c>|has(...)</c>
+        /// selects it without naming it. A null <paramref name="schema"/> accepts any schema name.
+        /// </summary>
+        internal string? NamedTableValue(string? schema, string table, string key)
+            => _metaRules.Select(rule => rule.NamedTableValue(schema, table, key)).LastOrDefault(value => value is not null);
+
+        /// <summary>Whether <paramref name="selector"/> is the plain <c>schema.table</c> name of the table.</summary>
+        internal static bool IsNameOf(string selector, string? schema, string table)
+        {
+            var parts = selector.Split('.');
+            return parts.Length == 2 && !selector.Contains('*') && !selector.Contains('|')
+                && (schema is null || string.Equals(parts[0].Trim(), schema, StringComparison.OrdinalIgnoreCase))
+                && string.Equals(parts[1].Trim(), table, StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>
         /// The message for a selector <see cref="UnmatchedSelectors"/> returned: which selector,
         /// and what it was expected to name.
         /// </summary>
@@ -260,6 +277,12 @@ namespace BifrostQL.Core.Model
             ApplyProperties(properties);
             return true;
         }
+
+        public string? NamedTableValue(string? schema, string table, string key)
+            => _metadata.TryGetValue(key, out var value)
+               && _selectorText.Any(selector => MetadataLoader.IsNameOf(selector, schema, table))
+                ? value
+                : null;
 
         // The three matches below are the only definition of what a selector selects: the Apply
         // methods and UnmatchedSelectors both go through them.

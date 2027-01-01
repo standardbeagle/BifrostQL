@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using BifrostQL.Core.Model;
+using BifrostQL.Core.Modules.Approval;
 
 namespace BifrostQL.Core.Modules
 {
@@ -64,6 +65,7 @@ namespace BifrostQL.Core.Modules
                         continue;
                     }
                     output[kv.Key] = dbValue;
+                    ApprovalInterceptMutationHook.KeepRequestedValue(table, context, column.ColumnName, name);
                 }
             }
 

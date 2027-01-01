@@ -1,6 +1,6 @@
 {
   "name": "encrypted-lookup",
-  "posterAt": 45.0,
+  "posterAt": 71.0,
   "setup": {
     "upstream": "./upstream.mjs",
     "waitFor": "http://127.0.0.1:5531/",
@@ -26,41 +26,41 @@
     "segments": [
       {
         "id": "n1",
-        "text": "We're looking at the shop's customers table in SQL Server, where any backup exposes three plain-text emails. Encrypt that column, <#0.2#> and support can no longer look a customer up by email."
+        "text": "Here's a shop's customers table in SQL Server. Whoever reads the table sees three emails. Encrypt the column, <#0.2#> and support can't look anybody up by email."
       },
       {
         "id": "n2",
-        "text": "The same address encrypts differently every time, so SQL can't match it. Ada Park wrote from ada@example.com. Here, Dana in support searches for it <#0.2#> and gets nothing back."
+        "text": "First, with encryption alone, the table's emails aren't readable. Dana's search for ada@example.com <#0.2#> is refused with an error. That address gives different bytes each time, leaving nothing SQL could match."
       },
       {
         "id": "n3",
-        "text": "BifrostQL is a .NET library that serves SQL Server as a GraphQL API, and this rule encrypts email. It also uses email_bidx, a lookup column that holds a keyed fingerprint of the address."
+        "text": "We start again from the plain table with a lookup column, a blind index. BifrostQL serves SQL Server as a GraphQL API. This rule encrypts email and saves a keyed fingerprint in email_bidx. It lets support read the full email and masks it for the shop's other roles."
       },
       {
         "id": "n4",
-        "text": "Old rows don't encrypt themselves, so we write the three existing addresses again through the API with an ordinary update. Now email is ciphertext, <#0.2#> and the lookup column holds 64 hex characters."
+        "text": "Old rows stay plain text without fingerprints, so we write all three again in one mutation. Now email holds ciphertext, <#0.2#> and email_bidx holds fingerprints."
       },
       {
         "id": "n5",
-        "text": "Dana signs in as support and filters the email field for ada@example.com. There's no special syntax, <#0.2#> and she gets Ada Park back with her full address.",
+        "text": "Dana looks up ada@example.com as support. BifrostQL makes the fingerprint of what she typed, looks for that, <#0.2#> and returns Ada Park with the whole email address.",
         "minimax": {
           "emotion": "happy"
         }
       },
       {
         "id": "n6",
-        "text": "Sam packs orders in the warehouse role, so he shouldn't see emails. He sends the same query and finds Ada Park, <#0.2#> with the address masked to the letter a and example.com."
+        "text": "Sam's in the warehouse. He can look customers up by email, so the same query finds Ada Park, <#0.2#> but the email in his answer is masked."
       },
       {
         "id": "n7",
-        "text": "Here's the SQL BifrostQL ran, from SQL Server's plan cache. It checks email_bidx, the lookup column, against a parameter, <#0.2#> so the address never appears in the query.",
+        "text": "SQL Server kept this statement in its plan cache. It looks in email_bidx, the lookup column, <#0.2#> and the email isn't in the SQL text.",
         "minimax": {
           "emotion": "happy"
         }
       },
       {
         "id": "n8",
-        "text": "You give up two things. Lookups are exact-match only, so searching for ada is refused. Identical addresses get the same lookup column value, <#0.2#> so somebody who reads the table can tell two customers share an address, though not which address.",
+        "text": "There are two costs. One, only an exact email matches, so a contains filter is refused. Two, equal emails get equal fingerprints, <#0.2#> so whoever may filter customers by email can test a guess, and table readers see which rows share an email.",
         "minimax": {
           "emotion": "calm"
         }
@@ -68,7 +68,7 @@
       {
         "id": "n9",
         "at": "card-outro+0.35",
-        "text": "The email column stays encrypted, and Dana still finds Ada Park."
+        "text": "Whoever reads the table sees ciphertext, and Dana still finds Ada."
       }
     ]
   }

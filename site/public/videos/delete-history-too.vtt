@@ -1,0 +1,125 @@
+WEBVTT
+
+00:00:00.005 --> 00:00:01.293
+This outdoor shop keeps
+
+00:00:01.293 --> 00:00:02.805
+its products in SQL Server.
+
+00:00:02.805 --> 00:00:04.317
+Dana's about to delete two,
+
+00:00:04.617 --> 00:00:06.107
+and neither really goes away.
+
+00:00:06.624 --> 00:00:08.518
+The Winter tent never launched,
+
+00:00:08.518 --> 00:00:11.144
+and they've stopped selling the Camp stove.
+
+00:00:11.144 --> 00:00:13.282
+She deletes both through BifrostQL,
+
+00:00:13.282 --> 00:00:15.603
+a .NET library serving SQL as GraphQL.
+
+00:00:15.853 --> 00:00:17.744
+Only the Trail tent and the Headlamp
+
+00:00:17.744 --> 00:00:18.899
+are still on the list.
+
+00:00:19.867 --> 00:00:21.137
+In SQL Server,
+
+00:00:21.437 --> 00:00:24.018
+the tent's still there with a delete date.
+
+00:00:24.018 --> 00:00:25.616
+History keeps both prices:
+
+00:00:25.616 --> 00:00:28.198
+she'd planned 310, then changed it to 289.
+
+00:00:28.198 --> 00:00:30.717
+That's handy if the delete was a mistake,
+
+00:00:30.717 --> 00:00:32.254
+but the shop doesn't want
+
+00:00:32.254 --> 00:00:34.282
+dropped ideas and prices forever.
+
+00:00:36.347 --> 00:00:38.423
+So appsettings.json gets
+
+00:00:38.423 --> 00:00:40.845
+one retain rule on products:
+
+00:00:41.145 --> 00:00:43.486
+30 days after a delete, the row can go,
+
+00:00:43.486 --> 00:00:45.526
+along with its old history values.
+
+00:00:46.801 --> 00:00:49.155
+Cleanup runs at startup, then every hour.
+
+00:00:49.155 --> 00:00:50.590
+Nothing's old enough yet,
+
+00:00:50.890 --> 00:00:52.973
+so it logs zero rows purged.
+
+00:00:53.932 --> 00:00:56.021
+Instead of waiting, we backdate
+
+00:00:56.021 --> 00:00:58.244
+both deletes 31 days and restart.
+
+00:00:58.594 --> 00:01:00.552
+One row purged, one failed.
+
+00:01:00.552 --> 00:01:03.235
+For the tent, history keeps one line:
+
+00:01:03.235 --> 00:01:06.354
+that product number 4 was erased, and when,
+
+00:01:06.604 --> 00:01:08.315
+no name, no price.
+
+00:01:09.783 --> 00:01:11.136
+The Camp stove failed.
+
+00:01:11.136 --> 00:01:12.980
+Three order lines point at it,
+
+00:01:13.230 --> 00:01:15.546
+so SQL Server's foreign key refuses.
+
+00:01:15.546 --> 00:01:17.863
+Cleanup tries it again on every run,
+
+00:01:17.863 --> 00:01:19.665
+so nothing's lost or forced.
+
+00:01:19.665 --> 00:01:22.174
+It stays hidden, and orders stay whole.
+
+00:01:23.132 --> 00:01:25.934
+A note in price_notes still has both prices.
+
+00:01:25.934 --> 00:01:28.036
+A rule covers only its own table,
+
+00:01:28.286 --> 00:01:29.776
+and backups aren't touched.
+
+00:01:30.350 --> 00:01:32.096
+The Winter tent and its history
+
+00:01:32.096 --> 00:01:33.954
+values are gone. The orders stay.
+

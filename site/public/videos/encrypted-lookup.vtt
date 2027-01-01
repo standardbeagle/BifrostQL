@@ -1,0 +1,125 @@
+WEBVTT
+
+00:00:00.047 --> 00:00:02.729
+Here's a shop's customers table in SQL Server.
+
+00:00:02.729 --> 00:00:05.178
+Whoever reads the table sees three emails.
+
+00:00:05.178 --> 00:00:06.286
+Encrypt the column,
+
+00:00:06.586 --> 00:00:08.738
+and support can't look anybody up by email.
+
+00:00:09.812 --> 00:00:11.712
+First, with encryption alone,
+
+00:00:11.712 --> 00:00:14.005
+the table's emails aren't readable.
+
+00:00:14.005 --> 00:00:16.167
+Dana's search for ada@example.com
+
+00:00:16.467 --> 00:00:17.905
+is refused with an error.
+
+00:00:17.905 --> 00:00:20.494
+That address gives different bytes each time,
+
+00:00:20.494 --> 00:00:22.335
+leaving nothing SQL could match.
+
+00:00:23.696 --> 00:00:26.011
+We start again from the plain table
+
+00:00:26.011 --> 00:00:28.393
+with a lookup column, a blind index.
+
+00:00:28.393 --> 00:00:31.370
+BifrostQL serves SQL Server as a GraphQL API.
+
+00:00:31.370 --> 00:00:33.619
+This rule encrypts email and saves
+
+00:00:33.619 --> 00:00:35.868
+a keyed fingerprint in email_bidx.
+
+00:00:36.068 --> 00:00:37.923
+It lets support read the full email
+
+00:00:37.923 --> 00:00:40.043
+and masks it for the shop's other roles.
+
+00:00:41.445 --> 00:00:44.542
+Old rows stay plain text without fingerprints,
+
+00:00:44.542 --> 00:00:47.503
+so we write all three again in one mutation.
+
+00:00:47.503 --> 00:00:49.321
+Now email holds ciphertext,
+
+00:00:49.621 --> 00:00:52.447
+and email_bidx holds fingerprints.
+
+00:00:54.080 --> 00:00:56.853
+Dana looks up ada@example.com as support.
+
+00:00:56.853 --> 00:00:58.949
+BifrostQL makes the fingerprint
+
+00:00:58.949 --> 00:01:01.248
+of what she typed, looks for that,
+
+00:01:01.548 --> 00:01:04.072
+and returns Ada Park with the whole email address.
+
+00:01:05.252 --> 00:01:06.544
+Sam's in the warehouse.
+
+00:01:06.544 --> 00:01:08.453
+He can look customers up by email,
+
+00:01:08.453 --> 00:01:10.307
+so the same query finds Ada Park,
+
+00:01:10.607 --> 00:01:12.539
+but the email in his answer is masked.
+
+00:01:14.555 --> 00:01:17.414
+SQL Server kept this statement in its plan cache.
+
+00:01:17.414 --> 00:01:19.865
+It looks in email_bidx, the lookup column,
+
+00:01:20.165 --> 00:01:22.097
+and the email isn't in the SQL text.
+
+00:01:23.123 --> 00:01:24.478
+There are two costs.
+
+00:01:24.478 --> 00:01:26.714
+One, only an exact email matches,
+
+00:01:26.714 --> 00:01:28.883
+so a contains filter is refused.
+
+00:01:28.883 --> 00:01:31.661
+Two, equal emails get equal fingerprints,
+
+00:01:31.961 --> 00:01:33.549
+so whoever may filter customers
+
+00:01:33.549 --> 00:01:34.882
+by email can test a guess,
+
+00:01:34.882 --> 00:01:37.341
+and table readers see which rows share an email.
+
+00:01:38.016 --> 00:01:40.348
+Whoever reads the table sees ciphertext,
+
+00:01:40.348 --> 00:01:41.805
+and Dana still finds Ada.
+

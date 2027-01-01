@@ -1,0 +1,759 @@
+---
+title: "Undo Committed Writes with Deferred Effects"
+description: "Mark tables deferrable to capture reverse deltas in the same transaction, undo writes through GraphQL without overwriting newer edits, and hold CDC events."
+---
+
+import DemoVideo from '../../../components/DemoVideo.astro';
+
+Suppose a clerk means to cancel one open order and accidentally cancels three in a single batch request.
+
+When you mark tables `deferrable`, BifrostQL records a **change set** (the affected rows and how to reverse them) in the same database transaction, covering every deferrable table that transaction touches. A later `undo` mutation can then roll back the mistake without overwriting newer edits.
+
+Only outside effects (outbound change events) are deferred. The database writes themselves commit and become visible to readers right away, even when you hold those events. If unapproved edits must stay hidden until someone signs off, use [Maker-Checker Approval for Row Edits](/BifrostQL/guides/approval-workflows/) instead.
+
+<DemoVideo
+  scene="undo-saved"
+  title="Undo, after it was saved"
+  description="BifrostQL records how to reverse writes in the same transaction, so you can undo a mistaken request in SQL Server without overwriting newer changes."
+/>
+
+## What an undo looks like
+
+Here is what an undo returns after Sam cancels orders 1, 4, and 5 in change set 1 and Dana refunds order 4 before Sam catches the mistake:
+
+```graphql
+mutation {
+  undo(changeSetId: 1) {
+    changeSetId
+    undoneRows
+    conflictRows
+    alreadyUndone
+    conflicts { table key reason }
+  }
+}
+```
+
+```json
+{
+  "data": {
+    "undo": {
+      "changeSetId": "1",
+      "undoneRows": 2,
+      "conflictRows": 1,
+      "alreadyUndone": false,
+      "conflicts": [
+        {
+          "table": "dbo.orders",
+          "key": "{\"id\":4}",
+          "reason": "CONFLICT"
+        }
+      ]
+    }
+  }
+}
+```
+
+Orders 1 and 5 reverted to `open`, while order 4 reported a `CONFLICT` because Dana had already moved its version, so Dana's newer edit stayed. Because Sam canceled all three orders in one batch, they belong to one change set. You choose a change set to undo and can't pick single rows. Each row reverses in its own transaction, so the conflict on order 4 doesn't stop orders 1 and 5. To cancel one order again afterward, send a new update with its current `version`. The setup and walkthrough below run through this whole sequence on the `shop` database.
+
+## Set up undo on `orders`
+
+You don't need an outbox table (a table in your database that holds events until a worker sends them) or `hold-events` to undo writes. This walkthrough uses the sample `shop` database from the [Quickstart](/BifrostQL/getting-started/) (`customers`, `products`, `orders`, and `order_items`) in SQL Server. Orders 1, 4, and 5 start `open`, orders 2 and 3 start `shipped`, and every order starts at `version: 1`.
+
+The responses below come from a host with [Authentication](/BifrostQL/guides/authentication/) enabled, where Sam (`sam`) is a clerk and Dana (`dana`) is a manager. Without sign-in, every mutation and undo works the same way, and `requester` is `null`. There's no separate undo role: anyone in the change set's tenant who may run the reverse write can undo it, even if someone else made the change (see [Authorization and tenant scoping](#authorization-and-tenant-scoping)).
+
+Before turning this on for an existing table, note two changes for existing callers. First, `concurrency-token` makes `version` required on every update to `orders`, so every caller must send the version it read. Second, `updateWhere` stops working on that table while the history hook applies, so callers must use the batch mutation instead. Update existing apps before you enable these rules; see [What changes for callers writing to `orders`](#what-changes-for-callers-writing-to-orders) for both error messages.
+
+### 1. Add a concurrency token column
+
+Deferred undo relies on an **optimistic concurrency token**, a version column that advances on every write, so reversing an old change never overwrites a newer edit. BifrostQL raises `version` on every write that goes through it. Any script writing straight to the database must raise `version` too (or you can use a database-managed token such as SQL Server `rowversion`), or undo won't detect that change. Add `version` to `orders`:
+
+```sql
+ALTER TABLE dbo.orders ADD version INT NOT NULL DEFAULT 1;
+```
+
+### 2. Create the history and store tables
+
+For each changed row, BifrostQL records a **reverse delta** holding the data needed to revert that row. It builds each reverse delta from change history, so create `dbo.__history` first (see [Temporal History](/BifrostQL/concepts/temporal-history/) for PostgreSQL, MySQL, and SQLite DDLs).
+
+<details>
+<summary>SQL Server DDL for <code>dbo.__history</code></summary>
+
+```sql
+CREATE TABLE dbo.__history (
+    id               BIGINT IDENTITY(1,1) PRIMARY KEY,
+    entity           NVARCHAR(256)  NOT NULL,
+    entity_id        NVARCHAR(512)  NOT NULL,
+    op               NVARCHAR(16)   NOT NULL,
+    actor            NVARCHAR(128)  NULL,
+    changed_at       DATETIME2      NOT NULL DEFAULT SYSUTCDATETIME(),
+    before           NVARCHAR(MAX)  NULL,
+    after            NVARCHAR(MAX)  NULL,
+    changed_columns  NVARCHAR(MAX)  NULL
+);
+-- Trail lookup: one row's history, newest first.
+CREATE INDEX IX___history_entity ON dbo.__history (entity, entity_id, id DESC);
+```
+
+</details>
+
+Next, create `change_sets` and `change_set_deltas`. On the endpoint that uses undo, both store tables must exist in the database and stay published in the GraphQL model, so don't mark them `visibility: hidden`. BifrostQL looks up both tables in the published model, and if either is missing, the configuration is invalid.
+
+:::caution
+On a host with tenants, every caller can read all tenants' change sets unless you scope `change_sets` in `BifrostQL:Metadata`:
+
+```text
+dbo.change_sets { tenant-filter: tenant; policy-actions: read }
+```
+:::
+
+SQL Server (used in this walkthrough):
+
+```sql
+CREATE TABLE dbo.change_sets (
+    id                     BIGINT IDENTITY(1,1) PRIMARY KEY,
+    state                  NVARCHAR(32)  NOT NULL,
+    undo_window_expires_at DATETIME2     NOT NULL,
+    requester              NVARCHAR(256) NULL,
+    tenant                 NVARCHAR(128) NULL,
+    tables                 NVARCHAR(MAX) NOT NULL,
+    created_at             DATETIME2     NOT NULL,
+    applied_at             DATETIME2     NULL,
+    reversed_at            DATETIME2     NULL
+);
+CREATE INDEX IX_change_sets_held_expiry
+    ON dbo.change_sets (state, undo_window_expires_at, id);
+CREATE INDEX IX_change_sets_held_tenant
+    ON dbo.change_sets (state, tenant);
+
+CREATE TABLE dbo.change_set_deltas (
+    id            BIGINT IDENTITY(1,1) PRIMARY KEY,
+    change_set_id BIGINT        NOT NULL REFERENCES dbo.change_sets (id),
+    [table]       NVARCHAR(256) NOT NULL,
+    pk            NVARCHAR(MAX) NOT NULL,
+    op            NVARCHAR(16)  NOT NULL,
+    inverse_op    NVARCHAR(16)  NOT NULL,
+    before_image  NVARCHAR(MAX) NULL,
+    after_image   NVARCHAR(MAX) NULL,
+    created_at    DATETIME2     NOT NULL
+);
+CREATE INDEX IX_change_set_deltas_change_set
+    ON dbo.change_set_deltas (change_set_id, id DESC);
+-- Only where retention purges deferrable tables, see "Rows a purge erased":
+CREATE INDEX IX_change_set_deltas_table
+    ON dbo.change_set_deltas ([table]) INCLUDE (inverse_op, op, pk, created_at);
+```
+
+<details>
+<summary>PostgreSQL store tables (SQL Server users can skip this)</summary>
+
+```sql
+CREATE TABLE public.change_sets (
+    id                     BIGSERIAL   PRIMARY KEY,
+    state                  TEXT        NOT NULL,
+    undo_window_expires_at TIMESTAMPTZ NOT NULL,
+    requester              TEXT        NULL,
+    tenant                 TEXT        NULL,
+    tables                 TEXT        NOT NULL,
+    created_at             TIMESTAMPTZ NOT NULL,
+    applied_at             TIMESTAMPTZ NULL,
+    reversed_at            TIMESTAMPTZ NULL
+);
+CREATE INDEX ix_change_sets_held_expiry
+    ON public.change_sets (state, undo_window_expires_at, id);
+CREATE INDEX ix_change_sets_held_tenant
+    ON public.change_sets (state, tenant);
+
+CREATE TABLE public.change_set_deltas (
+    id            BIGSERIAL PRIMARY KEY,
+    change_set_id BIGINT    NOT NULL REFERENCES public.change_sets (id),
+    "table"       TEXT      NOT NULL,
+    pk            TEXT      NOT NULL,
+    op            TEXT      NOT NULL,
+    inverse_op    TEXT      NOT NULL,
+    before_image  TEXT      NULL,
+    after_image   TEXT      NULL,
+    created_at    TIMESTAMPTZ NOT NULL
+);
+CREATE INDEX ix_change_set_deltas_change_set
+    ON public.change_set_deltas (change_set_id, id DESC);
+-- Only where retention purges deferrable tables, see "Rows a purge erased":
+CREATE INDEX ix_change_set_deltas_table
+    ON public.change_set_deltas ("table");
+```
+
+</details>
+
+### 3. Add the metadata rules
+
+Add two strings to `BifrostQL:Metadata` in `appsettings.json` and restart the host:
+
+```json
+{
+  "BifrostQL": {
+    "Metadata": [
+      ":root { history-table: dbo.__history }",
+      "dbo.orders { deferrable: enabled; undo-window: 90d; concurrency-token: version; history: enabled }"
+    ]
+  }
+}
+```
+
+Whenever any table sets `deferrable: enabled`, BifrostQL adds the `undo` mutation to the GraphQL schema.
+
+If a metadata rule is invalid, or a required store table or column is missing, the web host process still starts. BifrostQL then serves nothing on that endpoint. Every request receives HTTP 200 with one error: `The server's BifrostQL configuration is invalid; an operator must correct it. The server log names the problem.` Check the server log for the table, key, and reason. For example, if you mistype `undo-window: 90days`, the log names `dbo.orders`, the `undo-window` key, the invalid token `90days` with the parse reason, and the accepted format (a positive integer followed by `d` for days or `h` for hours, such as `90d` or `12h`).
+
+## Undo a mistaken write
+
+Run these requests in GraphiQL (the browser query page) or against `/graphql`.
+
+### 1. Sam cancels three orders in one batch
+
+Sam sends one batch update that cancels orders 1, 4, and 5:
+
+```graphql
+mutation {
+  orders_batch(actions: [
+    { update: { id: 1, status: "canceled", version: 1 } },
+    { update: { id: 4, status: "canceled", version: 1 } },
+    { update: { id: 5, status: "canceled", version: 1 } }
+  ])
+}
+```
+
+```json
+{
+  "data": {
+    "orders_batch": 3
+  }
+}
+```
+
+Table mutations return only the affected key or row count, never the change set ID. All three updates committed in one transaction. BifrostQL recorded them under a single `change_sets` row and advanced each order to `version: 2`.
+
+### 2. Sam looks up the change set ID
+
+Query `change_sets` to find the transaction. On a fresh `shop` database, Sam's batch is the newest `held` row, so `limit: 1` returns it right away. On a busy database, ask for several rows (a higher `limit`) and compare `requester`, `created_at`, and `tables` to pick the right one. Don't undo a change set you can't identify. Without sign-in, `requester` is `null`, so leave `requester: { _eq: "sam" }` out of the filter.
+
+```graphql
+{
+  change_sets(
+    filter: { state: { _eq: "held" }, requester: { _eq: "sam" } },
+    sort: [id_desc],
+    limit: 1
+  ) {
+    data {
+      id
+      state
+      tables
+      requester
+      created_at
+      undo_window_expires_at
+    }
+  }
+}
+```
+
+```json
+{
+  "data": {
+    "change_sets": {
+      "data": [
+        {
+          "id": "1",
+          "state": "held",
+          "tables": "[\"dbo.orders\"]",
+          "requester": "sam",
+          "created_at": "2026-12-31T20:25:52.5059598",
+          "undo_window_expires_at": "2027-03-31T20:25:52.5055194"
+        }
+      ]
+    }
+  }
+}
+```
+
+`id` is a `BIGINT` column, so it comes back as a JSON string (`"1"`). In SQL Server, `DATETIME2` timestamps come back without a trailing `Z`. Keep this `id` for step 4 (here it's `1`; `changeSetId` accepts a string or a whole number).
+
+### 3. Dana refunds order 4 meanwhile
+
+Before Sam runs the undo, Dana updates order 4 to `refunded`, sending the current `version: 2`:
+
+```graphql
+mutation {
+  orders(update: { id: 4, status: "refunded", version: 2 })
+}
+```
+
+```json
+{
+  "data": {
+    "orders": 4
+  }
+}
+```
+
+Order 4 is now at `version: 3`, while orders 1 and 5 are still at `version: 2`.
+
+### 4. Sam undoes change set 1
+
+Sam runs `undo` with the `id` from step 2 (swap in yours if it differs):
+
+```graphql
+mutation {
+  undo(changeSetId: 1) {
+    changeSetId
+    undoneRows
+    conflictRows
+    alreadyUndone
+    conflicts { table key reason }
+  }
+}
+```
+
+The answer matches [What an undo looks like](#what-an-undo-looks-like): `undoneRows` is `2`, `conflictRows` is `1`, `alreadyUndone` is `false`, and `conflicts` holds one `CONFLICT` entry for order 4.
+
+### 5. Confirm the table state
+
+Read `orders` back to verify what changed:
+
+```graphql
+{
+  orders {
+    data { id status version }
+  }
+}
+```
+
+```json
+{
+  "data": {
+    "orders": {
+      "data": [
+        { "id": 1, "status": "open", "version": 3 },
+        { "id": 2, "status": "shipped", "version": 1 },
+        { "id": 3, "status": "shipped", "version": 1 },
+        { "id": 4, "status": "refunded", "version": 3 },
+        { "id": 5, "status": "open", "version": 3 }
+      ]
+    }
+  }
+}
+```
+
+Orders 1 and 5 are `open` again at `version: 3`. BifrostQL doesn't put `version` back to its old value: an undo is a new write, so BifrostQL raises the concurrency token again. Orders 2 and 3 never moved, and order 4 stayed `refunded`.
+
+### What happens right after an undo
+
+- **Re-running on a `partial` set**: Because change set `"1"` had a conflict, its state is now `partial`. Calling `undo(changeSetId: 1)` again fails with `"The deferred change set is not available for undo."` and changes nothing.
+- **Re-running on a clean `undone` set**: When every row reverses with zero conflicts, the set ends `undone`. Calling `undo` on an `undone` set returns `undoneRows: 0`, `conflictRows: 0`, and `alreadyUndone: true` without changing state.
+- **Unknown IDs**: Calling `undo` with an ID that doesn't exist fails with `"The deferred change set was not found."`
+- **Undos are recorded too**: An undo is a write on a deferrable table, so BifrostQL records a new `held` change set for each reversed row under the caller's name. Sam's undo reversed two rows and created two new `held` sets (`"3"` and `"4"`). You can undo an undo using its new ID, and the newest `held` set right after an undo is one the undo created.
+
+### What changes for callers writing to `orders`
+
+Turning on `concurrency-token` and `history` changes three write behaviors on `orders`:
+
+- **Missing `version`**: Every update must include the `version` column. Omitting it returns `"The update must include the concurrency token column 'version' (the version the row was read at)."`
+- **Stale `version`**: Sending an outdated `version` returns code `CONFLICT` with `"The concurrency token no longer matches — the row was modified or removed since it was read. Reload and retry."`
+- **No filtered updates (`updateWhere`)**: `updateWhere` is disabled while a mutation hook applies, returning `"Filtered update of 'dbo.orders' is not available while a mutation hook (approval, history, CDC) applies to this table — they need per-row semantics. Use the batch mutation instead."`
+
+## Reversal rules and concurrency
+
+Deferred effects use **apply-then-reverse**. The original write commits through the normal mutation pipeline right away, and BifrostQL writes one `change_sets` row and its `change_set_deltas` rows in the same transaction. The database always holds the real committed rows, with no separate pending-state layer for readers.
+
+Although `undo` always targets a whole change set, it isn't all-or-nothing. Each delta's inverse runs in its own transaction through the normal mutation pipeline, so some rows can revert while others report conflicts. Because each inverse travels through the normal pipeline, the same rules apply to reversals as to the original write: tenant scoping, authorization policies, soft delete, audit columns, and field encryption.
+
+### Authorization and tenant scoping
+
+Change sets are tenant-scoped. The engine loads and claims a change set only when its `tenant` matches the caller's tenant claim (named by `tenant-context-key`). A caller with no tenant claim reaches only change sets recorded without a tenant. Requesting another tenant's change set answers `"The deferred change set was not found."` and leaves its state untouched, so callers can't probe or disturb other tenants by ID.
+
+There's no separate undo role. Anyone in the change set's tenant who may run the reverse write can undo it, even if someone else made the original change. Undoing an update requires `update` permission, an insert requires `delete`, and a delete requires `insert`. Before any row changes, `undo` checks table-level write permissions under [Row and Column Authorization Policies](/BifrostQL/guides/authorization/) on every table listed in the change set. Those checks cover `policy-actions` grants for the inverse operation, column write rules and `writable-values`, the tenant claim, and the claims read by `policy-write-scope`. If any table refuses, the whole undo fails with `"The caller may not undo this deferred change set."` (`extensions.code`: `ACCESS_DENIED`) without naming a table. No inverse runs, no claim is taken, and no held event settles. The change set keeps its state, so a colleague in the same tenant without write grants can't block the owner's undo.
+
+Row-level scopes (`policy-row-scope`, `auto-filter`, and row-level `policy-write-scope`) are checked per row during replay instead of upfront. When one of those checks blocks a row, that row is listed in `conflicts` (see [Conflicts and refusals](#conflicts-and-refusals)) instead of refusing the whole undo.
+
+### Store table access
+
+Direct writes to `change_sets` or `change_set_deltas` fail with `ACCESS_DENIED` on every mutation entry point. Writing directly to `change_sets` returns `"Table 'dbo.change_sets' is an internal deferred-effects table and is not writable. Change sets and reverse deltas are written only by the deferred-effects hook, in the tracked write's transaction."`
+
+On an endpoint with a `deferrable` table, every API read of `change_set_deltas` also fails with `ACCESS_DENIED` (`"Access denied by authorization policy."`), whether through GraphQL, aggregates, joins, or protocol adapters. That refusal applies regardless of what transformers the host registers, because `change_set_deltas` holds full row images without a tenant column. Reads of `change_sets` stay open on that endpoint so callers can look up change set IDs; on a host with tenants, add the tenant filter from [step 2](#2-create-the-history-and-store-tables). BifrostQL's own capture hook and its undo, release, and review engines reach both tables with direct SQL, so these API refusals and table policies never block internal capture or replay.
+
+In versions after NuGet `0.4.1326`, `change_sets` and `change_set_deltas` are BifrostQL's own tables, so an endpoint publishes them only when at least one table in the metadata a request runs under (its profile included) is `deferrable`. Up to that version, both tables were published on every endpoint whose database holds them. A second endpoint on the same database without a `deferrable` table has neither in its schema: a query for either fails as an unknown field, and the other protocols don't list them either. To list what was undone from an admin or reporting endpoint on that database, name `change_sets` in its base metadata without a wildcard:
+
+```text
+dbo.change_sets { visibility: visible; tenant-filter: tenant; policy-actions: read }
+```
+
+That rule makes `change_sets` read-only there, and writes still fail with `ACCESS_DENIED`. You can open `change_set_deltas` the same way on such an endpoint. Be careful before doing so: because `change_set_deltas` has no tenant column and holds whole rows, anyone who can read it sees every tenant's old values. A profile can hide a table that the base metadata opened, while a profile's own `visibility: visible` doesn't open a closed table. If only a profile marks a table `deferrable`, requests without that profile need the base-metadata rule above to read `change_sets`.
+
+### How each write reverses
+
+One change set covers one mutation transaction. A batch or nested graph save (writing related rows across tables in one request) records multiple deltas under a single `change_sets` row and appends every touched table to `tables`. Within one change set, deltas replay **newest first** so a child row inserted after its parent is removed before the parent.
+
+BifrostQL gets each update's or delete's `before_image` from the change-history hook, so `deferrable` requires `history` to record both `update` and `delete` over every column (`history: enabled` qualifies). Combining `deferrable` with `history-columns` or a partial list such as `history: insert` makes configuration invalid because the undo path wouldn't have the full row to restore. For any write that leaves a row in place, BifrostQL re-reads the row after the write to store a true `after_image` with database defaults, trigger changes, and generated tokens. If an update or delete has no before-image, the write throws rather than recording a delta that can't be reversed (an insert has no before-image and needs only the `after_image`). A purge that erases its row records no delta; see [Rows a purge erased](#rows-a-purge-erased).
+
+Each inverse matches its target row only by primary key and the captured concurrency token, never by the rest of the captured columns. A hard delete is the one exception: its row is gone, so there is no token to compare.
+
+| Original write | `op` / `inverse_op` | Row matched by | Columns written | Stored image used |
+|---|---|---|---|---|
+| Insert | `insert` / `delete` | Primary key and post-insert token | None | `after_image` |
+| Update (and soft delete) | `update` / `restore` | Primary key and post-update token | Every captured column (`NULL`s included), except the concurrency token, which BifrostQL raises again as a new write | `before_image` |
+| Hard delete | `delete` / `restore` | None (the row is gone) | Every captured column except computed and `rowversion`, original primary key and `NULL`s included | `before_image` |
+
+Undoing a hard delete puts the row back under its original ID with every captured column from `before_image`. That works even when the database numbers the key column itself, including SQL Server `IDENTITY` columns and PostgreSQL `GENERATED ALWAYS AS IDENTITY` columns. Computed columns and `rowversion` columns get fresh values from the database.
+
+For encrypted columns, undo puts stored ciphertext back unchanged, encrypts any value that was stored as plain text, and recalculates the blind index. Ciphertext that no longer decrypts is refused.
+
+On SQL Server, only an undo or rejection that restores deleted rows into an `IDENTITY` table needs `ALTER` permission on that table, because BifrostQL runs `SET IDENTITY_INSERT` to put the row back under its original ID. Without `ALTER`, the undo stops with `PERMISSION_DENIED`: that deleted row isn't written, rows the same undo already reversed stay reversed, and the change set stays `undoing`. Grant `ALTER` on the table and resume the undo once its claim lease lapses (see [Failures that stop an undo and the five-minute lease](#failures-that-stop-an-undo-and-the-five-minute-lease)).
+
+Matching inserts and updates only on primary key and token means `NULL` columns in the captured row never stop an undo. Because drift is detected only through the token, direct SQL writers must advance the token as noted in [step 1](#1-add-a-concurrency-token-column).
+
+### Multiple writes to the same row
+
+If the same row is edited twice, undoing the older change set first produces a `CONFLICT` on that row because its concurrency token has already moved. Undoing the newer change set first succeeds. Because that undo is itself a write, it advances the version, so the older change set conflicts afterward too. In effect, across several writes to one row, only the newest write can be undone directly.
+
+### How the undo window behaves
+
+`undo-window` sets `undo_window_expires_at` on each change set, and what that timestamp means depends on whether the model declares a **holding outbox** (a [CDC change-event](/BifrostQL/guides/cdc-events/) `outbox-table` that includes a `state` column; see [Hold change events until release or approval](#hold-change-events-until-release-or-approval)). Without held events, `undo-window` is the deadline for calling `undo`. With `hold-events: until-window`, it sets how long outbound events stay parked before release. After release, `undo` stays available without a deadline; it writes **compensate events** (follow-up outbox events signaling subscribers to unwind earlier deliveries) only for events that already went out, and drops any event still parked instead.
+
+While an expired set is still `held`, `undo` is refused. A background release worker checks every five seconds and claims at most 100 expired `until-window` sets per pass (oldest ID first) in set-based updates, so a backlog after downtime takes several passes to drain. The worker resolves its model on each pass; if a pass fails, it logs the error and retries without stopping the host.
+
+| Configuration | What happens when `undo_window_expires_at` passes | Can `undo` run after expiry? |
+|---|---|---|
+| No holding outbox | The change set stays `held`. | No. `undo` fails with `"The deferred change set undo window has expired."` |
+| `hold-events: until-window` (or `enabled`) with a holding outbox | The release worker moves expired sets to `released` and flips their outbox rows from `pending_hold` to `pending`. | Yes, with no end date. `undo` writes `compensate` events only for events that already went out, and drops any event still parked instead. |
+| `hold-events: until-approved` with a holding outbox | Nothing happens automatically; timed expiry never releases an approval hold. | `undo` fails while the set stays `held`, while `approveDeferredChangeSet` and `rejectDeferredChangeSet` still proceed. After approval moves the set to `released`, `undo` works with no end date, writing `compensate` events only for events that already went out and dropping any event still parked. |
+
+## Conflicts and refusals
+
+Two kinds of failure happen during an undo. When a row fails one of the per-row checks below, BifrostQL rolls back that row's transaction alone, lists it in `conflicts`, and moves on to the next delta; any refused row leaves the change set in `partial` (see [What happens right after an undo](#what-happens-right-after-an-undo)). When a database failure, a missing database permission, or an unusable stored delta occurs instead, the whole undo stops and leaves the change set in `undoing` (see [Failures that stop an undo and the five-minute lease](#failures-that-stop-an-undo-and-the-five-minute-lease)).
+
+Each entry in `conflicts` names the schema-qualified `table`, a `key` string holding the row's primary key as JSON (such as `"{\"id\":4}"`), and the refusal code in `reason`. Resolve the underlying cause, such as moving referencing rows, and write the remaining change yourself.
+
+| `reason` | Why the row's inverse was refused |
+|---|---|
+| `CONFLICT` | The row changed since capture (its token moved), is gone, or is hidden by tenant, `policy-row-scope`, or `auto-filter`, since a hidden row looks gone to the write path. This code also appears when a re-inserted row collides with a unique key. |
+| `FOREIGN_KEY_VIOLATION` | Other rows still reference a row that an undone insert would delete, or a re-inserted row references a parent that is gone. |
+| `CHECK_VIOLATION` | The restored values violate a `CHECK` constraint. |
+| `EXCLUSION_VIOLATION` | The restored row overlaps another under a PostgreSQL exclusion constraint. |
+| `VALIDATION_FAILED` | A database trigger refused the inverse with a code listed in `db-error-passthrough`, or a state transition was refused for that row. |
+| `ACCESS_DENIED` | The caller can see the row and write the table, yet `policy-write-scope` forbids writing that row. This code also appears when the inverse writes a `policy-self-deny` field on the caller's own row. Missing table-level permission refuses the whole undo upfront instead (see [Authorization and tenant scoping](#authorization-and-tenant-scoping)). |
+| `INVALID_VALUE` | A captured value no longer reads as its column's type, or the concurrency token is missing or unusable. |
+| `ERASED` | A retention purge erased the row, so there is nothing to restore it from (see [Rows a purge erased](#rows-a-purge-erased)). |
+| A model-declared code | The row closed under [`policy-write-when`](/BifrostQL/guides/authorization/#close-a-row-to-further-writes), or a trigger refused it with a [`db-refusal`](/BifrostQL/guides/mutations/#answering-a-triggers-refusal-with-a-code) prefix. |
+
+### Protecting children when undoing an insert
+
+Undoing an insert deletes the row. If child rows were added afterward and the foreign key has `ON DELETE CASCADE` or `ON DELETE SET NULL`, the database would wipe or unlink those children while the parent's concurrency token never changed.
+
+Before deleting an inserted row, undo checks every table in the model with a foreign key pointing to it. That check covers database constraints and declared app-schema keys, never name-based relationships. It sees all rows regardless of tenant or policy. If any row still references the parent, undo leaves the parent in place as a `FOREIGN_KEY_VIOLATION` conflict. For example, if Sam inserts order 6 and Dana adds an `order_items` row for it, undoing Sam's insert returns:
+
+```json
+{
+  "data": {
+    "undo": {
+      "changeSetId": "5",
+      "undoneRows": 0,
+      "conflictRows": 1,
+      "alreadyUndone": false,
+      "conflicts": [
+        {
+          "table": "dbo.orders",
+          "key": "{\"id\":6}",
+          "reason": "FOREIGN_KEY_VIOLATION"
+        }
+      ]
+    }
+  }
+}
+```
+
+Child rows inserted in the same change set replay before their parent (see [How each write reverses](#how-each-write-reverses)), so they don't block the parent as long as their own reversals went through. If a child's reversal was refused, the parent is refused with `FOREIGN_KEY_VIOLATION` as well. The check runs immediately before the delete, so a referencing row inserted in the instant between them is not seen.
+
+### Failures that stop an undo and the five-minute lease
+
+A failure that isn't about a single row stops the undo instead of counting as a conflict. That covers `CONNECTION_FAILED`, `STATEMENT_TIMEOUT`, `DATABASE_ERROR`, `PERMISSION_DENIED`, and an unusable stored delta. A trigger whose refusal code isn't listed in `db-error-passthrough` counts as `DATABASE_ERROR` and halts the undo; add its code to `db-error-passthrough` to record it as a row conflict instead. When an undo stops this way, `undo` returns the error and leaves the change set in `undoing`.
+
+Don't confuse `ACCESS_DENIED` with `PERMISSION_DENIED`. Upfront `ACCESS_DENIED` comes from BifrostQL's own authorization check and refuses the whole request before any row changes or any claim is taken (per-row `ACCESS_DENIED` from `policy-write-scope` or `policy-self-deny` is listed in `conflicts` for that row alone). `PERMISSION_DENIED` comes from the database itself partway through the undo, so the failing row isn't written, rows already reversed stay reversed, and the change set stays `undoing`.
+
+To start an undo, the runner takes a **claim** (a short-lived lock that moves the set to `undoing` and stamps `reversed_at`), renewing that timestamp before each delta and before writing the final state. Only one request can hold a live claim: a second request fails with `CONFLICT` (`"The deferred change set undo is already in progress."`). If a stalled runner wakes up after another caller took over its claim, it stops with that same error instead of writing the final state.
+
+Once the claim timestamp is older than five minutes, the lease has lapsed. Calling `undo` again then resumes the set. On resume, the engine probes each delta, skips rows that are already reversed, reports refused rows again, and finishes the rest. Once the undo settles, `reversed_at` records the finish time.
+
+## Rows a purge erased
+
+A retention purge that removes a row for good (`retain`, or `ttl` on a table without `soft-delete`) erases that row from the undo store as well. In the transaction that deletes the row:
+
+- BifrostQL records no change set and no delta, so the purge itself can't be undone.
+- Every older delta for that row loses its `before_image` and `after_image`, and its `inverse_op` changes to `erased`. Its table, primary key, and `op` stay.
+- On a table with `hold-events`, the purge's own `delete` event isn't held. It still waits behind earlier held events for the same row.
+
+If the purge rolls back, all of those changes roll back with it. A `ttl` rule that soft-deletes the row erases nothing: BifrostQL records it like any other write, so it can still be undone.
+
+`undo` and `rejectDeferredChangeSet` skip an erased row, report it in `conflicts` with the reason `ERASED`, and reverse the other rows in the set, leaving the set `partial`. That still holds if the primary key has been reused: the new row is left alone. The caller still needs the grants to write the erased row's table and columns. BifrostQL doesn't check `writable-values` for an erased row because its values are gone.
+
+In versions after NuGet `0.4.1326`, rows that the database removes alongside the purged row through `ON DELETE CASCADE` [are erased in the same way](/BifrostQL/guides/retention/#rows-removed-by-a-cascade).
+
+The primary key stays in the delta, just as it stays in the history table's `erase` entry. Don't use a personal value, such as an email address, as the primary key of a table whose rows must be erased.
+
+Each purged row reads the keys of its table's deltas. Add the `table` index from [step 2](#2-create-the-history-and-store-tables) to keep that lookup scoped to one table's deltas.
+
+### Clear the store by the history
+
+`bifrost undo-scrub` brings the undo store in line with the history tables: it reads each table's `erase` entries and clears the deltas written before them. Run it once after an upgrade, and again whenever you restore the undo store from a backup:
+
+```bash
+bifrost undo-scrub --config bifrostql.json
+```
+
+The config file must include the server's metadata rules because those rules name the history tables. After an upgrade, run `bifrost undo-scrub` once every server is on the new version. You can also run it again at any time, such as on a schedule. A primary key reused after an erasure keeps the deltas of its new row. From .NET, call `DeferredErasedRows.ClearRecordedErasuresAsync`.
+
+In versions after NuGet `0.4.1326`, `bifrost undo-scrub` also clears rows removed alongside an erased row through `ON DELETE CASCADE`, level by level. It finds those rows from the undo store itself: the row's last image before the erasure references the erased row's primary key, and the row is gone. It can't find a cascaded row when:
+
+- Its deltas don't hold the foreign key, or the key references columns other than the primary key.
+- A table between the two isn't `deferrable`, so nothing records the link.
+- The parent's history has no `erase` entry because the parent's table keeps no history.
+- A trigger deleted the row.
+
+`bifrost undo-scrub` changes the undo store only. Any history entries for those cascaded rows stay as they are.
+
+`bifrost undo-scrub` doesn't find a row whose erasure left no `erase` entry, which happens with a custom history writer that records none. It also doesn't remove a row that an undo already put back in its table. That restored row comes back with its old `ttl` or `soft-delete` date, so the next retention pass erases it again along with its deltas. Don't delete it with an ordinary mutation, because that records its values once more.
+
+### What the outbox keeps
+
+An erasure doesn't change the CDC outbox. The payloads of the row's earlier events stay in the outbox, and so do the `compensate` events written by an undo, which copy those payloads. Delete old outbox rows on your own schedule if they carry personal data, and keep in mind that consumers hold their own copies.
+
+## Hold change events until release or approval
+
+If a deferrable table also emits [CDC change events](/BifrostQL/guides/cdc-events/) through an outbox, you can park those events while the undo window is open or until a reviewer approves the change set. As with undo-only tables, the database write is live right away. Approval releases the parked outbox events, while rejection suppresses them and runs a compensating undo.
+
+### 1. Add the hold columns to the outbox table
+
+Add two nullable columns (`state` and `change_set_id`) and an index to your outbox table, in addition to the nine standard outbox columns. If a table sets `hold-events` on an outbox missing either column, BifrostQL treats the endpoint configuration as invalid and logs the missing column.
+
+```sql
+-- SQL Server
+ALTER TABLE dbo.__outbox ADD
+    state         NVARCHAR(32) NULL,
+    change_set_id BIGINT       NULL;
+CREATE INDEX IX___outbox_change_set
+    ON dbo.__outbox (change_set_id, state);
+
+-- PostgreSQL
+ALTER TABLE public.__outbox
+    ADD COLUMN state         TEXT   NULL,
+    ADD COLUMN change_set_id BIGINT NULL;
+CREATE INDEX ix___outbox_change_set
+    ON public.__outbox (change_set_id, state);
+```
+
+### 2. Configure timed or approval holds
+
+Declare `outbox-table` alongside `history-table` on `:root`, enable `emit-events`, and add `hold-events` to the table. Put `:root` in one string and `dbo.orders` in the next inside `BifrostQL:Metadata` in `appsettings.json`. Choose one of the two modes below.
+
+**Timed release (`until-window`)** parks events until the undo window closes (`enabled` means the same thing). Keep `undo-window` short here, such as `1h`, because subscribers hear nothing for a change set until that window passes:
+
+```text
+:root {
+  history-table: dbo.__history;
+  outbox-table: dbo.__outbox;
+}
+
+dbo.orders {
+  deferrable: enabled;
+  undo-window: 1h;
+  hold-events: until-window;
+  concurrency-token: version;
+  history: enabled;
+  emit-events: insert,update,delete;
+}
+```
+
+**Approval hold (`until-approved`)** parks events until a reviewer approves them. Keep `:root` and the rest of `dbo.orders` the same, and replace the `hold-events` line with these lines (`self-approve: false` is optional for separation of duties):
+
+```text
+hold-events: until-approved;
+approver-role: manager;
+self-approve: false;
+```
+
+### How held events release and stay ordered
+
+A table with `hold-events` writes outbox rows with `state: pending_hold`. The CDC dispatcher picks up only rows in `pending` or with a `NULL` state, so held events stay invisible to subscribers until the change set settles.
+
+A held event keeps its row's place in line. Until its change set is released or undone, the dispatcher holds back every later event for the same row (same `aggregate` and primary key), just as it holds back a key after a failed delivery. On release, the row's events dispatch in `id` order, held event first. On undo, the held rows are discarded and stop blocking.
+
+- **Timed release**: The background release worker flips expired `until-window` change sets to `released` and moves their outbox rows to `pending` (see [How the undo window behaves](#how-the-undo-window-behaves) for its cadence and batch limit).
+- **Approved release**: Calling `approveDeferredChangeSet` releases one change set through the same path.
+- **Suppression and compensation on undo**: Undoing a `held` change set moves its undispatched outbox rows to `suppressed`. When you undo a `released` change set whose events already went out, those events can't be recalled, so the engine inserts at most one `compensate` event per dispatched row in the same transaction to signal subscribers to unwind what they did.
+
+### Review queue for approval holds
+
+When any table sets `hold-events: until-approved`, BifrostQL adds `deferredReviewQueue`, `approveDeferredChangeSet`, and `rejectDeferredChangeSet` to the schema. The `@standardbeagle/edit-db` data editor ([Embeddable Data Editor](/BifrostQL/guides/embedded-editor/)) doesn't expose undo or review controls, so call these GraphQL fields directly.
+
+Dana queries `deferredReviewQueue` to list held change sets awaiting review:
+
+```graphql
+query {
+  deferredReviewQueue { changeSetId requester tenant tables createdAt }
+}
+```
+
+```json
+{
+  "data": {
+    "deferredReviewQueue": [
+      {
+        "changeSetId": "42",
+        "requester": "sam",
+        "tenant": null,
+        "tables": ["dbo.orders"],
+        "createdAt": "2026-12-31T20:25:52Z"
+      }
+    ]
+  }
+}
+```
+
+Unlike `created_at` on `change_sets` in SQL Server, `createdAt` here is always UTC with a trailing `Z`.
+
+From there, Dana chooses one of two actions on change set `42`:
+
+**Approve** change set `42` to release its parked outbox events:
+
+```graphql
+mutation {
+  approveDeferredChangeSet(changeSetId: 42)
+}
+```
+
+```json
+{
+  "data": {
+    "approveDeferredChangeSet": true
+  }
+}
+```
+
+**Or reject** change set `42` to suppress its parked events and run a compensating undo:
+
+```graphql
+mutation {
+  rejectDeferredChangeSet(changeSetId: 42) {
+    changeSetId
+    undoneRows
+    conflictRows
+    alreadyUndone
+    conflicts { table key reason }
+  }
+}
+```
+
+```json
+{
+  "data": {
+    "rejectDeferredChangeSet": {
+      "changeSetId": "42",
+      "undoneRows": 1,
+      "conflictRows": 0,
+      "alreadyUndone": false,
+      "conflicts": []
+    }
+  }
+}
+```
+
+Queue entries are tenant-scoped. A reviewer with no tenant claim sees change sets recorded without a tenant, which covers every change set on a host without tenants. Each item requires `read` permission on every affected table. Entries where configuration or policy evaluation fails are omitted and logged as a warning with the change set ID.
+
+A change set waits for review whenever at least one of its tables sets `hold-events: until-approved`. Timed release leaves that set alone even if another table in the same set uses `until-window`. Seeing the set in the queue, approving it, or rejecting it requires `read` permission on every table in the set. Both `approveDeferredChangeSet` and `rejectDeferredChangeSet` also require `update` permission and the `approver-role` grant on every `until-approved` table in the set, while the other tables require no approver. The requester can approve or reject the set only when every `until-approved` table in it allows `self-approve`. BifrostQL checks that by comparing the reviewer's `user_id` against `change_sets.requester`.
+
+When the caller isn't allowed to review, or when the change set is missing, belongs to another tenant, or is no longer `held`, `approveDeferredChangeSet` returns `false` and `rejectDeferredChangeSet` returns `null`. Because `rejectDeferredChangeSet` also runs the reverse writes, the reviewer needs permission for those inverses on every table the rejection restores; without it, the mutation fails with `ACCESS_DENIED` and nothing changes.
+
+Because `until-approved` only holds outbound events on a live write, rejection runs a compensating undo that can encounter concurrency drift or end `partial`. By contrast, [Maker-Checker Approval for Row Edits](/BifrostQL/guides/approval-workflows/) stages proposed writes outside the live tables until an approver accepts them, and rejecting a proposal in maker-checker approval discards that staged data instead of undoing a committed write.
+
+## Reference
+
+### Store table formats
+
+The DDL in [step 2](#2-create-the-history-and-store-tables) creates `change_sets` and `change_set_deltas`. In `change_sets`, `tables` stores a JSON array of the `schema.name` values touched, and `requester` stores the writer's **policy subject** (their `user_id` from [Authentication](/BifrostQL/guides/authentication/)), which `self-approve: false` compares against the reviewer. In `change_set_deltas`, `pk`, `before_image`, and `after_image` store JSON so composite keys and full inverse images stay representable.
+
+### Metadata keys
+
+For `hold-events`, `enabled` is accepted and behaves identically to `until-window`, even though the validation log message names only `until-window` and `until-approved`.
+
+| Key | Required | Valid values | Default | Effect |
+|---|---|---|---|---|
+| `deferrable` | To opt in | `enabled` | Off | BifrostQL captures change sets and reverse deltas for the table and emits `undo`. |
+| `undo-window` | Yes (with `deferrable`) | Positive integer plus `d` (days) or `h` (hours), e.g. `90d`, `12h` | None | BifrostQL sets `undo_window_expires_at` on each change set: the undo deadline without held events, or the hold duration with `until-window` (see [How the undo window behaves](#how-the-undo-window-behaves)). |
+| `hold-events` | No | `enabled`, `until-window`, `until-approved` | None (events dispatch immediately) | `enabled` and `until-window` park CDC events until `undo_window_expires_at`; `until-approved` parks them until approved or rejected. |
+| `concurrency-token` | Yes (with `deferrable`) | Existing version column name | None | The version check prevents an undo from overwriting a newer write. |
+| `history` | Yes (with `deferrable`) | `enabled`, or an operation list including both `update` and `delete` | None | The history hook captures the full-row before-image used to build reverse deltas (see [How each write reverses](#how-each-write-reverses)). |
+| `approver-role` | Yes (with `hold-events: until-approved`) | Role or permission grant name | None | Reviewers need this grant to call `approveDeferredChangeSet` or `rejectDeferredChangeSet`. |
+| `self-approve` | No | `true`, `yes`, `on`, `1`, `enabled` or `false`, `no`, `off`, `0`, `disabled` | `true` | Setting this to `false` refuses approval or rejection when the reviewer's `user_id` equals `change_sets.requester`. |
+
+When one of these keys has an invalid value or appears where it doesn't apply, BifrostQL treats the endpoint configuration as invalid and logs the problem:
+
+| Key | Validation log message or rule |
+|---|---|
+| `deferrable` | `'deferrable' on '<schema>.<table>' must be 'enabled'.` |
+| `undo-window` | BifrostQL logs `'undo-window' on '<schema>.<table>' has an invalid duration '<token>'`, followed by the parse reason and `Use a positive integer followed by 'd' (days) or 'h' (hours), e.g. '90d' or '12h'.` |
+| `hold-events` | `'hold-events' on '<schema>.<table>' must be 'until-window' or 'until-approved' when present.` |
+| `concurrency-token` | `requires 'concurrency-token' so a reversal cannot overwrite a newer change` |
+| `history` | `requires 'history' to record update and delete (configured: '<value>'); ...` (and with `history-columns`: `cannot combine with 'history-columns'; ...`) |
+| `approver-role` | `'hold-events: until-approved' on '<schema>.<table>' requires an 'approver-role': without one no reviewer can approve or reject the held change.` Setting `approver-role` on a table that has neither `approval: enabled` nor `hold-events: until-approved` also makes configuration invalid. |
+| `self-approve` | An unreadable value makes configuration invalid, including on a table with only `hold-events: until-approved`; the log names the table, key, value, and accepted values. Setting `self-approve` on a table that has neither `approval: enabled` nor `hold-events: until-approved` also makes configuration invalid. |
+
+### Change set states
+
+| State | Meaning | Valid transitions |
+|---|---|---|
+| `held` | The change set committed inside the mutation transaction and hasn't been released, undone, or claimed (see [How the undo window behaves](#how-the-undo-window-behaves) for expiry rules). | `held -> undoing` (by `undo` before `undo_window_expires_at`, or by `rejectDeferredChangeSet` at any time); `held -> released` (by timed release after `undo_window_expires_at` for `until-window` holds, or by `approveDeferredChangeSet`). |
+| `released` | Parked CDC events moved to `pending` and `applied_at` was stamped. | `released -> undoing` (by `undo`; writes `compensate` events only for events that already went out and drops any still parked, see [How the undo window behaves](#how-the-undo-window-behaves)). |
+| `undoing` | An undo runner holds the claim lease in `reversed_at` and is replaying inverses; a halted undo stays `undoing` until resumed after the lease lapses (see [Failures that stop an undo and the five-minute lease](#failures-that-stop-an-undo-and-the-five-minute-lease)). | `undoing -> undone` (when `conflictRows == 0`); `undoing -> partial` (when `conflictRows > 0`). |
+| `undone` | Terminal state where every delta reversed cleanly. | None (see [What happens right after an undo](#what-happens-right-after-an-undo) for reruns). |
+| `partial` | Terminal state where at least one row was left in place (see [Conflicts and refusals](#conflicts-and-refusals)). | None (see [What happens right after an undo](#what-happens-right-after-an-undo) for reruns). |
+
+### GraphQL fields and error matrix
+
+| Field | Kind | Arguments | Return type | Emitted when |
+|---|---|---|---|---|
+| `undo` | Mutation | `changeSetId: ID!` | `DeferredUndoResult!` | Any table sets `deferrable: enabled` |
+| `deferredReviewQueue` | Query | None | `[DeferredReviewItem!]!` | Any table sets `hold-events: until-approved` |
+| `approveDeferredChangeSet` | Mutation | `changeSetId: ID!` | `Boolean!` | Any table sets `hold-events: until-approved` |
+| `rejectDeferredChangeSet` | Mutation | `changeSetId: ID!` | `DeferredUndoResult` | Any table sets `hold-events: until-approved` |
+
+```graphql
+type DeferredUndoResult {
+  changeSetId: ID!
+  undoneRows: Int!
+  conflictRows: Int!          # the length of conflicts
+  alreadyUndone: Boolean!
+  conflicts: [DeferredUndoConflict!]!
+}
+
+type DeferredUndoConflict {
+  table: String!              # schema-qualified, as the change set recorded it
+  key: String!                # string holding the primary key as JSON, e.g. "{\"id\":4}"
+  reason: String!             # the error code that refused the row's inverse
+}
+```
+
+| Condition | `undo` | `approveDeferredChangeSet` | `rejectDeferredChangeSet` |
+|---|---|---|---|
+| Not found or wrong tenant | Error `"The deferred change set was not found."` (default code `BIFROST_EXECUTION_ERROR`) | `false` | `null` |
+| Undo already in progress | Error `"The deferred change set undo is already in progress."` (`extensions.code`: `CONFLICT`) | `false` | `null` |
+| Undo window expired (`held`) | Error `"The deferred change set undo window has expired."` (default code `BIFROST_EXECUTION_ERROR`) | Proceeds | Proceeds |
+| State is `partial` or claim raced | Error `"The deferred change set is not available for undo."` (default code `BIFROST_EXECUTION_ERROR`) | `false` | `null` |
+| Missing review grant or `self-approve: false` | Not checked | `false` | `null` |
+| Missing inverse write permission | Error `"The caller may not undo this deferred change set."` (`extensions.code`: `ACCESS_DENIED`); state and held events unchanged | Not checked | Same error as `undo` |
+
+- **Races during `rejectDeferredChangeSet` (already in progress)**: When the set is already `undoing`, `rejectDeferredChangeSet` returns `null`. If another undo starts after `rejectDeferredChangeSet` passes its review checks, it returns the same `CONFLICT` error as `undo`.
+- **Races during `rejectDeferredChangeSet` (claim lost)**: When the set is already `partial`, `rejectDeferredChangeSet` returns `null`. If another caller claims the set after authorization, it returns the same `"The deferred change set is not available for undo."` error as `undo`.
+- **What `approveDeferredChangeSet` checks**: Approval checks `read` on every table in the set, and checks `update`, `approver-role`, and `self-approve: false` on its `until-approved` tables. Because approval writes no row, it doesn't check inverse `policy-actions` grants, column write rules, `writable-values`, the write tenant claim, or `policy-write-scope`.
+
+## Related
+
+- [Emitting Change Events from Tables](/BifrostQL/guides/cdc-events/): The CDC guide shows how to create the outbox table that `hold-events` parks events in.
+- [GraphQL Insert, Update, Upsert, Delete](/BifrostQL/guides/mutations/#optimistic-concurrency): The mutations guide covers the `concurrency-token` column that deferred undo requires.
+- [Recording Row Change History](/BifrostQL/guides/change-history/): The history guide explains the before-image trail that delta capture reads.
+- [Maker-Checker Approval for Row Edits](/BifrostQL/guides/approval-workflows/): Use maker-checker approval when unapproved writes must stay hidden from reads.
+- [Row and Column Authorization Policies](/BifrostQL/guides/authorization/): The authorization guide covers the `policy-actions` grants checked on review and undo.

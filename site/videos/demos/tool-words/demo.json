@@ -1,0 +1,74 @@
+{
+  "name": "tool-words",
+  "posterAt": 55,
+  "setup": {
+    "upstream": "./upstream.mjs",
+    "waitFor": "http://127.0.0.1:5477/",
+    "upstreamReadyMs": 240000
+  },
+  "segments": [
+    {
+      "id": "film",
+      "type": "browser",
+      "raw": true,
+      "contentFrame": "app",
+      "url": "http://127.0.0.1:5477/",
+      "script": "./segments/film.mjs",
+      "endAt": "mark:tagline-0.7"
+    },
+    {
+      "id": "card-outro",
+      "title": "Tools in your own words",
+      "sub": "BifrostQL is a .NET library that serves your SQL database to AI assistants as named MCP tools defined in JSON.",
+      "cta": {
+        "cmd": "dotnet add package BifrostQL.Mcp"
+      }
+    }
+  ],
+  "narration": {
+    "segments": [
+      {
+        "id": "n1",
+        "text": "A customer's on the phone. Wes asks Claude Code which orders they're still waiting for. BifrostQL's general tools connect it to the shop's SQL database. <#0.2#> No table says \"waiting,\" so it works that out."
+      },
+      {
+        "id": "n2",
+        "text": "It reads the tables, then the rows, and decides for itself waiting means an open order. That's right this time: orders 1 and 4. <#0.2#> But the shop never said so. Another time it might count shipped orders that haven't arrived."
+      },
+      {
+        "id": "n3",
+        "text": "On the shop's server, you write that question once as an MCP tool. BifrostQL is the .NET library running there, and it reads this JSON file. The tool has a name, a description in the shop's own words, and one input, the customer's number."
+      },
+      {
+        "id": "n4",
+        "text": "Down here, start at that customer, go to orders, keep the ones whose status is open, and return these two columns. <#0.2#> Now the file says what \"waiting\" means."
+      },
+      {
+        "id": "n5",
+        "text": "Misspell a column, \"staus\" for \"status,\" and the host doesn't start. <#0.2#> Its log names the tool and the column.",
+        "minimax": {
+          "emotion": "calm"
+        }
+      },
+      {
+        "id": "n6",
+        "text": "With the file fixed, Wes asks again. Claude Code picks the shop's own tool, <#0.2#> and one call brings back the orders by the shop's meaning of \"waiting.\"",
+        "minimax": {
+          "emotion": "happy"
+        }
+      },
+      {
+        "id": "n7",
+        "text": "There's the answer: <#0.15#> orders 4 and 1, the same two as before. Wes can tell the customer.",
+        "minimax": {
+          "emotion": "happy"
+        }
+      },
+      {
+        "id": "n8",
+        "at": "card-outro+0.35",
+        "text": "Now \"waiting\" has one meaning, because the shop wrote it down."
+      }
+    ]
+  }
+}

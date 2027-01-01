@@ -37,10 +37,44 @@ namespace BifrostQL.Core.AppMetadata
             var workflows = await _source.LoadWorkflowsAsync();
             return new AppMetadataModel
             {
-                Entities = new Dictionary<string, EntityMetadata>(
-                    entities, StringComparer.OrdinalIgnoreCase),
+                Entities = entities.Where(kv => kv.Value is not null).ToDictionary(
+                    kv => kv.Key, kv => WithoutNulls(kv.Value), StringComparer.OrdinalIgnoreCase),
                 Workflows = workflows,
             };
         }
+
+        /// <summary>
+        /// The entry with every list, map and item that is declared present but was <c>null</c> in
+        /// the JSON (<c>"fields": null</c>) read as absent, so one such entry cannot fail a reader
+        /// of the whole overlay.
+        /// </summary>
+        private static EntityMetadata WithoutNulls(EntityMetadata entity) => entity with
+        {
+            DisplayFields = Present(entity.DisplayFields),
+            Fields = Present(entity.Fields),
+            Grid = entity.Grid is null ? null : entity.Grid with
+            {
+                DefaultColumns = Present(entity.Grid.DefaultColumns),
+                DefaultFilters = Present(entity.Grid.DefaultFilters),
+                DefaultSort = Present(entity.Grid.DefaultSort),
+                BulkActions = Present(entity.Grid.BulkActions),
+                SavedViews = Present(entity.Grid.SavedViews).ToDictionary(kv => kv.Key, kv => kv.Value with
+                {
+                    Columns = Present(kv.Value.Columns),
+                    Filters = Present(kv.Value.Filters),
+                    Sort = Present(kv.Value.Sort),
+                }),
+            },
+            Relationships = Present(entity.Relationships).ToDictionary(kv => kv.Key, kv => kv.Value with
+            {
+                DisplayColumns = Present(kv.Value.DisplayColumns),
+            }),
+        };
+
+        private static IReadOnlyList<string> Present(IReadOnlyList<string>? items)
+            => items?.Where(item => item is not null).ToList() ?? [];
+
+        private static IReadOnlyDictionary<string, T> Present<T>(IReadOnlyDictionary<string, T>? items) where T : class
+            => items?.Where(kv => kv.Value is not null).ToDictionary(kv => kv.Key, kv => kv.Value) ?? [];
     }
 }

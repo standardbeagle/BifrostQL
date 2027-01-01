@@ -1,0 +1,7 @@
+[{
+  "AllowedOrigins": ["https://shop.example"],
+  "AllowedMethods": ["PUT", "GET"],
+  "AllowedHeaders": [
+    "Content-Type", "If-None-Match"
+  ]
+}]

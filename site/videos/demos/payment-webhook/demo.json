@@ -1,0 +1,99 @@
+{
+  "name": "payment-webhook",
+  "posterAt": 62,
+  "setup": {
+    "upstream": "./upstream.mjs",
+    "waitFor": "http://127.0.0.1:5581/",
+    "upstreamReadyMs": 180000
+  },
+  "segments": [
+    {
+      "id": "film",
+      "type": "browser",
+      "raw": true,
+      "contentFrame": "app",
+      "url": "http://127.0.0.1:5581/",
+      "script": "./segments/film.mjs",
+      "keep": [
+        [
+          "mark:open",
+          "end"
+        ]
+      ],
+      "endAt": "mark:tagline-0.7"
+    },
+    {
+      "id": "card-outro",
+      "title": "Try BifrostQL hooks on PostgreSQL",
+      "sub": "BifrostQL is a .NET library that serves your SQL database as a GraphQL API, checks webhook signatures, and stores events in a PostgreSQL inbox table.",
+      "cta": {
+        "cmd": "dotnet add package BifrostQL.Server && dotnet add package BifrostQL.Ngsql"
+      },
+      "dur": 2.7
+    }
+  ],
+  "narration": {
+    "segments": [
+      {
+        "id": "n1",
+        "text": "Ada Park paid 313 dollars for order 1, yet it's still open. <#0.2#> How does the shop find out?"
+      },
+      {
+        "id": "n2",
+        "text": "Usually you build an endpoint, check signatures, track which events you've seen, and save any that fail."
+      },
+      {
+        "id": "n3",
+        "text": "BifrostQL is a .NET library that serves your SQL database as a GraphQL API. One route in settings is the endpoint, checks the signature, and takes the event's I.D. In Postgres, the shop's own inbox table refuses repeats with its unique key. <#0.15#> There's no webhook code in the host."
+      },
+      {
+        "id": "n4",
+        "text": "BifrostQL writes the inbox row. In that transaction, the shop's trigger updates the order and records the payment. When recording fails, the shop's SQL saves the error on that row."
+      },
+      {
+        "id": "n5",
+        "text": "We don't have the provider here, so a local stand-in script signs the event the same way. <#0.2#> BifrostQL answers 200."
+      },
+      {
+        "id": "n6",
+        "text": "The event's in webhook_inbox. With this rule, nobody can read the stored events over GraphQL. <#0.15#> There's one payment of 313 dollars, and order 1 reads paid.",
+        "minimax": {
+          "emotion": "happy"
+        }
+      },
+      {
+        "id": "n7",
+        "text": "Providers retry when unsure. On the same event I.D., BifrostQL says it's a duplicate, <#0.2#> and there's still one payment."
+      },
+      {
+        "id": "n8",
+        "text": "That retry used the right secret. This forgery didn't. <#0.15#> BifrostQL answers 401, stores nothing, and order 4 stays open.",
+        "minimax": {
+          "emotion": "calm"
+        }
+      },
+      {
+        "id": "n9",
+        "text": "An event arrives before order 6 exists. <#0.15#> That still gets 200. It means received, and retrying wouldn't help. The row stays, saying \"There is no order 6.\"",
+        "minimax": {
+          "emotion": "calm"
+        }
+      },
+      {
+        "id": "n10",
+        "text": "A retry comes back duplicate, and the row stays as it is."
+      },
+      {
+        "id": "n10b",
+        "text": "Once the order exists, someone or a scheduled job has to rerun the shop's function. We run it by hand. The error clears, <#0.15#> and order 6 is paid.",
+        "minimax": {
+          "emotion": "happy"
+        }
+      },
+      {
+        "id": "n11",
+        "text": "That's how the shop finds out. Orders 1 and 6 read paid."
+      }
+    ]
+  }
+}

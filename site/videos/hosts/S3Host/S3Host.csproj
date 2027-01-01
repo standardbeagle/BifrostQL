@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <!-- The s3-upload film's host: BifrostHost's shape plus the S3 storage
+       provider and UseBifrostSpa, which serves wwwroot/index.html, the shop's
+       product page. BifrostQL.Aws is referenced from this repo because it is
+       not on NuGet. The stage writes appsettings.json per take; the store's
+       keys and the bearer signing key reach the host only as environment
+       variables. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../../../src/BifrostQL.Server/BifrostQL.Server.csproj" />
+    <ProjectReference Include="../../../../src/data/BifrostQL.SqlServer/BifrostQL.SqlServer.csproj" />
+    <ProjectReference Include="../../../../src/BifrostQL.Aws/BifrostQL.Aws.csproj" />
+  </ItemGroup>
+
+</Project>

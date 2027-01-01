@@ -260,6 +260,9 @@ apply each breaking or behaviour-change step on the way.
 
 ### Fixed
 
+- **A GraphQL request over the server's body limit answers `413`.** It answered `400` "could not be parsed", so an inline file upload that was too big looked malformed. The body now says the request body is too large.
+- **An upload the store refuses says so.** `_fileUpload` answered a generic error when the bucket was missing or the store was down; it now answers `FILE_STORAGE_FAILED`, as `insertWithFiles` does, and writes nothing. `insertWithFiles` on a column with no bucket answers the same code.
+- **Startup warns about file storage that cannot work.** A `file` column with no bucket, or one whose storage names a provider that is not registered, loaded in silence and failed on the first upload. Each is now a warning that names the column and the fix. The endpoint still starts, since the rest of it works.
 - **PostgreSQL: a `char(n)` value read from a row finds that row again.** A key or filter value on a `character` column is
   compared in the column's type, so the padding PostgreSQL adds to a shorter value no longer matters.
 

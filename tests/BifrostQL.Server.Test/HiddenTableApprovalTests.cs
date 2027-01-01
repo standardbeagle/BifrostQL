@@ -24,7 +24,7 @@ namespace BifrostQL.Server.Test;
 /// A <c>ttl</c> purge of a hidden table that requires approval queues its deletes like any other. Its
 /// approver decides them over HTTP, and nobody else learns that the table is there.
 /// </summary>
-public sealed class HiddenTableApprovalTests : IAsyncLifetime
+public sealed class HiddenTableApprovalTests : IAsyncDisposable
 {
     // The row expires only for the engine under test: the host's own purge loop runs on the real clock.
     private static readonly DateTime Now = new(2200, 1, 1, 0, 0, 0, DateTimeKind.Utc);
@@ -35,7 +35,8 @@ public sealed class HiddenTableApprovalTests : IAsyncLifetime
     private IHost _host = null!;
     private HttpClient _client = null!;
 
-    public async ValueTask InitializeAsync()
+    /// <param name="exposedGate">Whether an exposed table requires approval too; the schema had both fields only then.</param>
+    private async Task StartAsync(bool exposedGate)
     {
         _dbPath = Path.Combine(Path.GetTempPath(), $"hidden-approval-{Guid.NewGuid():N}.db");
         DbConnFactoryResolver.Register(BifrostDbProvider.Sqlite, cs => new SqliteDbConnFactory(cs));
@@ -47,13 +48,16 @@ public sealed class HiddenTableApprovalTests : IAsyncLifetime
             "intended_payload TEXT NOT NULL, requester TEXT NULL, tenant TEXT NULL, requester_context TEXT NULL, " +
             "\"state\" TEXT NOT NULL, approver TEXT NULL, decided_at TEXT NULL, reason TEXT NULL);");
 
-        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        var settings = new Dictionary<string, string?>
         {
             ["Bifrost:DisableAuth"] = "true",
             ["Bifrost:Path"] = "/graphql",
             ["Bifrost:Metadata:0"] =
                 "main.sessions { visibility: hidden; approval: enabled; approver-role: manager; ttl: 1d after seen }",
-        }).Build();
+        };
+        if (exposedGate)
+            settings["Bifrost:Metadata:1"] = "main.notes { approval: enabled; approver-role: editor }";
+        var config = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
 
         _host = await new HostBuilder()
             .ConfigureLogging(logging => logging.SetMinimumLevel(LogLevel.Trace).AddProvider(_log))
@@ -102,10 +106,13 @@ public sealed class HiddenTableApprovalTests : IAsyncLifetime
     }
 
     [Theory]
-    [InlineData("approve(pendingChangeId: \"1\")", "approved", 0)]
-    [InlineData("reject(pendingChangeId: \"1\", reason: \"keep it\")", "rejected", 1)]
-    public async Task ItsApprover_DecidesTheChange(string field, string state, long rowsLeft)
+    [InlineData(true, "approve(pendingChangeId: \"1\")", "approved", 0)]
+    [InlineData(true, "reject(pendingChangeId: \"1\", reason: \"keep it\")", "rejected", 1)]
+    [InlineData(false, "approve(pendingChangeId: \"1\")", "approved", 0)]
+    [InlineData(false, "reject(pendingChangeId: \"1\", reason: \"keep it\")", "rejected", 1)]
+    public async Task ItsApprover_DecidesTheChange(bool exposedGate, string field, string state, long rowsLeft)
     {
+        await StartAsync(exposedGate);
         (await MutateAsync(field, "manager")).Should().BeNull();
 
         (await ScalarAsync("SELECT state FROM pending_changes")).Should().Be(state);
@@ -113,15 +120,17 @@ public sealed class HiddenTableApprovalTests : IAsyncLifetime
     }
 
     [Theory]
-    [InlineData("approve(pendingChangeId: \"1\")")]
-    [InlineData("reject(pendingChangeId: \"1\", reason: \"no\")")]
-    public async Task AnyoneElse_IsAnsweredAsForATableThatIsNotThere(string field)
+    [InlineData("approve(pendingChangeId: \"1\")", "clerk")]
+    [InlineData("reject(pendingChangeId: \"1\", reason: \"no\")", "clerk")]
+    [InlineData("approve(pendingChangeId: \"1\")", "editor")]
+    public async Task AnyoneElse_IsAnsweredAsForATableThatIsNotThere(string field, string role)
     {
+        await StartAsync(exposedGate: true);
         _log.Lines.Clear();
-        var hidden = await MutateAsync(field, "clerk");
+        var hidden = await MutateAsync(field, role);
         var logged = _log.Lines.ToArray();
         await ExecAsync("UPDATE pending_changes SET \"table\" = 'main.nowhere'");
-        var missing = await MutateAsync(field, "clerk");
+        var missing = await MutateAsync(field, role);
 
         hidden.Should().Be(Unavailable).And.Be(missing);
         logged.Should().NotContain(line => line.Contains("sessions", StringComparison.OrdinalIgnoreCase));
@@ -132,6 +141,7 @@ public sealed class HiddenTableApprovalTests : IAsyncLifetime
     [Fact]
     public async Task TheTable_StaysOutOfTheSchema()
     {
+        await StartAsync(exposedGate: true);
         (await MutateAsync("sessions(delete: { id: 1 })", "manager")).Should().Contain("sessions");
         (await ScalarAsync("SELECT COUNT(*) FROM sessions")).Should().Be(1L);
     }

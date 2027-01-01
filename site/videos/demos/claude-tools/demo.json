@@ -1,0 +1,75 @@
+{
+  "name": "claude-tools",
+  "posterAt": 60,
+  "setup": {
+    "upstream": "./upstream.mjs",
+    "waitFor": "http://127.0.0.1:5447/",
+    "upstreamReadyMs": 240000
+  },
+  "segments": [
+    {
+      "id": "film",
+      "type": "browser",
+      "raw": true,
+      "contentFrame": "app",
+      "url": "http://127.0.0.1:5447/",
+      "script": "./segments/film.mjs",
+      "endAt": "mark:tagline-0.7"
+    },
+    {
+      "id": "card-outro",
+      "title": "Your tables as Claude tools",
+      "sub": "BifrostQL is a .NET library you put in front of your SQL database to turn chosen tables into Claude tools."
+    }
+  ],
+  "narration": {
+    "segments": [
+      {
+        "id": "n1",
+        "text": "This shop's app has a Claude chat. Wes covers the west region and asks, \"How many orders are still open?\""
+      },
+      {
+        "id": "n2",
+        "text": "Claude can't answer, which is fair. Orders sit in SQL Server behind the app, <#0.2#> and nothing lets Claude in."
+      },
+      {
+        "id": "n3",
+        "text": "To look things up, Claude uses tools: name, description, and every input spelled out. You'd write this by hand, with the code behind it, and change both when the table changes. <#0.25#> BifrostQL, the .NET library running this chat in front of the SQL database, writes it from the table's columns."
+      },
+      {
+        "id": "n4",
+        "text": "In appsettings.json, orders already has a tenant filter on region. We add chat-connector: explore, <#0.2#> giving Claude tools like explore_orders to look up rows and aggregate_orders to count them."
+      },
+      {
+        "id": "n5",
+        "text": "Wes asks again. Claude calls aggregate_orders and answers <#0.2#> two. SQL Server shows two open orders in west, one in east. The tenant filter keeps the east order away from Claude, because Wes is asking.",
+        "minimax": {
+          "emotion": "happy"
+        }
+      },
+      {
+        "id": "n6",
+        "text": "For pictures, a second line on products adds chat-connector: media with picture and caption columns, making media_products. Customers gets no line at all."
+      },
+      {
+        "id": "n7",
+        "text": "Wes types, \"Show me the trail tent.\" Claude calls media_products, <#0.2#> and the picture appears in the chat.",
+        "minimax": {
+          "emotion": "happy"
+        }
+      },
+      {
+        "id": "n8",
+        "text": "Next, Wes asks for Ada Park's email address. <#0.2#> With no tool for customers, Claude says it can't look that up.",
+        "minimax": {
+          "emotion": "calm"
+        }
+      },
+      {
+        "id": "n9",
+        "at": "card-outro+0.35",
+        "text": "Claude counts open orders for Wes, using only tables the shop chose."
+      }
+    ]
+  }
+}

@@ -163,6 +163,14 @@ apply each breaking or behaviour-change step on the way.
   Each reflection request is answered from the schema as loaded at that moment. A caller who may not see a table's
   whole key is shown `List`, `Stream` and `Insert` for it, not the methods that address a row by key. Export the
   descriptor set again for clients generated from one.
+- **gRPC writes follow the caller's profile.** `Insert`, `Update` and `Delete` of a table need `grpc-write: enabled` in
+  both the endpoint's metadata and the caller's profile, in reflection too. A profile can set `grpc-write: disabled`
+  without `allowWidening`; its callers get `UNIMPLEMENTED`. A profile cannot open writes the endpoint's metadata
+  does not.
+- **`GrpcSchemaGenerator.Generate` numbers fields over the whole model, as the server does.** With the manifest the
+  server uses, a restricted caller's export has the server's field numbers. The `Manifest` it returns names only what
+  that caller may see and reserves the other numbers. Export again for clients generated from a restricted caller's
+  artifacts.
 - **RESP, gRPC and the MCP write tools find the table of a write by one rule.** The name stands for a table the caller
   may read or, when there is none, one its policy lets it write with that operation. With neither, the answer is the
   one for an unknown table, whatever else the request holds. `policy-actions: update` without `read` is enough to

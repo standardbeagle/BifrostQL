@@ -83,6 +83,8 @@ apply each breaking or behaviour-change step on the way.
   does not count. `MaxAuthAttemptsPerAccount` is per address and account, with a default of 10 at both doors. The new `MaxAuthAttemptsPerAccountAcrossSources` (100) limits one account over all addresses, and
   an address that signed in to the account in the last 24 hours is not refused by it. Raise `MaxAuthAttemptsPerAccount` for
   a connection pool that opens more than 10 connections at once before its first sign-in.
+- **At the Redis and PostgreSQL doors, login names that differ only in case share one count** toward the sign-in limits,
+  in versions after NuGet `0.4.1326`.
 - **Breaking: `RespWireOptions.PasswordHashIterations` (100000) and `PasswordHashAlgorithm` (`HMACSHA512`) declare the
   password hashes of the Redis door's credential store.** The defaults are those of ASP.NET Core's `PasswordHasher` since
   .NET 7. A login whose hash has other settings is refused with `WRONGPASS`, and the server log names it. A store with

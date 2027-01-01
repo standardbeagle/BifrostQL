@@ -1,3 +1,5 @@
+using BifrostQL.Core.Utils;
+
 namespace BifrostQL.Server.Resp
 {
     /// <summary>
@@ -15,5 +17,12 @@ namespace BifrostQL.Server.Resp
             : base(maxPerSource, maxPerAccount, window, clock, maxTrackedKeys, maxPerSourceAndAccount)
         {
         }
+
+        // Login names that differ only in case share one count.
+        protected override string CanonicalAccountName(string account) =>
+            StringNormalizer.Normalize(account);
+
+        // A sign-in makes the address known for the exact name only.
+        protected override string KnownAccountName(string account) => account;
     }
 }

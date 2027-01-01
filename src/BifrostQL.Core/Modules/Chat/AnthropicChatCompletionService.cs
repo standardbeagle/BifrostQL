@@ -50,6 +50,16 @@ namespace BifrostQL.Core.Modules.Chat
         // Tool-activity summaries are display material for transports, not payloads.
         private const int SummaryLimit = 160;
 
+        /// <summary>
+        /// Goes to the model with a history that holds earlier answers while tools are offered. The
+        /// history keeps an answer's text and not the lookups behind it, so without this the model
+        /// takes its own earlier figures for made up and tells the user so.
+        /// </summary>
+        internal const string EarlierAnswersNote =
+            "Your earlier answers in this conversation are kept as text only: the tool calls and results "
+            + "behind them are not shown to you. Do not tell the user that an earlier answer was given without "
+            + "looking anything up. Call the tools again when you need the data again.";
+
         private readonly IMessageService _messages;
         private readonly ChatCompletionOptions _options;
         private readonly Microsoft.Extensions.Logging.ILogger _logger;
@@ -151,6 +161,7 @@ namespace BifrostQL.Core.Modules.Chat
 
             var systemParts = new List<string>();
             var turns = new List<MessageParam>();
+            var hasEarlierAnswer = false;
             foreach (var message in history)
             {
                 var role = ChatMessageRoles.Normalize(message.Role);
@@ -165,13 +176,19 @@ namespace BifrostQL.Core.Modules.Chat
                 else if (role == ChatMessageRoles.User)
                     turns.Add(new UserMessageParam { Content = message.Content });
                 else
+                {
+                    hasEarlierAnswer = true;
                     turns.Add(new AssistantMessageParam { Content = message.Content });
+                }
             }
 
             if (turns.Count == 0)
                 throw new ArgumentException(
                     "The message history contains only system messages; at least one user or assistant turn is required.",
                     nameof(history));
+
+            if (options?.Tools is not null && hasEarlierAnswer)
+                systemParts.Add(EarlierAnswersNote);
 
             var shape = new RequestShape(
                 options?.Model ?? _options.Model,
@@ -277,6 +294,9 @@ namespace BifrostQL.Core.Modules.Chat
                     throw new ChatToolLoopLimitException(tools.MaxToolIterations);
 
                 var turn = new TurnAccumulator();
+                // Text written after a tool call is a new paragraph of the same answer: the model
+                // starts it without a space, which would run the two sentences together.
+                var startsParagraph = text.Length > 0 && !char.IsWhiteSpace(text[^1]);
                 string? stopReason = null;
                 string? refusalCategory = null;
                 long turnInputTokens = 0;
@@ -318,9 +338,17 @@ namespace BifrostQL.Core.Modules.Chat
                             // are not part of the completion text.
                             if (blockDelta.Delta.TryPickText(out var textDelta))
                             {
+                                // The replayed turn keeps the model's own text, without the break.
                                 turn.AppendText(blockDelta.Index, textDelta.Text);
-                                text.Append(textDelta.Text);
-                                yield return new ChatCompletionDelta(textDelta.Text);
+                                var visible = textDelta.Text;
+                                if (startsParagraph && visible.Length > 0)
+                                {
+                                    startsParagraph = false;
+                                    if (!char.IsWhiteSpace(visible[0]))
+                                        visible = "\n\n" + visible;
+                                }
+                                text.Append(visible);
+                                yield return new ChatCompletionDelta(visible);
                             }
                             else if (blockDelta.Delta.TryPickInputJson(out var inputJson))
                             {

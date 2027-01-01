@@ -115,6 +115,18 @@ apply each breaking or behaviour-change step on the way.
   the SQL editor, was missing from the Data tab for up to five minutes. The table now reads its rows again. A page
   that embeds the editor can ask for the same after its own writes with `notifyRowsChanged()`.
 
+- **A stopword no longer empties a `_search` on PostgreSQL and MySQL.** `_search: "the fox"` returned no rows, because
+  the index leaves "the" out. Such a word is now ignored beside another term; a search of stopwords alone still finds
+  nothing. On MySQL this covers InnoDB's built-in stopword list, not one you configured yourself.
+- **A `_search` phrase on PostgreSQL stays within one column.** `"fox lazy"` matched a row whose title ends in "fox" and
+  whose body starts with "lazy".
+- **Lookup-table enum values that differ only in spaces, hyphens, case or punctuation are all published.** With `on hold`
+  and `on-hold` in the table, only one became `ON_HOLD`; rows with the other read as null or failed, and no filter
+  matched them. They are now `ON_HOLD` and `ON_HOLD_2`, in the sort order of the stored values, and the server log names
+  the ones that got a suffix. A client may see a new enum member.
+- **A `many-to-many` entry over a composite foreign key is refused when the model loads.** It used to load and publish a
+  field that failed on every query. If you have one, remove the entry and read through the junction table instead.
+
 - **Several SQL results no longer run into each other.** They shared the pane by shrinking: the "Stopped at the
   error" line lay over the error, and a result of three rows showed one. The list of results scrolls instead.
 - **A pivot over too many columns says "more than 100 distinct values".** It gave 101 as the count, which is only
@@ -322,6 +334,17 @@ apply each breaking or behaviour-change step on the way.
 - **`_dbSchema` no longer calls a column writable that only the server fills.** `writable` is now `false` on identity,
   computed and `populate` columns, where `isReadOnly` is `true`, for every caller. `BifrostTable`, `useBifrostTable`,
   `FieldControl` and `usePolicy().writable()` follow it, so they no longer offer an editor whose value is not kept.
+- **The HostedSpa sample asks for a sign-in for everything but its widgets.** Its rules name a grant on every other
+  action, `policy-actions: read[signed-in],create[signed-in]`, and `Program.cs` gives `signed-in` to every login, whatever
+  its role. An action with no bracket admits every caller, also one who has not signed in. `_grants` lists the new name.
+- **The app-metadata overlay follows the caller's read rules in all its parts.** In versions after NuGet `0.4.1326`,
+  `GET /_app-metadata` keeps saved views, the columns a relationship shows, and sorts and filters that follow a path
+  (`teams.name`) to the tables and columns the caller may read, as it does the grid's default columns. `workflows` is
+  `[]` on a host that serves a GraphQL endpoint, whether or not the overlay has entities. The `foreignKeyField` of a
+  child collection is looked up on the target table, so it is now served.
+- **One bad entry no longer stops the whole app-metadata overlay.** A row of `_bifrost_app_metadata` whose JSON cannot
+  be read is skipped with a warning in the log, and the other entries are served. An overlay file's entry for the same
+  table applies instead, if there is one. A `null` where the format expects a list or an object counts as absent.
 - **`@bifrostql/react`: an expired session is one event.** A read refused with an expired session was sent four times, and `onSessionExpired` ran each time; reads that failed together each called `refreshToken`. The refused read is now sent once (after its one refresh), and the requests of one `BifrostProvider` that fail together share one `refreshToken` call and one `onSessionExpired`. Other failures are retried as before.
 - **`@bifrostql/react`: `useBifrostTable` runs under React Native with its defaults.** It crashed on the missing `window.location`; URL sync is now off where there is no page address. `exportCsv`, `exportExcel`, `exportJson`, `triggerDownload` and `copyToClipboard` reported success where there is no document or clipboard, and now reject (`triggerDownload` throws). `fetchAll` gives the rows there.
 - **`@bifrostql/react`: `BifrostTable` shows a refused save at the cell.** The server's sentence stands under the cell, closed and reopened, until the cell is saved, sent again or discarded. Without `onSaveError` the edit used to vanish with no word. `editing.dirtyRows` carries it as `refusedCells`.
@@ -1225,7 +1248,7 @@ Tag `v0.4.52` · NuGet `0.4.1028`.
 
 **Upgrade if any table holds files and callers can write to it.** Every build up to NuGet `0.4.1022`
 is affected: a caller who could write a file column could reach another row's stored file. After
-upgrading, follow "what to review" in the [File Storage guide](site/src/content/docs/guides/file-storage.md).
+upgrading, follow "what to review" in the [File Storage guide](site/src/content/docs/guides/file-storage.mdx).
 
 ### Security
 

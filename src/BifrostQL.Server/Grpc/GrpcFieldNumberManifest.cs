@@ -1,4 +1,5 @@
 using BifrostQL.Core.Auth;
+using BifrostQL.Core.Model;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -136,6 +137,41 @@ namespace BifrostQL.Server.Grpc
 
                 numbering.Reserved.Sort();
                 numbering.ReservedNames.Sort(StringComparer.Ordinal);
+            }
+
+            return new GrpcFieldNumberManifest { ManifestVersion = ManifestVersion, Messages = messages };
+        }
+
+        /// <summary>
+        /// This manifest, already reconciled over <paramref name="model"/>, for a caller who sees only
+        /// <paramref name="visible"/> of it: a withheld column's number moves to <c>reserved</c> with
+        /// no name, and a withheld table's message is left out. Entries of tables and columns the
+        /// database no longer has are kept.
+        /// </summary>
+        internal GrpcFieldNumberManifest WithoutWithheldNames(IDbModel model, IReadOnlyList<VisibleTable> visible)
+        {
+            static string MessageOf(IDbTable table) => $"{table.GraphQlName}Row";
+            var readable = visible.ToDictionary(
+                v => MessageOf(v.Table), v => v.Columns.Select(c => c.GraphQlName).ToHashSet(StringComparer.Ordinal));
+            var withheldTables = model.Tables.Concat(model.HiddenTables).Select(MessageOf)
+                .Where(name => !readable.ContainsKey(name)).ToHashSet(StringComparer.Ordinal);
+
+            var messages = new Dictionary<string, GrpcMessageNumbering>();
+            foreach (var (name, numbering) in Messages)
+            {
+                if (withheldTables.Contains(name))
+                    continue;
+                var copy = CopyNumbering(numbering);
+                messages[name] = copy;
+                if (!readable.TryGetValue(name, out var columns))
+                    continue;
+                foreach (var withheld in numbering.Fields.Where(f => !columns.Contains(f.Key)))
+                {
+                    copy.Fields.Remove(withheld.Key);
+                    copy.Reserved.Add(withheld.Value.Number);
+                    copy.ReservedNames.Remove(withheld.Key);
+                }
+                copy.Reserved.Sort();
             }
 
             return new GrpcFieldNumberManifest { ManifestVersion = ManifestVersion, Messages = messages };

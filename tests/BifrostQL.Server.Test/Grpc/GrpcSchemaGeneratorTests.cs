@@ -223,6 +223,81 @@ namespace BifrostQL.Server.Test.Grpc
             rb.DescriptorSet.Should().Equal(ra.DescriptorSet);
         }
 
+        /// <summary>orders has a denied column that sorts before readable ones; salaries is denied as a whole.</summary>
+        private static IDbModel Restricted(bool restricted = true) => Model(
+            Table("orders", policyActions: "read,create,update", readDeny: restricted ? "cost" : null, grpcWrite: true, columns: new[]
+            {
+                Col("amount", "int"), Col("cost", "int"), Col("id", "int", pk: true), Col("total", "int"),
+            }),
+            Table("salaries", policyActions: restricted ? "create" : null, columns: new[] { Col("id", "int", pk: true), Col("gross", "int") }));
+
+        private static GrpcFieldNumberManifest Manifest(string orders) =>
+            GrpcFieldNumberManifest.FromJson($$"""{ "manifestVersion": 1, "messages": { "ordersRow": {{orders}} } }""");
+
+        public static TheoryData<string> Manifests => new()
+        {
+            """{ "fields": {} }""",
+            // Numbers some columns only.
+            """{ "fields": { "total": { "number": 7, "type": "int32" } } }""",
+            // The denied column was dropped once and is back.
+            """{ "fields": { "id": { "number": 2, "type": "int32" } }, "reserved": [1], "reservedNames": ["cost"] }""",
+        };
+
+        [Theory]
+        [MemberData(nameof(Manifests))]
+        public void A_restricted_callers_artifacts_have_the_servers_field_numbers(string orders)
+        {
+            var model = Restricted();
+            var manifest = Manifest(orders);
+            var all = GrpcSchemaVisibility.ProjectAll(model);
+            var server = GrpcSchemaGenerator.BuildContract(all, manifest.Reconcile(all), includeWrites: true);
+
+            var artifacts = GrpcSchemaGenerator.Generate(model, manifest, Member(), includeWrites: true);
+
+            var file = FileDescriptorSet.Parser.ParseFrom(artifacts.DescriptorSet).File.Single(f => f.Name == "bifrostql.proto");
+            file.MessageType.Select(m => m.Name).Should()
+                .Contain(new[] { "ordersRow", "InsertordersRequest", "UpdateordersRequest" });
+            foreach (var message in file.MessageType)
+                message.Field.ToDictionary(f => f.Name, f => f.Number).Should().BeSubsetOf(
+                    server.Messages.Single(m => m.Name == message.Name).Fields.ToDictionary(f => f.Name, f => f.Number));
+            file.MessageType.Single(m => m.Name == "ordersRow").Field.Select(f => f.Name)
+                .Should().BeEquivalentTo("amount", "id", "total");
+        }
+
+        [Theory]
+        [MemberData(nameof(Manifests))]
+        public void A_restricted_callers_manifest_reserves_withheld_numbers_without_names(string orders)
+        {
+            var model = Restricted();
+            var manifest = Manifest(orders);
+            var server = manifest.Reconcile(GrpcSchemaVisibility.ProjectAll(model));
+
+            var mine = GrpcSchemaGenerator.Generate(model, manifest, Member()).Manifest;
+
+            mine.ToJson().Should().NotContain("cost").And.NotContain("salaries").And.NotContain("gross");
+            var row = mine.Messages["ordersRow"];
+            row.Fields.Keys.Should().BeEquivalentTo("amount", "id", "total");
+            row.Reserved.Should().Contain(server.NumberOf("ordersRow", "cost")!.Value).And.OnlyHaveUniqueItems();
+            foreach (var name in row.Fields.Keys)
+                mine.NumberOf("ordersRow", name).Should().Be(server.NumberOf("ordersRow", name));
+
+            // Control: a caller from whom nothing is withheld gets the whole manifest.
+            GrpcSchemaGenerator.Generate(Restricted(false), manifest, Member()).Manifest.ToJson().Should().Be(server.ToJson());
+        }
+
+        [Fact]
+        public void A_manifest_entry_of_a_hidden_table_is_left_out_and_one_of_a_dropped_table_is_kept()
+        {
+            var hidden = Table("ledger", Col("id", "int", pk: true));
+            var model = Model(Table("orders", Col("id", "int", pk: true)));
+            model.HiddenTables.Returns(new[] { hidden });
+            var manifest = GrpcFieldNumberManifest.Empty().Reconcile(GrpcSchemaVisibility.ProjectAll(
+                Model(hidden, Table("dropped", Col("id", "int", pk: true)))));
+
+            GrpcSchemaGenerator.Generate(model, manifest, Admin()).Manifest.Messages.Keys
+                .Should().BeEquivalentTo("ordersRow", "droppedRow");
+        }
+
         // ---- fixtures (mirror the pgwire catalog-visibility test helpers) ----
 
         private static IDbModel Model(params IDbTable[] tables)
@@ -239,7 +314,8 @@ namespace BifrostQL.Server.Test.Grpc
             string name,
             string? policyActions = null,
             string? readDeny = null,
-            ColumnDto[]? columns = null)
+            ColumnDto[]? columns = null,
+            bool grpcWrite = false)
         {
             var table = Substitute.For<IDbTable>();
             table.GraphQlName.Returns(name);
@@ -248,6 +324,7 @@ namespace BifrostQL.Server.Test.Grpc
             table.Columns.Returns(columns ?? Array.Empty<ColumnDto>());
             table.GetMetadataValue(MetadataKeys.Policy.Actions).Returns(policyActions);
             table.GetMetadataValue(MetadataKeys.Policy.ReadDeny).Returns(readDeny);
+            table.CompareMetadata(MetadataKeys.Grpc.WriteEnabled, MetadataKeys.Grpc.Enabled).Returns(grpcWrite);
             return table;
         }
 

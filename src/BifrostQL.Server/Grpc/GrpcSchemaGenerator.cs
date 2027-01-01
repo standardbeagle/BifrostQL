@@ -29,6 +29,12 @@ namespace BifrostQL.Server.Grpc
         /// <summary>
         /// Generate the contract, reconciled manifest, <c>.proto</c> text, and descriptor
         /// set for <paramref name="userContext"/>'s projection of <paramref name="model"/>.
+        /// <para>Numbers are assigned over the whole model, as the server does, and the caller's part is
+        /// taken from that. So with the manifest the server is configured with (empty or not) and the
+        /// same schema, every field has the number the server decodes, whatever the caller may see.
+        /// The returned manifest names only what the caller may see: a withheld column's number is
+        /// reserved without its name, and a withheld table is left out. To write the manifest the
+        /// server loads, use <see cref="GrpcFieldNumberManifest.Reconcile"/>.</para>
         /// </summary>
         public static GrpcSchemaArtifacts Generate(
             IDbModel model,
@@ -40,12 +46,12 @@ namespace BifrostQL.Server.Grpc
             if (manifest is null) throw new ArgumentNullException(nameof(manifest));
 
             var visible = SchemaReadVisibility.Project(model, userContext);
-            var reconciled = manifest.Reconcile(visible);
+            var reconciled = manifest.Reconcile(GrpcSchemaVisibility.ProjectAll(model));
             var contract = BuildContract(visible, reconciled, includeWrites);
 
             return new GrpcSchemaArtifacts(
                 contract,
-                reconciled,
+                reconciled.WithoutWithheldNames(model, visible),
                 GrpcProtoTextWriter.Write(contract),
                 GrpcDescriptorSetWriter.Write(contract));
         }

@@ -3,6 +3,8 @@ using BifrostQL.Model;
 using BifrostQL.Core.Model;
 using BifrostQL.Core.Modules;
 using BifrostQL.Core.Schema;
+using BifrostQL.Server.Auth;
+using Microsoft.Extensions.Logging;
 
 namespace BifrostQL.Server
 {
@@ -25,7 +27,8 @@ namespace BifrostQL.Server
             BifrostProfileRegistry registry,
             IReadOnlyList<BifrostQL.Core.Operations.IBifrostOperation>? operations = null,
             IReadOnlyList<SignInTable>? signInTables = null,
-            IFilterTransformers? filterTransformers = null)
+            IFilterTransformers? filterTransformers = null,
+            IEnumerable<EndpointMetadata>? hostEndpoints = null)
         {
             IDictionary<string, IDictionary<string, object?>>? additionalMetadata = null;
             if (metadataSources.Count > 0)
@@ -45,11 +48,13 @@ namespace BifrostQL.Server
             var rules = EndpointConfigurationException.From(() => new MetadataLoader(metadataRules));
             // Read once, then build a model+schema per profile from the shared read.
             var loader = new DbModelLoader(
-                connFactory, rules, new SignInTables(signInTables ?? Array.Empty<SignInTable>(), rules));
+                connFactory, rules, new SignInTables(signInTables ?? Array.Empty<SignInTable>(), rules),
+                new OutboxTables(rules, await OutboxReferencesAsync(endpointPath, registry, hostEndpoints ?? [])));
             var read = await loader.ReadAsync();
             // Pre-load enum lookup values once (async DB read) so the
             // synchronous per-profile cache can attach the enum map.
             var baseModel = EndpointConfigurationException.From(() => loader.BuildModel(read, rules, additionalMetadata));
+            BifrostQL.Core.Auth.LinkRead.RequirePathsOutside(baseModel, endpointPath);
             // Checks that read the catalog (a user-context-function whose parameters do not match its
             // configured arguments) fail the endpoint's load, like any metadata error.
             await loader.VerifyCatalogAsync(baseModel);
@@ -77,6 +82,43 @@ namespace BifrostQL.Server
                 { "profileModelCache", profileCache },
                 { BifrostQL.Core.Resolvers.IntentEndpointResolver.EndpointInputKey, endpointPath },
             });
+        }
+
+        /// <summary>
+        /// Every <c>outbox-table</c> the host declares besides this endpoint's own base metadata: this
+        /// endpoint's profiles, and the rules, metadata sources and profiles of the other endpoints. One
+        /// that cannot be read fails where it is used; here it is left out, with a warning.
+        /// </summary>
+        private static async Task<IReadOnlyCollection<string>> OutboxReferencesAsync(
+            string endpointPath, BifrostProfileRegistry profiles, IEnumerable<EndpointMetadata> endpoints)
+        {
+            var references = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var others = endpoints.Where(e => e.Path != endpointPath).ToList();
+            foreach (var profile in others.Select(e => e.Profiles).Append(profiles).Distinct().SelectMany(r => r.All))
+                await AddAsync($"profile '{profile.Name}'", profile.Metadata ?? [], []);
+            foreach (var endpoint in others)
+            {
+                await AddAsync($"endpoint '{endpoint.Path}'", endpoint.Rules, []);
+                if (endpoint.Sources.Count > 0)
+                    await AddAsync($"endpoint '{endpoint.Path}'", [], endpoint.Sources);
+            }
+            return references;
+
+            async Task AddAsync(string owner, IReadOnlyCollection<string> rules, IReadOnlyList<IMetadataSource> sources)
+            {
+                try
+                {
+                    var additional = sources.Count == 0 ? null : await new CompositeMetadataSource(sources).LoadTableMetadataAsync();
+                    if (OutboxTables.ReferenceIn(new MetadataLoader(rules), additional) is { } reference && !string.IsNullOrWhiteSpace(reference))
+                        references.Add(reference);
+                }
+                catch (Exception ex)
+                {
+                    BifrostQL.Core.Resolvers.BifrostErrorSink.Logger?.LogWarning(ex,
+                        "The metadata of {Owner} could not be read while loading {Endpoint}, so an outbox table it names is not known there.",
+                        owner, endpointPath);
+                }
+            }
         }
     }
 }

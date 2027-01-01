@@ -1499,12 +1499,13 @@ namespace BifrostQL.Core.Model
         /// the key-rotation sweep, the chat store): every such write would be refused. A hidden
         /// table cannot opt in (only <see cref="MetadataKeys.OperationId.None"/> is accepted, so
         /// a wildcard rule can be undone on it): no client can address it, so no write to it
-        /// could ever carry an id, and its engine writes bypass the guard.
+        /// could ever carry an id, and its engine writes bypass the guard. An outbox is hidden by
+        /// default, so the mode a wildcard rule gives it is ignored, not refused.
         /// </summary>
         private static void ValidateOperationIdStore(IDbModel model, List<string> errors)
         {
             var optedIn = new List<IDbTable>();
-            foreach (var table in model.HiddenTables)
+            foreach (var table in model.HiddenTables.Where(t => !OutboxTables.IsOutbox(model, t)))
             {
                 // 'none' is how a hidden table leaves a wildcard rule; any other value opts it in.
                 OperationIdMode hiddenMode;

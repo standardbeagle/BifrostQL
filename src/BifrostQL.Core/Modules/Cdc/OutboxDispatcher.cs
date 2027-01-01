@@ -19,8 +19,8 @@ namespace BifrostQL.Core.Modules.Cdc
     /// <summary>
     /// Drains the transactional outbox (slice 1-3 writer) and delivers each captured
     /// change to a registered <see cref="IEventSink"/> as a CloudEvents 1.0 envelope
-    /// (<see cref="CloudEventEnvelope.Build"/>). One monotonic-order polling loop with
-    /// jittered exponential backoff on transient sink failure.
+    /// (<see cref="CloudEventEnvelope.Build"/>). One monotonic-order polling loop; a row that
+    /// fails transiently waits out its own jittered exponential backoff while the rest drains.
     ///
     /// <para>Ownership split mirrors <c>IProtocolAdapter</c>: this engine lives in Core
     /// (no hosting dependency); the host wraps <see cref="RunAsync"/> in an
@@ -60,11 +60,15 @@ namespace BifrostQL.Core.Modules.Cdc
         private readonly Func<double> _jitter;
         private readonly ILogger? _logger;
         private readonly OutboxDeliverySettings _delivery;
+        // The failed rows' back-offs, kept from pass to pass.
+        private OutboxRetrySchedule? _retries;
         // True while the endpoint model keeps failing to load, so a failure is logged once per
         // streak rather than every pass.
         private bool _modelLoadFailing;
-        // Released by an outbox-wake-channel notification; ends an idle wait early.
-        private readonly SemaphoreSlim _wake = new(0, 1);
+        // Completed by an outbox-wake-channel notification or a re-queue; ends the wait between passes
+        // early. Only the loop replaces it, before the pass that answers the signal, so a signal given
+        // during a pass ends the next wait. (A semaphore could hand it to a wait already given up.)
+        private volatile TaskCompletionSource _wake = new(TaskCreationOptions.RunContinuationsAsynchronously);
         // The running wake listen, restarted when the model names another channel or database.
         private (string Channel, IDbNotificationListener Listener, CancellationTokenSource Stop)? _wakeListen;
 
@@ -109,8 +113,9 @@ namespace BifrostQL.Core.Modules.Cdc
         /// <summary>
         /// The polling loop. Resolves the model/connection lazily each pass, idles (without
         /// database access) while the current model configures no outbox, so a reload that
-        /// adds one is picked up on the next pass. Stops when no sink is registered. Drains one batch per pass in monotonic id order,
-        /// and backs off after a transient failure. Runs until <paramref name="cancellationToken"/>
+        /// adds one is picked up on the next pass. Stops when no sink is registered. Drains one batch per pass in monotonic id order.
+        /// A row that failed transiently is tried again when its own back-off ends; the loop polls
+        /// on for the other rows meanwhile. Runs until <paramref name="cancellationToken"/>
         /// is signalled; never throws to the caller.
         /// </summary>
         public async Task RunAsync(CancellationToken cancellationToken)
@@ -118,7 +123,6 @@ namespace BifrostQL.Core.Modules.Cdc
             while (!cancellationToken.IsCancellationRequested)
             {
                 var delay = PollInterval;
-                var idle = true;
                 try
                 {
                     var (model, connFactory) = await ResolveAsync();
@@ -148,9 +152,9 @@ namespace BifrostQL.Core.Modules.Cdc
                             WarnOnceWithoutClaimColumns(model, connFactory.Dialect, outboxName);
                             var outcome = await DrainOnceAsync(model, connFactory, _sink, _logger, BatchSize,
                                 _delivery.MaxAttempts, cancellationToken, utcNow: () => Time.GetUtcNow().UtcDateTime,
-                                retryFor: _delivery.RetryFor, maxConcurrency: _delivery.MaxConcurrency);
-                            delay = NextDelay(outcome, BatchSize, _jitter, PollInterval, _delivery.BaseBackoff, _delivery.MaxBackoff);
-                            idle = outcome.FailedAttempts is null;
+                                retryFor: _delivery.RetryFor, maxConcurrency: _delivery.MaxConcurrency,
+                                retries: _retries ??= new OutboxRetrySchedule(_delivery, _jitter, Time));
+                            delay = NextDelay(outcome, BatchSize, PollInterval, _delivery.BaseBackoff);
                         }
                     }
                 }
@@ -166,10 +170,7 @@ namespace BifrostQL.Core.Modules.Cdc
 
                 try
                 {
-                    if (idle && _wakeListen is not null)
-                        await WaitIdleAsync(delay, cancellationToken);
-                    else
-                        await Task.Delay(delay, Time, cancellationToken);
+                    await WaitAsync(delay, cancellationToken);
                 }
                 catch (OperationCanceledException)
                 {
@@ -180,32 +181,22 @@ namespace BifrostQL.Core.Modules.Cdc
             _wakeListen = null;
         }
 
-        // An idle wait that a wake-channel notification ends early. A back-off after a failure
-        // never takes this path, so a notification cannot hurry a retry the downstream refused.
-        private async Task WaitIdleAsync(TimeSpan delay, CancellationToken cancellationToken)
+        // The wait between passes, which Wake ends early. That hurries no retry the downstream
+        // refused: the pass leaves a row in its back-off alone (OutboxRetrySchedule).
+        private async Task WaitAsync(TimeSpan delay, CancellationToken cancellationToken)
         {
             if (delay <= TimeSpan.Zero)
                 return;
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             var sleep = Task.Delay(delay, Time, linked.Token);
-            var wake = _wake.WaitAsync(linked.Token);
-            await Task.WhenAny(sleep, wake);
+            await Task.WhenAny(sleep, _wake.Task);
             linked.Cancel();
             cancellationToken.ThrowIfCancellationRequested();
+            if (_wake.Task.IsCompleted)
+                _wake = new(TaskCreationOptions.RunContinuationsAsynchronously);
         }
 
-        internal void Wake()
-        {
-            try
-            {
-                if (_wake.CurrentCount == 0)
-                    _wake.Release();
-            }
-            catch (SemaphoreFullException)
-            {
-                // Already signalled.
-            }
-        }
+        internal void Wake() => _wake.TrySetResult();
 
         // Starts, restarts or stops the LISTEN on the model's outbox-wake-channel. A model without
         // the key, or a database without notifications, runs on the poll interval alone.
@@ -272,33 +263,30 @@ namespace BifrostQL.Core.Modules.Cdc
         }
 
         /// <summary>
-        /// The wait before the next drain pass. A failed delivery backs off; a pass that
-        /// delivered a full batch with no failure runs again at once, because more rows are
-        /// almost certainly queued (sleeping the poll interval there caps drain at
-        /// <c>batchSize</c> per interval while the backlog grows); anything else means the
-        /// queue is drained, so the loop waits <paramref name="pollInterval"/> (the dispatcher's
-        /// <see cref="PollInterval"/>; the 5 s default when omitted). It returned the default
-        /// unconditionally, so a shortened interval held only for passes with no outbox.
+        /// The wait before the next drain pass. A pass that used up a full batch runs again at
+        /// once, because more rows are almost certainly queued (sleeping the poll interval there
+        /// caps drain at <c>batchSize</c> per interval while the backlog grows). Otherwise the loop
+        /// waits <paramref name="pollInterval"/>, or less when a failed row's back-off or a sink
+        /// that holds events back is due sooner. Retries due close together share a pass: the loop
+        /// comes back for them no sooner than half of <paramref name="baseBackoff"/>, the shortest
+        /// back-off there is.
         /// </summary>
-        internal static TimeSpan NextDelay(DrainOutcome outcome, int batchSize, Func<double> jitter, TimeSpan? pollInterval = null,
-            TimeSpan? baseBackoff = null, TimeSpan? maxBackoff = null)
+        internal static TimeSpan NextDelay(DrainOutcome outcome, int batchSize, TimeSpan? pollInterval = null, TimeSpan? baseBackoff = null)
         {
-            var ceiling = maxBackoff ?? MaxBackoff;
-            if (outcome.FailedAttempts is int attempts)
-            {
-                var backoff = ComputeBackoff(attempts, jitter(), baseBackoff ?? BaseBackoff, ceiling);
-                // A downstream that said when to come back (HTTP 429/503 Retry-After) is not
-                // retried sooner, up to the back-off ceiling.
-                return outcome.RetryAfter is { } asked && asked > backoff
-                    ? (asked < ceiling ? asked : ceiling)
-                    : backoff;
-            }
             // Rows the subscription routed to nobody were stamped too: they used up batch
             // slots, so a batch full of them still means more rows are queued.
             // Rows dead-lettered on a permanent refusal likewise used up slots.
             var next = outcome.Delivered + outcome.Consumed + outcome.DeadLettered >= batchSize
                 ? TimeSpan.Zero
                 : pollInterval ?? DefaultPollInterval;
+            if (outcome.NextRetry is { } retry)
+            {
+                var shortest = (baseBackoff ?? BaseBackoff) / 2;
+                if (retry < shortest)
+                    retry = shortest;
+                if (retry < next)
+                    next = retry;
+            }
             // A sink holding events back is due again at its own time; come back then if sooner.
             return outcome.Deferred is { } deferred && deferred < next ? deferred : next;
         }
@@ -415,6 +403,10 @@ namespace BifrostQL.Core.Modules.Cdc
         /// (state <c>pending</c>) delivers the key's events in id order; a discarded hold
         /// (<c>suppressed</c>) is not read and blocks nothing.</para>
         ///
+        /// <para><b>Back-off.</b> A row that failed transiently is held back in
+        /// <paramref name="retries"/> until its own back-off ends. A pass before that leaves it
+        /// alone and holds its key, as if it had failed again, without claiming it.</para>
+        ///
         /// <para><b>Dead-letter.</b> Once a row's budget is spent after a transient failure (its
         /// attempt count reaches <paramref name="maxAttempts"/> when that is above zero, or it is
         /// older than <paramref name="retryFor"/> with at least
@@ -451,7 +443,8 @@ namespace BifrostQL.Core.Modules.Cdc
             TimeSpan? claimLease = null,
             Func<DateTime>? utcNow = null,
             TimeSpan? retryFor = null,
-            int maxConcurrency = 1)
+            int maxConcurrency = 1,
+            OutboxRetrySchedule? retries = null)
         {
             var budget = new OutboxDeliverySettings(retryFor ?? TimeSpan.Zero, maxAttempts, BaseBackoff, MaxBackoff);
             // Guards the pass's shared state (blocked keys, counts) while keys are delivered at once.
@@ -497,8 +490,15 @@ namespace BifrostQL.Core.Modules.Cdc
             var consumed = 0;
             var delivered = 0;
             var deadLettered = 0;
-            var failedAttemptCounts = new List<int>();
-            TimeSpan? longestRetryAfter = null;
+            retries ??= new OutboxRetrySchedule(OutboxDeliverySettings.Default, () => 0.0, TimeProvider.System);
+            retries.Prune();
+            // The soonest a row in its back-off is due.
+            TimeSpan? nextRetry = null;
+            void RetryIn(TimeSpan wait)
+            {
+                if (nextRetry is null || wait < nextRetry)
+                    nextRetry = wait;
+            }
             // The soonest a sink that held events back without trying them (NotAttempted) is due.
             TimeSpan? soonestDeferral = null;
             // Keys this pass may not deliver past: a failed head row, a held event, or a row
@@ -576,6 +576,13 @@ namespace BifrostQL.Core.Modules.Cdc
                         // delivers a later event of a key whose earlier one is still in flight.
                         if (held || !mine)
                         {
+                            blocked.Add(key);
+                            continue;
+                        }
+                        // A row in its back-off keeps its key too: only the other keys go on.
+                        if (retries.Remaining(IdKey(row[MetadataKeys.Cdc.ColId]), ToInt(row[MetadataKeys.Cdc.ColAttempts])) is { } wait)
+                        {
+                            RetryIn(wait);
                             blocked.Add(key);
                             continue;
                         }
@@ -679,15 +686,6 @@ namespace BifrostQL.Core.Modules.Cdc
                             break;
                         }
 
-                        if (delivery.RetryAfter is { } retryAfter && result == EventDeliveryResult.TransientFailure)
-                        {
-                            lock (sync)
-                            {
-                                if (longestRetryAfter is null || retryAfter > longestRetryAfter)
-                                    longestRetryAfter = retryAfter;
-                            }
-                        }
-
                         // An outcome to apply (an HTTP response a SQL function records) commits with
                         // the row's stamp, once the outcome is final. A failing step rolls both back
                         // and the row is retried as a transient failure.
@@ -712,7 +710,7 @@ namespace BifrostQL.Core.Modules.Cdc
                                     currentAttempts + 1, row[MetadataKeys.Cdc.ColAggregate], row[MetadataKeys.Cdc.ColOp], id);
                                 lock (sync)
                                 {
-                                    failedAttemptCounts.Add(currentAttempts + 1);
+                                    RetryIn(retries.WaitAfter(currentAttempts + 1, delivery.RetryAfter));
                                     blocked.Add(group.Key);
                                 }
                                 if (token is not null)
@@ -734,7 +732,7 @@ namespace BifrostQL.Core.Modules.Cdc
                             if (result == EventDeliveryResult.PermanentFailure)
                             {
                                 // The downstream refused this event for good: dead-letter it now rather
-                                // than spending the attempt budget and backing the whole loop off. The
+                                // than spending the attempt budget. The
                                 // dead row no longer holds its key, so the key's next row goes next.
                                 await OnConn(() => MarkDeadAsync(conn, dialect, outbox, token is not null, id, cancellationToken));
                                 Interlocked.Increment(ref deadLettered);
@@ -771,7 +769,11 @@ namespace BifrostQL.Core.Modules.Cdc
 
                         lock (sync)
                         {
-                            failedAttemptCounts.Add(newAttempts);
+                            // A dead row is not tried again; its key's next row goes after the same wait.
+                            var wait = retries.WaitAfter(newAttempts, delivery.RetryAfter);
+                            if (!lastAttempt)
+                                retries.Hold(IdKey(id), newAttempts, wait);
+                            RetryIn(wait);
                             blocked.Add(group.Key);
                         }
                         if (token is not null)
@@ -801,10 +803,7 @@ namespace BifrostQL.Core.Modules.Cdc
                     break;
             }
 
-            // Feed the SOONEST-eligible failing key into the backoff so the loop retries as
-            // soon as the least-delayed key is due; null when the pass had no failures.
-            var failedAttempts = failedAttemptCounts.Count == 0 ? (int?)null : failedAttemptCounts.Min();
-            return new DrainOutcome(delivered, failedAttempts, consumed, deadLettered, longestRetryAfter, soonestDeferral);
+            return new DrainOutcome(delivered, nextRetry, consumed, deadLettered, soonestDeferral);
         }
 
         // The (aggregate, subject) grouping key. The __outbox table is SHARED across all tracked
@@ -1211,14 +1210,13 @@ namespace BifrostQL.Core.Modules.Cdc
     /// The result of one <see cref="OutboxDispatcher.DrainOnceAsync"/> pass. <see cref="Delivered"/>
     /// counts rows delivered to the sink; <see cref="Consumed"/> counts rows the subscription
     /// routed to nobody (stamped without delivery); <see cref="DeadLettered"/> counts rows the sink
-    /// refused permanently (dead-lettered at once); <see cref="FailedAttempts"/> is the post-increment attempt count of
-    /// the row that hit a transient failure (null when the pass had none), which the loop feeds
-    /// into <see cref="OutboxDispatcher.ComputeBackoff"/>. <see cref="Deferred"/> is the soonest a
+    /// refused permanently (dead-lettered at once); <see cref="NextRetry"/> is the soonest a row
+    /// that failed transiently, now or in an earlier pass, is due again (null when none waits).
+    /// <see cref="Deferred"/> is the soonest a
     /// sink that held events back without trying them is due again (null when none did).
     /// </summary>
     internal readonly record struct DrainOutcome(
-        int Delivered, int? FailedAttempts, int Consumed = 0, int DeadLettered = 0, TimeSpan? RetryAfter = null,
-        TimeSpan? Deferred = null)
+        int Delivered, TimeSpan? NextRetry, int Consumed = 0, int DeadLettered = 0, TimeSpan? Deferred = null)
     {
         public static readonly DrainOutcome Idle = new(0, null);
     }

@@ -1,205 +1,215 @@
 ---
 title: "Publish SQL Tables as RSS 2.0 and Atom 1.0 Feeds"
-description: "Expose SQL tables as opt-in RSS 2.0 and Atom 1.0 feeds in BifrostQL with required feed metadata keys, scoped tokens, ETag caching, and tenant isolation."
+description: "Publish SQL tables as RSS 2.0 and Atom 1.0 feeds in BifrostQL with feed metadata, scoped tokens or Bearer JWTs, ETag caching, and tenant isolation."
 ---
 
-BifrostQL can publish any table as an RSS 2.0 or Atom 1.0 syndication feed—such as a changelog, a blog, or an audit stream—over an opt-in HTTP endpoint mounted on its own branch (default `/feeds`). Reads execute through `IQueryIntentExecutor`, so tenant isolation, soft-delete, and policy scope apply unskippably, and identity is projected through the shared `IBifrostAuthContextFactory`.
+Suppose Mia runs the shop and adds products every few days, while customers, partners, and a news page want updates. Writing an RSS or Atom endpoint by hand means maintaining another route that can forget who may see which rows. BifrostQL publishes an opted-in SQL table as an authenticated RSS 2.0 and Atom 1.0 feed with the same row rules as GraphQL. You add one metadata line on the table and a few lines in `Program.cs`. Readers sign in with a scoped token or your JWT login.
 
-The feed endpoint is off until the host calls `AddBifrostFeeds`. A host that never calls `AddBifrostFeeds` registers nothing and `UseBifrostFeeds` is a no-op. Enabling it logs a startup warning under the `BifrostQL.Server.Feeds` category.
+Feeds are read-only, pull-only (no WebSub or PubSubHubbub), and map one table per feed with no cross-table aggregation. Use GraphQL for multi-table reads or writes ([Queries](/BifrostQL/guides/queries/) and [Mutations](/BifrostQL/guides/mutations/)), or see [Authoring a Protocol Adapter](/BifrostQL/guides/protocol-adapters/) to build a custom endpoint.
 
-## Opt a table into feed publication
+## Publish a table as a feed
 
-A table becomes a feed by declaring `feed-*` schema metadata in `BifrostQL:Metadata` (for example in `appsettings.json`; see [Metadata rule syntax](/BifrostQL/reference/configuration/#metadata-rule-syntax)). Declaring `feed-timestamp` opts the table into feed publication, and model load requires non-empty `feed-timestamp`, `feed-title`, and `feed-body` keys on every opted-in table. Only `feed-link` is optional.
+You need a BifrostQL host connected to the [shop SQL Server database](https://github.com/standardbeagle/BifrostQL/blob/main/site/videos/demos/quickstart/db/shop.sql), where `products` holds Mia's catalog and a feed reader fetches it as a signed-in caller. Follow the [Quickstart](/BifrostQL/getting-started/) if you don't have the host running yet. The examples below listen on `http://127.0.0.1:5440`.
 
-```text
-main.posts { feed-timestamp: published_at; feed-title: title; feed-body: body; feed-link: https://feeds.example.test/posts/{slug} }
+The shop's `products` table has neither `description` nor `published_at`, so run this script on `shop` first. Another table with a text column and a date/time column needs no such change.
+
+```sql
+ALTER TABLE products
+  ADD description NVARCHAR(400) NOT NULL DEFAULT '',
+      published_at DATETIME2 NOT NULL DEFAULT '2026-12-01T09:00:00';
+GO
+
+UPDATE products SET description = 'Two-person tent, 2.1 kg', published_at = '2026-12-01T09:00:00' WHERE name = 'Trail tent';
+UPDATE products SET description = 'Compact folding burner', published_at = '2026-12-02T09:00:00' WHERE name = 'Camp stove';
+UPDATE products SET description = '300 lumens, USB charging', published_at = '2026-12-04T09:00:00' WHERE name = 'Headlamp';
 ```
 
-| Metadata key | Required | Purpose |
-|---|---|---|
-| `feed-timestamp` | yes | The date/time column that dates each item and orders the feed newest-first. Declaring it opts the table into feed publication. It must hold a point in time: `date`, `datetime`, `datetime2`, `smalldatetime`, `datetimeoffset`, `timestamp`, `timestamptz`, or Postgres's `timestamp with time zone` / `timestamp without time zone`. A `time` column (time of day only) is refused. |
-| `feed-title` | yes | A title column on the table, or a `{column}` template (e.g. `Post: {title}`). A bare name with no `{…}` is treated as a column name. |
-| `feed-body` | yes | The column whose value becomes the RSS `<description>` or Atom `<content type="html">`. |
-| `feed-link` | no | A per-item link, usually an absolute-URL template such as `https://feeds.example.test/posts/{slug}`. A value with no `{…}` is literal text. |
+### 1. Opt `products` in
 
-Additional load-time validation rules:
+BifrostQL only publishes tables you opt in, so add one rule to `BifrostQL:Metadata` in `appsettings.json` (see [Metadata rule syntax](/BifrostQL/reference/configuration/#metadata-rule-syntax)). The rule names the table first, then lists [metadata keys](/BifrostQL/reference/metadata-keys/) inside braces:
 
-- **Primary key required.** A feed table must define at least one primary-key column (single or composite) so item GUIDs and stable tiebreak ordering can identify rows.
-- **No field-encrypted columns.** Columns referenced by `feed-title`, `feed-body`, or `feed-link` cannot carry `encrypt` metadata; model load rejects field-encrypted columns on a feed.
-- **Null row values.** A `NULL` `feed-title` column renders an empty `<title>` element (or substitutes an empty string for that placeholder in a template). A `NULL` `feed-body` column omits the RSS `<description>` or Atom `<content>` element for that item. A `NULL` placeholder in `feed-link` substitutes an empty string, and omitting `feed-link` omits the item `<link>`. A `NULL` `feed-timestamp` or primary-key value fails closed for the request (logged server-side and returned as `404`).
+```text
+dbo.products { feed-timestamp: published_at; feed-title: name; feed-body: description; feed-link: https://shop.example/products/{id} }
+```
 
-Templates expand only `{column}` placeholders that match columns on the table, in a single pass. A row value that itself contains `{another_column}` stays literal text and is not re-expanded.
+If a feed rule is invalid, the host still starts, but this database's whole API refuses requests until you fix it: GraphQL returns HTTP 200 with `The server's BifrostQL configuration is invalid; an operator must correct it. The server log names the problem.`, and the log names the table, key, and reason.
 
-**Absolute links / base URL.** Feed readers dereference `<link>`/`<id>` out of band, so item links should be absolute. Put the site's base URL directly in the `feed-link` template (`https://feeds.example.test/posts/{slug}`); the feed itself does not synthesize a host from the request. The feed-level `<link>`/`<id>` come from `FeedOptions.Link` (below), also an absolute URL you supply.
+### 2. Add a token store
 
-## Register and mount
+Skip this step if your host signs callers in with JWTs and they send `Authorization: Bearer`; call `app.UseAuthentication()` before `app.UseBifrostFeeds()` in step 3 instead. A reader that only takes a URL, like Miniflux in step 5, needs the token store.
 
-`AddBifrostFeeds` takes a `FeedOptions` (presentation and bounds) and a mounting callback; `UseBifrostFeeds` mounts the branch.
+BifrostQL ships no built-in token store, so add a reader entry to `appsettings.json` without its secret and save `FeedTokens.cs`:
+
+```json
+"FeedTokens": [
+  { "Reader": "miniflux", "Tables": "products" }
+]
+```
 
 ```csharp
-using BifrostQL.Server;
+using System.Security.Claims;
+using System.Security.Cryptography;
+using System.Text;
 using BifrostQL.Server.Feeds;
 
-var builder = WebApplication.CreateBuilder(args);
+/// <summary>
+/// One token per reader (FeedTokens: Reader, Tables, Token), of which only the
+/// hash is kept. A token reaches the host through its environment
+/// (FeedTokens__0__Token), never a file.
+/// </summary>
+public sealed class FeedTokens : IFeedCredentialStore
+{
+    private readonly List<(byte[] Hash, FeedCredential Credential)> _tokens = [];
 
-builder.Services.AddBifrostQL(o => o.BindStandardConfig(builder.Configuration));
-builder.Services.AddBifrostFeeds(
-    new FeedOptions
+    public FeedTokens(IConfigurationSection tokens)
     {
-        Title = "Example Feed",
-        Link = "https://feeds.example.test/",
-        Author = "Example Operator",
-        Description = "Latest posts",
-        MaxItems = 50,
-        DefaultItems = 20,
-    },
-    o =>
+        foreach (var entry in tokens.GetChildren())
+        {
+            var reader = entry["Reader"] ?? throw new InvalidOperationException("FeedTokens entry without a Reader.");
+            var token = entry["Token"] ?? throw new InvalidOperationException($"Reader '{reader}' has no Token.");
+            var tables = entry["Tables"] ?? throw new InvalidOperationException($"Reader '{reader}' has no Tables.");
+            var principal = new ClaimsPrincipal(new ClaimsIdentity(
+                [new Claim(ClaimTypes.NameIdentifier, reader)], authenticationType: "feed"));
+            _tokens.Add((SHA256.HashData(Encoding.UTF8.GetBytes(token)),
+                new FeedCredential(principal, tables.Split(','), Enabled: true)));
+        }
+    }
+
+    public Task<FeedCredential?> ResolveAsync(string token, CancellationToken cancellationToken)
     {
-        o.RoutePrefix = "/feeds";
-        o.Endpoint = "/graphql";
-    });
+        var presented = SHA256.HashData(Encoding.UTF8.GetBytes(token));
+        FeedCredential? found = null;
+        foreach (var (hash, credential) in _tokens)
+        {
+            if (CryptographicOperations.FixedTimeEquals(presented, hash))
+                found = credential;
+        }
+        return Task.FromResult(found);
+    }
+}
+```
+
+### 3. Mount the endpoint and run
+
+Register `FeedTokens` (omit that line if you skipped step 2), call `AddBifrostFeeds`, and mount `UseBifrostFeeds` before `UseBifrostQL` in `Program.cs`. Feed options live in code with no `appsettings.json` section, and `UseBifrostFeeds` does nothing unless `AddBifrostFeeds` ran.
+
+```csharp
+using BifrostQL.Core.Model;
+using BifrostQL.Server;
+using BifrostQL.Server.Feeds;
+using BifrostQL.SqlServer;
+
+DbConnFactoryResolver.Register(BifrostDbProvider.SqlServer,
+    cs => new SqlServerDbConnFactory(cs));
+
+var builder = WebApplication.CreateBuilder(args);
+var config = builder.Configuration;
+
+builder.Services.AddBifrostQL(o => o.BindStandardConfig(config));
+
+builder.Services.AddSingleton<IFeedCredentialStore>(new FeedTokens(config.GetSection("FeedTokens")));
+builder.Services.AddBifrostFeeds(new FeedOptions
+{
+    Title = "Shop products",
+    Link = "https://shop.example/",
+    Author = "Shop",
+    Description = "New in the shop",
+});
 
 var app = builder.Build();
-
-// If the host accepts Bearer tokens, run authentication BEFORE UseBifrostFeeds.
-app.UseAuthentication();
 app.UseBifrostFeeds();
 app.UseBifrostQL();
-
 await app.RunAsync();
 ```
 
-### `FeedOptions`
+Make a long random `<token>` with `openssl rand -hex 32`, pass it through the environment, and start the host:
 
-| Property | Type | Default | Required | Effect |
-|---|---|---|---|---|
-| `Title` | `string` | — | yes | Channel/feed `<title>` in RSS and Atom. |
-| `Link` | `string` | — | yes | Absolute feed self/site URL emitted as RSS `<link>`, Atom `<id>`, and Atom `<link rel="self">`. |
-| `Author` | `string` | — | yes | Feed-level author name emitted as Atom `<author><name>` (required by RFC 4287 §4.1.1). |
-| `Description` | `string?` | `null` | no | RSS `<description>`. When `null`, RSS falls back to `Title`. Atom has no equivalent element. |
-| `MaxItems` | `int` | `50` | no | Server-side ceiling on items returned per request. A requested `limit` is clamped to this bound. |
-| `DefaultItems` | `int` | `20` | no | Page size used when the caller sends no `limit`. Clamped to `MaxItems`. |
+```bash
+FeedTokens__0__Token='<token>' dotnet run --urls http://127.0.0.1:5440
+```
 
-### `FeedEndpointOptions`
+To take a reader's access away in this sample, remove or change its entry and restart the host.
 
-| Property | Type | Default | Required | Effect |
-|---|---|---|---|---|
-| `Enabled` | `bool` | `false` (`true` via `AddBifrostFeeds`) | no | Controls whether `UseBifrostFeeds` mounts the feed branch. |
-| `RoutePrefix` | `string` | `"/feeds"` | no | Path prefix where the feed endpoint listens. |
-| `Endpoint` | `string?` | `null` | multi-endpoint hosts | Registered GraphQL endpoint path whose cached model and connection feed reads resolve against. `null` selects the single registered endpoint. |
-
-`FeedOptions.Title`, `Link`, `Description`, and `Author` are operator-supplied channel metadata rather than row data, and the writers still XML-escape them. `MaxItems` and `DefaultItems` are the only bounds: a caller's requested `limit` is clamped under `MaxItems`, so no request can widen the page.
-
-With multiple registered endpoints, set `Endpoint` explicitly. `UseBifrostFeeds()` refuses to start (`InvalidOperationException`) when it is unset with several endpoints registered, or names a path no endpoint is registered under, rather than start and fail every request.
-
-When `UseBifrostFeeds()` mounts an enabled endpoint, it emits a startup `Warning` under logger category `BifrostQL.Server.Feeds`:
+At startup, `UseBifrostFeeds()` logs a `Warning` under `BifrostQL.Server.Feeds`:
 
 ```text
 Syndication feed HTTP endpoint is ENABLED at prefix '/feeds'. This exposes an authenticated data front door; ensure Bearer auth and/or the feed credential store are trusted. Query-string ?token= credentials leak into access logs.
 ```
 
-## URL, query, and format behavior
+### 4. Verify with `curl`
 
-A feed is served at `<prefix>/<table>`, with an optional format suffix:
-
-| Route | Result |
-|---|---|
-| `/feeds/posts` | Format-negotiated (see below), default RSS 2.0. |
-| `/feeds/posts.rss` | RSS 2.0 explicitly. |
-| `/feeds/posts.atom` | Atom 1.0 explicitly. |
-| `/feeds/public.posts.rss` | The `posts` table of schema `public`. |
-
-`<table>` is the table's DB name or GraphQL name, case-insensitive. Qualify it as `schema.name` when two schemas define a table with that name: a bare name two schemas share names neither table and is a not-found.
-
-**Format negotiation** is deterministic: an explicit `.rss`/`.atom` suffix wins; otherwise an `Accept` header naming `application/atom+xml` selects Atom; otherwise RSS 2.0 is the default. An unrecognized `Accept` header falls through to RSS rather than returning `406`.
-
-### Elements emitted per format
-
-| Element | RSS 2.0 (`application/rss+xml; charset=utf-8`) | Atom 1.0 (`application/atom+xml; charset=utf-8`) |
-|---|---|---|
-| Feed title | `<channel><title>` from `FeedOptions.Title` | `<feed><title>` from `FeedOptions.Title` |
-| Feed link / id | `<channel><link>` from `FeedOptions.Link` | `<feed><id>` and `<link rel="self" href="...">` from `FeedOptions.Link` |
-| Feed description / author | `<channel><description>` from `FeedOptions.Description` (falls back to `Title`) | `<feed><author><name>` from `FeedOptions.Author` |
-| Feed updated | `<channel><lastBuildDate>` (RFC 1123 UTC of newest item; omitted when empty) | `<feed><updated>` (RFC 3339 UTC of newest item, or `1970-01-01T00:00:00Z` when empty) |
-| Item id | `<guid isPermaLink="false">` (RFC-4122 v5 UUID) | `<id>urn:uuid:<guid></id>` |
-| Item title | `<title>` from expanded `feed-title` | `<title>` from expanded `feed-title` |
-| Item timestamp | `<pubDate>` (RFC 1123 UTC) | `<updated>` (RFC 3339 UTC) |
-| Item link | `<link>` from expanded `feed-link` (omitted if unset) | `<link rel="alternate" href="...">` (omitted if unset) |
-| Item body | `<description>` from `feed-body` (omitted if `NULL`) | `<content type="html">` from `feed-body` (XML-escaped; omitted if `NULL`) |
-
-**Query parameters** (both optional, both bounded):
-
-| Param | Meaning |
-|---|---|
-| `since` | ISO-8601 lower bound; items strictly older are dropped. Normalized to UTC regardless of the offset. |
-| `limit` | Requested page size (non-negative integer), clamped under `MaxItems`. |
-
-A malformed or overflowing `since` or `limit` (such as a negative value or a 29-digit `limit`) returns `400`. Only `GET` and `HEAD` are served; any other method is `405` with an `Allow: GET, HEAD` header. `HEAD` returns the identical status, content-type, length, and validators with no body.
-
-Items are ordered newest-first by `feed-timestamp`, with the full primary key appended ascending as a deterministic tiebreak, so rows sharing a timestamp (including composite-key tables) order stably across requests. Each item id is a deterministic RFC-4122 v5 GUID derived from the complete primary key plus the timestamp, stable across processes and providers; a null key or timestamp fails closed rather than emitting an item with an ambiguous identity.
-
-### Verify the endpoint
-
-Request an Atom feed with a Bearer token:
+Check that anonymous requests fail closed. Without a credential, the feed returns a bare `401` with `WWW-Authenticate: Bearer`, `Content-Length: 0`, and no body:
 
 ```bash
-curl -i -H "Authorization: Bearer $TOKEN" \
-  "https://feeds.example.test/feeds/posts.atom?limit=2"
+curl -i http://127.0.0.1:5440/feeds/products.atom
 ```
+
+Now send the token in `Authorization: Bearer`:
+
+```bash
+curl -i -H 'Authorization: Bearer <token>' http://127.0.0.1:5440/feeds/products.atom
+```
+
+You get an Atom 1.0 feed starting with Headlamp:
 
 ```text
 HTTP/1.1 200 OK
 Content-Type: application/atom+xml; charset=utf-8
-Cache-Control: private
-ETag: "9F86D081884C7D659A2FEAA0C55AD015A3BF4F1B2B0B822CD15D6C15B0F00A08"
-Last-Modified: Mon, 01 Jun 2026 12:00:00 GMT
+Cache-Control: private, no-cache
+ETag: "..."
+Last-Modified: Fri, 04 Dec 2026 09:00:00 GMT
 
 <?xml version="1.0" encoding="utf-8"?>
 <feed xmlns="http://www.w3.org/2005/Atom">
-  <id>https://feeds.example.test/</id>
-  <title>Example Feed</title>
-  <updated>2026-06-01T12:00:00Z</updated>
+  <id>urn:uuid:...</id>
+  <title>Shop products</title>
+  <updated>2026-12-04T09:00:00Z</updated>
   <author>
-    <name>Example Operator</name>
+    <name>Shop</name>
   </author>
-  <link rel="self" href="https://feeds.example.test/" />
+  <link rel="self" href="https://shop.example/feeds/products.atom" />
+  <link rel="alternate" href="https://shop.example/" />
   <entry>
-    <id>urn:uuid:7b9e6c1a-4f3d-5a8b-9c2e-1d0b9a7c6e50</id>
-    <title>Hello Feeds</title>
-    <updated>2026-06-01T12:00:00Z</updated>
-    <link rel="alternate" href="https://feeds.example.test/posts/hello-feeds" />
-    <content type="html">First post body</content>
+    <id>urn:uuid:a7ca2d1e-f0ae-5c0d-9d0c-09a59533abb5</id>
+    <title>Headlamp</title>
+    <updated>2026-12-04T09:00:00Z</updated>
+    <link rel="alternate" href="https://shop.example/products/3" />
+    <content type="html">300 lumens, USB charging</content>
   </entry>
+  <!-- Camp stove, Trail tent -->
 </feed>
 ```
 
-Re-request with the returned `ETag` to verify conditional GET:
+### 5. Subscribe in Miniflux and add a product
 
-```bash
-curl -i -H "Authorization: Bearer $TOKEN" \
-  -H 'If-None-Match: "9F86D081884C7D659A2FEAA0C55AD015A3BF4F1B2B0B822CD15D6C15B0F00A08"' \
-  "https://feeds.example.test/feeds/posts.atom?limit=2"
+Readers like Miniflux subscribe with a URL, so point it at `http://127.0.0.1:5440/feeds/products.atom?token=<token>` (see the `?token=` caution in [How readers get in](#how-readers-get-in)). The run command in step 3 listens on `127.0.0.1` only, so a reader in a container can't reach it. To let a remote or containerized reader poll the feed, the host must listen on an address the reader reaches, behind HTTPS, which opens it to that network.
+
+When Miniflux refreshes and sends back the `ETag` in `If-None-Match`, an unchanged feed returns `304 Not Modified`. Now Mia adds a product to `shop`:
+
+```sql
+INSERT INTO products (name, price, description, published_at)
+VALUES ('Trekking poles', 45.00, 'Carbon, pair', SYSUTCDATETIME());
 ```
 
-```text
-HTTP/1.1 304 Not Modified
-Cache-Control: private
-ETag: "9F86D081884C7D659A2FEAA0C55AD015A3BF4F1B2B0B822CD15D6C15B0F00A08"
-Last-Modified: Mon, 01 Jun 2026 12:00:00 GMT
-```
+On its next poll, Miniflux gets `200 OK` and shows Trekking poles.
 
-## Identity: Bearer vs a host-owned revocable token
+## How readers get in
 
-The feed authenticates before any model lookup, planning, cache evaluation, or rendering, so an unauthenticated request gets the identical `401` for every single-segment table name and existence is never leaked before the gate. Two identity paths are accepted:
+Empty or multi-segment paths (`/feeds/`, `/feeds/a/b`) return `404` before sign-in, and methods besides `GET` or `HEAD` return `405` with `Allow: GET, HEAD`. Every other request checks credentials before looking up a table or running a query.
 
-- **Bearer (preferred).** Identity is read from `HttpContext.User` and projected by the shared `IBifrostAuthContextFactory` (subject → user id, tenant claim → tenant id, roles → roles). Run `UseAuthentication` before `UseBifrostFeeds`.
-- **`?token=` query credential (or unvalidated Bearer token).** For readers that cannot send a host-validated JWT. BifrostQL ships no built-in token store. The host mints, revokes, expires, and rotates tokens behind `IFeedCredentialStore`. A deployment that only accepts host-validated Bearer tokens registers no store, and every scoped-token request then fails closed. The store owns the constant-time, anti-enumeration token comparison; the feed never logs or retains raw secret material. An unknown, revoked, disabled, expired, or empty-allow-list token fails closed with the same `401`.
+For token and unauthenticated callers, an unknown table, an uncovered table, and a wrong token all get the same bare `401` across `GET`, `HEAD`, and both formats; a caller signed in with a JWT gets `404` for an unknown table. A table is covered when it's on the token's list, so token callers can't probe tables outside their list.
+
+- **Signed-in Bearer JWT (preferred)**: Configure host auth ([Authentication](/BifrostQL/guides/authentication/)) and call `app.UseAuthentication()` before `app.UseBifrostFeeds()`; calling it with auth disabled stops startup. BifrostQL reads the user ID, tenant, and roles from `HttpContext.User`; no token list applies, and table rules decide access.
+- **Scoped token (`IFeedCredentialStore`)**: When `HttpContext.User` isn't signed in, BifrostQL looks up a token in your store. An `Authorization: Bearer` header wins; when it's present, `?token=` isn't tried. Without a store, scoped-token requests return `401`.
 
 :::caution[A query-string token leaks into access logs]
-A `?token=` value is recorded by intermediaries and access logs. Prefer `Authorization: Bearer`, which takes precedence when both are present. Every response to a query-token request is served `Cache-Control: private, no-store` so a shared cache never retains it; Bearer responses are `Cache-Control: private`.
+Intermediaries, browser history, access logs, and ASP.NET `Information` request logs record `?token=` URLs. Prefer `Authorization: Bearer` when your client supports it. BifrostQL's feed code never logs raw tokens in failure messages or ETags.
 :::
 
-### Implementing `IFeedCredentialStore`
+<details>
+<summary>IFeedCredentialStore contract and token rules</summary>
+
+Your store implements `IFeedCredentialStore` and returns a `FeedCredential` or `null`:
 
 ```csharp
 public interface IFeedCredentialStore
@@ -214,84 +224,156 @@ public sealed record FeedCredential(
     DateTimeOffset? ExpiresAt = null);
 ```
 
-`Principal` is a candidate identity that `FeedAuthenticator` projects through `IBifrostAuthContextFactory`; a principal that projects to an empty user context fails closed with `401`. `AllowedTables` lists the feed tables the token may read (an empty collection fails closed). Setting `Enabled` to `false` or setting `ExpiresAt` to a time at or before `DateTimeOffset.UtcNow` produces the same `401` as returning `null`.
+A `Principal` with no usable identity claims, empty `AllowedTables`, `Enabled = false`, or `ExpiresAt <= DateTimeOffset.UtcNow` returns `401`, just like `null`. Your store owns token comparison (`FeedTokens` hashes each token with SHA-256 and checks every entry with `CryptographicOperations.FixedTimeEquals`).
+
+</details>
+
+## Entries, edits, and feed identity
+
+Items sort newest-first by `feed-timestamp`, with the full primary key ascending as a tiebreak across single and composite keys. Each item gets a deterministic RFC-4122 v5 UUID from its full primary key and `feed-timestamp`.
+
+- **Same-timestamp edit**: Changing a title, body, or link keeps the entry ID and changes the `ETag`, so revalidating readers get `200 OK`. Whether a reader redraws an entry it already saved depends on that reader.
+- **Timestamp change**: Moving `feed-timestamp` creates a new entry ID. In Miniflux, the edited item then stands beside the old one; other readers decide for themselves. Treat `feed-timestamp` as a publish date to avoid duplicates.
+
+Each table gets its own Atom `<id>` (`urn:uuid:...`), `<link rel="self">` on `FeedOptions.Link`'s scheme and host, and `<link rel="alternate">` pointing to `FeedOptions.Link`, while every table shares `FeedOptions.Title`. Put your base URL in `feed-link`, because BifrostQL never builds a host from the incoming request. Templates expand matching `{column}` placeholders in one pass, so a `{other_column}` value in a row stays literal text.
+
+Both writers escape XML characters in titles and bodies so row values can't break the feed markup. Even so, BifrostQL passes HTML in `feed-body` on to the reader unchanged in meaning. Some readers clean it, but don't count on that; clean the column before storing it if other people can write to it.
+
+<details>
+<summary>Edge cases: NULL values, relative links, and reverse proxies</summary>
+
+- A `NULL` `feed-title` renders an empty `<title>` or empty placeholder.
+- A `NULL` `feed-body` omits RSS `<description>` and Atom `<content>`.
+- A `NULL` `feed-timestamp` or primary key returns `404`, and the server log says why.
+- A non-absolute `FeedOptions.Link` makes Atom `<link rel="self">` relative.
+- A proxy that strips a path prefix causes Atom `<link rel="self">` to omit that prefix.
+
+</details>
+
+## Caching and conditional GET
+
+Every `200` and `304` response sends a strong `ETag` and `Last-Modified`. The `ETag` hashes the served feed text and the caller's claims (never the raw token); edits outside the returned page leave it unchanged.
+
+Revalidate with `If-None-Match`:
+
+```bash
+curl -i -H 'Authorization: Bearer <token>' \
+  -H 'If-None-Match: "<etag>"' \
+  http://127.0.0.1:5440/feeds/products.atom
+```
+
+Only `If-None-Match` returns `304 Not Modified`, with the same headers and no body. `If-Modified-Since` alone always returns `200 OK`, because edits don't have to move `feed-timestamp`.
+
+Two tenants never share an `ETag` even on identical bytes, while two tokens for the same principal share one. Empty feeds send `Last-Modified: Thu, 01 Jan 1970 00:00:00 GMT` and a stable `ETag`, so unchanged empty feeds return `304`.
+
+BifrostQL sets `Cache-Control` before sign-in, so `401` responses carry the same header:
+
+| Request | `Cache-Control` |
+|---|---|
+| Without `?token=` | `private, no-cache` (clients may cache a copy, but must revalidate) |
+| With `?token=` | `private, no-store` (clients and shared caches must not store it) |
+
+## Who sees which rows
+
+Feed reads enforce GraphQL's row rules: tenant isolation keeps tenants separate, soft-delete filters hide deleted rows, and policies enforce table, row, and column access ([Authorization Policies](/BifrostQL/guides/authorization/)).
+
+In `shop`, `orders` splits across the `west` and `east` regions, though it has no date/time column yet. To publish a tenant-filtered table like `orders`, add a date/time column for `feed-timestamp` alongside the tenant filter, and attach `LocalAuthClaims.Tenant` (`"bifrost:tenant"`) with `"west"` or `"east"` to the `ClaimsPrincipal` in `FeedCredential`. A `west` token then sees only `west` orders and gets a distinct `ETag` from `east`.
+
+If a policy denies reads on a column used by `feed-title` or `feed-body` (`policy-actions: read`), the whole feed returns `404` for both Bearer and scoped-token callers, and the server log says why.
+
+## Reference
+
+### Metadata keys
+
+Every feed table needs a single or composite primary key, and columns used by `feed-title`, `feed-body`, or `feed-link` can't carry `encrypt` metadata.
+
+| Key | Required | Purpose |
+|---|---|---|
+| `feed-timestamp` | yes | Opt-in date/time column that dates and orders items. Valid types are `date`, `datetime`, `datetime2`, `smalldatetime`, `datetimeoffset`, `timestamptz`, Postgres `timestamp with/without time zone`, and `timestamp` (not on SQL Server, where it's a row version); `time` is refused. |
+| `feed-title` | yes | Title column name or `{column}` template (`Product: {name}`); a bare name refers to a column. |
+| `feed-body` | yes | Column rendered as RSS `<description>` or Atom `<content type="html">`. |
+| `feed-link` | no | Per-item link template, or literal text without `{...}`. |
+
+### Options
+
+Pass a second callback to `AddBifrostFeeds` to change the route prefix or pick a target GraphQL endpoint; on multi-endpoint hosts, omitting `Endpoint` stops startup with an error:
 
 ```csharp
-using System.Security.Claims;
-using System.Security.Cryptography;
-using System.Text;
-using BifrostQL.Server.Feeds;
-
-public sealed class HashFeedCredentialStore : IFeedCredentialStore
+builder.Services.AddBifrostFeeds(feedOptions, endpoint =>
 {
-    private readonly IReadOnlyList<(byte[] TokenHash, FeedCredential Credential)> _entries;
-
-    public HashFeedCredentialStore(IReadOnlyList<(byte[] TokenHash, FeedCredential Credential)> entries)
-        => _entries = entries;
-
-    public Task<FeedCredential?> ResolveAsync(string token, CancellationToken cancellationToken)
-    {
-        var presentedHash = SHA256.HashData(Encoding.UTF8.GetBytes(token));
-        FeedCredential? matched = null;
-
-        // Scan every entry in constant time so unknown and known tokens do not differ by timing.
-        foreach (var (expectedHash, credential) in _entries)
-        {
-            if (CryptographicOperations.FixedTimeEquals(presentedHash, expectedHash))
-                matched = credential;
-        }
-
-        return Task.FromResult(matched);
-    }
-}
+    endpoint.RoutePrefix = "/feeds";
+    endpoint.Endpoint = "/graphql";
+});
 ```
 
-Register your store in DI. `FeedAuthenticator` resolves it when it is first constructed, so the order relative to `AddBifrostFeeds` does not matter:
+| Option | Type | Default | Effect |
+|---|---|---|---|
+| `FeedOptions.Title` | `string` | required | Sets the RSS and Atom `<title>`. |
+| `FeedOptions.Link` | `string` | required | Sets RSS `<link>`, Atom `<link rel="alternate">`, and the Atom self-link host. |
+| `FeedOptions.Author` | `string` | required | Sets Atom `<author><name>` (RFC 4287 §4.1.1). |
+| `FeedOptions.Description` | `string?` | `null` | Sets optional RSS `<description>`. |
+| `FeedOptions.MaxItems` | `int` | `50` | Caps items per request; requested `limit` clamps here. |
+| `FeedOptions.DefaultItems` | `int` | `20` | Sets default page size when `limit` is omitted, clamped to `MaxItems`. |
+| `FeedEndpointOptions.RoutePrefix` | `string` | `"/feeds"` | Sets the feed route prefix. |
+| `FeedEndpointOptions.Endpoint` | `string?` | `null` | Selects the target GraphQL endpoint on multi-endpoint hosts. |
 
-```csharp
-// entries: your (SHA-256 token hash, FeedCredential) pairs, loaded from wherever you keep them.
-builder.Services.AddSingleton<IFeedCredentialStore>(new HashFeedCredentialStore(entries));
-builder.Services.AddBifrostFeeds(feedOptions, o => o.RoutePrefix = "/feeds");
-```
+### Routes and query parameters
 
-A scoped token's allow-list entries use the same names as the route, and they are checked against the table the route resolves to, not the route text. An entry naming a bare name two schemas share covers neither table, and a token for `public.posts` reaches `public.posts` by any spelling of it but never `internal.posts`.
+| Route | Format and table |
+|---|---|
+| `/feeds/products` | Negotiated from `Accept`, defaulting to RSS 2.0. |
+| `/feeds/products.rss` | RSS 2.0 for `products`. |
+| `/feeds/products.atom` | Atom 1.0 for `products`. |
+| `/feeds/dbo.products.rss` | RSS 2.0 for `products` in `dbo`. |
 
-### Status codes by caller class
+Table names are case-insensitive. When two schemas share a name, qualify it as `schema.table` in both URLs and `AllowedTables`, because a bare shared name matches neither table. Explicit `.rss` or `.atom` wins; otherwise `Accept: application/atom+xml` selects Atom, and anything else returns RSS 2.0 (never `406`). `HEAD` returns the same status and headers as `GET` with no body.
 
-| Caller | Unknown / non-feed / ambiguous table | Uncovered feed table | Policy-denied read or internal read error | Malformed `since` or `limit` |
+| Parameter | Meaning |
+|---|---|
+| `since` | Lower-bound date and time (use ISO-8601, such as `2026-12-04T00:00:00Z`), normalized to UTC; strictly older items drop. |
+| `limit` | Non-negative page size (such as `1`), clamped to `MaxItems`. |
+
+Malformed or overflowing `since` or `limit` values (such as negative numbers) return `400` for Bearer callers and covered scoped tokens.
+
+<details>
+<summary>RSS 2.0 and Atom 1.0 element mapping</summary>
+
+| Element | RSS 2.0 (`application/rss+xml; charset=utf-8`) | Atom 1.0 (`application/atom+xml; charset=utf-8`) |
+|---|---|---|
+| Feed title | `<channel><title>` | `<feed><title>` |
+| Feed id | none | `<id>urn:uuid:...</id>` |
+| Feed link | `<channel><link>` | `<link rel="self">`, `<link rel="alternate">` |
+| Feed description / author | `<channel><description>` | `<feed><author><name>` |
+| Feed updated | `<lastBuildDate>` (RFC 1123 UTC) | `<updated>` (RFC 3339 UTC; `1970-01-01T00:00:00Z` if empty) |
+| Item id | `<guid isPermaLink="false">` | `<id>urn:uuid:<guid></id>` |
+| Item title | `<title>` | `<title>` |
+| Item timestamp | `<pubDate>` (RFC 1123 UTC) | `<updated>` (RFC 3339 UTC) |
+| Item link | `<link>` | `<link rel="alternate">` |
+| Item body | `<description>` | `<content type="html">` |
+
+</details>
+
+### Status codes
+
+| Caller | Valid feed request | Unknown, non-feed, or ambiguous table | Policy-denied or read error | Bad `since` or `limit` |
 |---|---|---|---|---|
-| Unauthenticated (no credential, or invalid/revoked/expired token) | `401` | `401` | `401` | `401` |
-| Scoped token (`IFeedCredentialStore`) | `401` | `401` | `404` (on a covered table) | `401` on uncovered routes; `400` on a covered table |
-| Bearer (`HttpContext.User`) | `404` | n/a (unscoped) | `404` | `400` |
+| Unauthenticated or invalid token | `401` | `401` | `401` | `401` |
+| Scoped token (table not on its list) | `401` | `401` | `401` | `401` |
+| Scoped token (table on its list) | `200` | `401` | `404` | `400` |
+| Signed-in Bearer (`HttpContext.User`) | `200` | `404` | `404` | `400` |
 
-Every `401` response is byte-identical on the wire: a bare `401` with `WWW-Authenticate: Bearer`, `Content-Length: 0`, and no body across `GET`, `HEAD`, and both formats. Unauthenticated and scoped-token callers therefore cannot probe which tables exist outside their allow-list. An authenticated Bearer caller receives `404` for an unknown, non-feed, or ambiguous table, so table existence is visible to authenticated Bearer principals; a read denied by policy or any Bifrost-internal read error maps to that same sanitized `404`, with full detail logged server-side only. Non-`GET`/`HEAD` requests return `405` before authentication, and empty or multi-segment paths (such as `/feeds/` or `/feeds/a/b`) return `404` before authentication.
+### Invalid feed rules
 
-## Caching semantics (conditional GET)
+When a feed rule is invalid, the server log names the table, key, and reason:
 
-Each response carries a strong `ETag` and a `Last-Modified` derived only from the authorized, transformer-filtered result set plus the request representation (format + a token-free identity partition). A matching `If-None-Match` (or `If-Modified-Since` when `If-None-Match` is absent) yields `304 Not Modified` with the validator still present and no body.
-
-- **Cross-tenant non-reuse.** The validator folds an identity partition, so two different principals never share an `ETag` even on byte-identical content: tenant A's validator cannot let tenant B revalidate, and a shared cache cannot serve A's representation to B.
-- **Token-free.** The partition is derived from projected claims rather than the raw feed token, so two different tokens mapping to the same principal produce the same `ETag` (cache-shareable), while different principals never collide.
-
-An empty authorized result set uses a fixed deterministic `Last-Modified` (Unix epoch) and a stable `ETag`, so polling an unchanged empty feed gets a deterministic `304` rather than a wall-clock value that defeats conditional GET.
-
-## Safety: hostile content stays inert
-
-Both writers serialize values through `XmlWriter`, which escapes `< > & "` unconditionally, with no CDATA and no string-spliced markup anywhere. A hostile row value — a title containing `</item></channel><script>…`, a body containing `]]>` — is emitted as inert escaped text and can never break out of its element. This holds for both the RSS and Atom writers and is asserted end-to-end by parsing the output with the .NET XML APIs and confirming the document structure is unchanged.
-
-## Non-goals
-
-The feed surface is deliberately minimal. It does not:
-
-- implement **WebSub**/PubSubHubbub or any push/subscription protocol — it is a pull surface only;
-- **aggregate** across tables or endpoints — one feed maps to one table;
-- **sanitize** row HTML — values are escaped, not scrubbed; a body is emitted verbatim as escaped text (Atom `content type="html"`), and it is the publisher's responsibility that stored content is appropriate;
-- expose any **write** path — feeds are read-only; there is no feed mutation, and reads still cross the full transformer pipeline.
+- A missing `feed-timestamp` logs `feed-* metadata requires a non-empty feed-timestamp column to opt the table into publication`.
+- A column of type `time` logs `feed timestamps must be date/time-typed`.
+- A missing `feed-body` logs `a feed requires a non-empty body column`.
 
 ## Related
 
-- [Authentication](/BifrostQL/guides/authentication/) — configuring JWT Bearer, OIDC, and local authentication that feed `HttpContext.User`.
-- [Authorization Policies](/BifrostQL/guides/authorization/) — table, row, and column policies enforced on feed reads.
-- [Metadata Key Reference: Feed](/BifrostQL/reference/metadata-keys/#feed) — generated reference for all `feed-*` metadata keys.
-- [Protocol Adapters](/BifrostQL/concepts/protocol-adapters/) — how non-GraphQL front doors share the query pipeline and identity seam.
-- [Authoring a Protocol Adapter](/BifrostQL/guides/protocol-adapters/) — building custom front doors over `IQueryIntentExecutor` and `IBifrostAuthContextFactory`.
+- [Authentication](/BifrostQL/guides/authentication/): JWT Bearer, OIDC, and local auth for `HttpContext.User`.
+- [Authorization Policies](/BifrostQL/guides/authorization/): table, row, column, and tenant policies on feeds.
+- [Metadata Key Reference: Feed](/BifrostQL/reference/metadata-keys/#feed): all `feed-*` metadata keys.
+- [Protocol Adapters](/BifrostQL/concepts/protocol-adapters/): how non-GraphQL endpoints share row rules and auth.
+- [Authoring a Protocol Adapter](/BifrostQL/guides/protocol-adapters/): building a custom protocol endpoint.

@@ -112,6 +112,20 @@ public sealed class AppSchemaAccountDefaultsTests : IAsyncLifetime
         model.EavConfigs.Should().Contain(c => c.MetaTableDbName == "wp_usermeta");
     }
 
+    /// <summary>A host that already guards these names with rules of its own must still load.</summary>
+    [Theory]
+    [InlineData("main.wp_users { policy-actions: read; policy-read-deny: user_pass, user_activation_key }")]
+    [InlineData("main.wp_usermeta { policy-actions: read; policy-read-deny: meta_value }")]
+    [InlineData("main.wp_usermeta { eav-parent: wp_users; eav-fk: user_id; eav-key: meta_key; eav-value: meta_value }")]
+    [InlineData("main.wp_usermeta { label: meta_key }")]
+    public async Task RulesThatNameTheHiddenData_StillLoad(string rule)
+    {
+        var model = await LoadAsync(WordPress, rule);
+
+        HiddenColumns(model, "wp_users").Should().BeEquivalentTo("user_pass", "user_activation_key");
+        Published(model).Should().NotContain("wp_usermeta");
+    }
+
     [Theory]
     [InlineData(":root { auto-detect-app: disabled }")]
     [InlineData(":root { app-schema: none }")]

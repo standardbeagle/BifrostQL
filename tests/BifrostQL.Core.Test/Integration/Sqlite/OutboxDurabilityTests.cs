@@ -296,8 +296,8 @@ public sealed class OutboxDurabilityTests : IAsyncLifetime
         (await ReadAsync(ids[0])).Attempts.Should().Be(1);
         foreach (var id in ids.Skip(1))
             (await ReadAsync(id)).Should().Be((false, 0L, false), "a row the sink held back spends no attempt");
-        OutboxDispatcher.NextDelay(outcome, 100, () => 0.0, null, delivery.BaseBackoff, delivery.MaxBackoff)
-            .Should().BeGreaterThanOrEqualTo(TimeSpan.FromSeconds(30), "Retry-After is honoured");
+        outcome.NextRetry.Should().BeGreaterThanOrEqualTo(TimeSpan.FromSeconds(30), "Retry-After is honoured");
+        outcome.Deferred.Should().BeGreaterThan(TimeSpan.FromSeconds(29), "the sink holds the other rows back as long");
         guard.Status.State.Should().Be(CdcSinkState.BackingOff);
 
         await DrainAsync(sink, delivery, Created.AddSeconds(10));
@@ -451,7 +451,7 @@ public sealed class OutboxDurabilityTests : IAsyncLifetime
 
         var outcome = await DrainAsync(sink, Defaults(), Created);
 
-        OutboxDispatcher.NextDelay(outcome, 100, () => 0.0).Should().BeGreaterThanOrEqualTo(PostmarkEventSink.UnknownOutcomeDelay);
+        outcome.NextRetry.Should().BeGreaterThanOrEqualTo(PostmarkEventSink.UnknownOutcomeDelay);
     }
 
     [Fact]

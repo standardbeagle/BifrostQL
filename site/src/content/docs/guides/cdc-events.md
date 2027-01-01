@@ -35,14 +35,22 @@ CREATE TABLE __outbox (
 See [Outbox table schema](/BifrostQL/concepts/cdc-outbound-events/#outbox-table-schema)
 for SQL Server and Postgres DDL.
 
-Unlike history tables, the outbox table is published in the GraphQL schema by
-default. Do not set `visibility: hidden` on it: hiding a table removes it from
-the model's active table set, which causes model load to reject `outbox-table`
-as a missing table. To block API callers from reading or writing the outbox
-table, use authorization policy — either `:root { policy-default: deny }`
-without granting `policy-actions` on the outbox table, or
-`main.__outbox { policy-default: deny }`. The outbox writer and dispatcher access
-the table directly via parameterized SQL and are unaffected by table policies.
+In versions after NuGet 0.4.1326 the outbox table is closed to API callers: no endpoint or profile of
+the host serves it, for reading or writing, whatever a wildcard rule says. To let callers read it, name
+it in the endpoint's base metadata, without a wildcard:
+
+```text
+main.__outbox { visibility: visible; tenant-filter: tenant; policy-actions: read[operator] }
+```
+
+`tenant-filter: tenant` shows a caller the events of their own tenant only. The `payload` column holds
+every captured column of the source row, also one a policy hides on the source table, so open the outbox
+to operators and not to every user. A profile may hide an opened outbox and cannot open a closed one.
+Inserts, updates and deletes through the API are refused even when `policy-actions` lists them. Queue a
+row with SQL, a trigger or a database function instead.
+
+On NuGet 0.4.1326 and earlier, keep `main.__outbox { policy-default: deny }` in the metadata, and grant no
+`policy-actions` on the table.
 
 ## 2. Point the model at the outbox
 
@@ -777,4 +785,4 @@ WHERE dispatched_at IS NOT NULL
 - [Change Data Capture & Outbound Events](/BifrostQL/concepts/cdc-outbound-events/) — architecture, SQL Server and Postgres outbox DDL, and delivery guarantees
 - [Recording Row Change History](/BifrostQL/guides/change-history/) — before/after audit trails written in the same transaction
 - [Deferred and Reversible Change Sets](/BifrostQL/guides/deferred-effects/) — holding CDC events until an undo window closes or a reviewer approves
-- [Row and Column Authorization Policies](/BifrostQL/guides/authorization/) — restricting client access to the outbox table with `policy-default: deny`
+- [Row and Column Authorization Policies](/BifrostQL/guides/authorization/) — who may read an outbox table you open

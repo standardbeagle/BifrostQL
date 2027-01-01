@@ -132,7 +132,8 @@ namespace BifrostQL.Server.Auth.ApiTokens
             var endpoint = settings.Endpoint?.ToLowerInvariant();
             Inputs inputs;
             if (endpoint is not null)
-                inputs = await cache.GetValueAsync(endpoint);
+                inputs = cache.HasPath(endpoint) ? await cache.GetValueAsync(endpoint)
+                    : throw Fault($"ApiTokens:Endpoint '{endpoint}' is not a registered GraphQL endpoint.");
             else if (cache.Count == 1)
             {
                 endpoint = cache.Paths[0];

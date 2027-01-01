@@ -68,7 +68,7 @@ namespace BifrostQL.Server.Grpc
             string? operationId,
             CancellationToken cancellationToken)
         {
-            var (primaryKey, data) = SplitKeyAndData(table, requestValues);
+            var (primaryKey, data) = SplitKeyAndData(table, requestValues, userContext);
             var intent = new MutationIntent
             {
                 Table = MutationIntent.TableNameOf(table),
@@ -104,7 +104,7 @@ namespace BifrostQL.Server.Grpc
                 // metadata is soft-deleted by its transformer — the adapter never special-cases it
                 // (invariant 7c).
                 Data = new Dictionary<string, object?>(),
-                PrimaryKey = KeyValues(table, requestValues),
+                PrimaryKey = GrpcReadDispatcher.KeyValues(table, requestValues, userContext),
                 UserContext = UserContexts.Copy(userContext),
                 Endpoint = endpoint,
                 OperationId = operationId,
@@ -121,7 +121,7 @@ namespace BifrostQL.Server.Grpc
         /// and the SET data (every non-key column present). Never index-zero-reduces a composite key.
         /// </summary>
         private static (object?[] PrimaryKey, Dictionary<string, object?> Data) SplitKeyAndData(
-            IDbTable table, IReadOnlyDictionary<string, object?> requestValues)
+            IDbTable table, IReadOnlyDictionary<string, object?> requestValues, IDictionary<string, object?> userContext)
         {
             var keyNames = new HashSet<string>(
                 table.KeyColumns.Select(c => c.GraphQlName), StringComparer.OrdinalIgnoreCase);
@@ -129,27 +129,7 @@ namespace BifrostQL.Server.Grpc
             foreach (var (name, value) in requestValues)
                 if (!keyNames.Contains(name))
                     data[name] = value;
-            return (KeyValues(table, requestValues), data);
-        }
-
-        /// <summary>
-        /// Reads the positional primary-key values in declared key-column order (composite-PK safe).
-        /// A missing key field is a clean INVALID_ARGUMENT naming ONLY the request field — never an
-        /// internal column/table/SQL identifier (invariant 3). Mirrors <see cref="GrpcReadDispatcher"/>'s
-        /// Get key extraction so read and write address a row identically.
-        /// </summary>
-        private static object?[] KeyValues(IDbTable table, IReadOnlyDictionary<string, object?> requestValues)
-        {
-            var keyColumns = table.KeyColumns.ToList();
-            var keyValues = new object?[keyColumns.Count];
-            for (var i = 0; i < keyColumns.Count; i++)
-            {
-                if (!requestValues.TryGetValue(keyColumns[i].GraphQlName, out var value))
-                    throw GrpcRequestException.InvalidField(
-                        keyColumns[i].GraphQlName, "Required primary-key field is missing.");
-                keyValues[i] = value;
-            }
-            return keyValues;
+            return (GrpcReadDispatcher.KeyValues(table, requestValues, userContext), data);
         }
     }
 }

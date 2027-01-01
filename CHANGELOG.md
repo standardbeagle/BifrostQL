@@ -89,6 +89,11 @@ apply each breaking or behaviour-change step on the way.
 
 ### Changed
 
+- **gRPC server reflection and the data calls share one contract.** Reflection describes the methods and fields the
+  caller's own calls serve, from the same model, with the field numbers the server decodes, in write requests too.
+  Each reflection request is answered from the schema as loaded at that moment. A caller who may not see a table's
+  whole key is shown `List`, `Stream` and `Insert` for it, not the methods that address a row by key. Export the
+  descriptor set again for clients generated from one.
 - **A trail entry shows each recorded column as the row itself does.** Blind-index and `visibility: hidden` columns
   are in neither image nor in `changed_columns`, for older entries too; blind-index columns are no longer recorded.
   `changed_columns` leaves out a column the caller may not read, and the policy applies to the key in `entity_id` and
@@ -134,6 +139,8 @@ apply each breaking or behaviour-change step on the way.
 
 ### Fixed
 
+- **A SQLite table whose column names differ only in characters GraphQL does not allow loads.** `first-name` and
+  `first_name` become `first_name` and `first_name_1`, as on the other engines.
 - **The engine metrics count every write.** Only a write that changed a row was counted, always as a success, so a
   failing or refused write did not show, and writes had no durations. Each mutation field and each adapter write is
   now one `write` request with an outcome of `success`, `error` or `denied`, and records its transformer and SQL

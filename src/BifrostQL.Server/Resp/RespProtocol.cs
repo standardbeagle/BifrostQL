@@ -223,6 +223,18 @@ namespace BifrostQL.Server.Resp
         public const string InvalidValueError = "ERR a value in the command is not valid for its column";
 
         /// <summary>
+        /// Refusal for a write a database constraint or trigger rejected: a duplicate key, a missing
+        /// or still-referenced related row, a failed check. Fixed and identifier-free.
+        /// </summary>
+        public const string ConstraintError = "ERR the write conflicts with a constraint or with the stored data";
+
+        /// <summary>A write rolled back to end a deadlock: nothing was saved, and it can be sent again.</summary>
+        public const string SaveConflictError = "TRYAGAIN " + BifrostQL.Core.Resolvers.BifrostExecutionError.SaveConflictMessage;
+
+        /// <summary>A command whose database statement ran past its time limit.</summary>
+        public const string StatementTimeoutError = "ERR " + BifrostQL.Core.Resolvers.BifrostExecutionError.StatementTimeoutMessage;
+
+        /// <summary>
         /// Refusal for a command the authorization policy denied. Uses Redis's own
         /// <c>-NOPERM</c> prefix, which clients already treat as a terminal permission
         /// failure rather than a retryable server fault. Deliberately identifier-free: the
@@ -290,7 +302,14 @@ namespace BifrostQL.Server.Resp
 
         /// <summary>Server identity advertised in HELLO / INFO. Honest — this is not a real Redis.</summary>
         public const string ServerName = "bifrostql";
-        public const string ServerVersion = "1.0.0";
+        /// <summary>
+        /// The Redis version HELLO and INFO report. Clients choose commands by it, so it claims no
+        /// more than is served: 2.8 is where StackExchange.Redis starts listing keys with SCAN
+        /// instead of KEYS, and below 4.0 it deletes with DEL rather than UNLINK (from 6.0 it also
+        /// expects commands this front door lacks, such as GETDEL). redis-cli reads it only to
+        /// filter its interactive help hints. Raising it means serving what the client then sends.
+        /// </summary>
+        public const string ServerVersion = "2.8.0";
         public const string ServerMode = "standalone";
         public const string ServerRole = "master";
     }

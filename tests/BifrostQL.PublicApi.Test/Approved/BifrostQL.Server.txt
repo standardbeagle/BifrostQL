@@ -1737,6 +1737,8 @@ namespace BifrostQL.Server.Resp
         public int MaxPreAuthFrameLength { get; set; }
         public int Port { get; set; }
         public bool RequireAuthentication { get; set; }
+        [System.Obsolete("ScanCursorSecret is no longer used: SCAN cursors are held per connection. Remove " +
+            "the setting.")]
         public string? ScanCursorSecret { get; set; }
         public System.TimeSpan ScanCursorTtl { get; set; }
         public System.Security.Cryptography.X509Certificates.X509Certificate2? ServerCertificate { get; set; }

@@ -1,227 +1,363 @@
 ---
-title: "PostgreSQL Wire Protocol (pgwire) Endpoint"
-description: "Point psql, JDBC, Grafana, or Metabase at BifrostQL as a read-only PostgreSQL server: setup, SCRAM login mapping, the supported SELECT subset, and errors."
+title: "Read-Only PostgreSQL Wire Protocol (pgwire)"
+description: "Serve BifrostQL tables over a read-only PostgreSQL port for psql, libpq, Npgsql, and hand-written Grafana SQL panels with per-login tenant rules."
 ---
 
-BifrostQL can answer the PostgreSQL frontend/backend protocol on a TCP port, so any
-tool that speaks postgres — `psql`, a JDBC/`libpq` client, Grafana's postgres
-datasource, Metabase's postgres driver — can **read** your tables as though
-BifrostQL were a postgres server. It is a
-[protocol adapter](/BifrostQL/concepts/protocol-adapters/): the wire is postgres,
-but every read still executes through the same transformer pipeline as GraphQL, so
-tenant isolation, soft-delete, and policy read guards are enforced on the wire.
+BifrostQL's pgwire [protocol adapter](/BifrostQL/concepts/protocol-adapters/) puts a read-only PostgreSQL port in front of the SQL database you already have. Mia runs a shop's `west` region and Leo runs `east`, and both want live order numbers in Grafana. Grafana speaks PostgreSQL, the shop runs on SQL Server, and repeating a region filter in every panel is easy to miss. The port enforces tenant rules, soft-delete rules (so deleted rows don't show up), and read policies that control which tables and columns a login may read.
 
-This is a read-only front door. It is not a general PostgreSQL server: it accepts a
-supported subset of `SELECT` and rejects everything outside it with a SQLSTATE error
-that names the unsupported feature.
+The port accepts one `SELECT` at a time, with no writes, `GROUP BY`, or SQL functions over table rows; standalone `version()` and `current_schema()` are answered. Put grouping and totals in a SQL view in your database, then query that view from `psql` or Grafana. Use [GraphQL](/BifrostQL/guides/queries/) for writes, nested reads, or dynamic aggregates, or [RESP](/BifrostQL/guides/resp/) for key-addressed row reads.
 
-> Already have a running endpoint and want to validate a real BI tool end to end?
-> Jump to the [pgwire BI-Tool Smoke Runbook](/BifrostQL/guides/pgwire-bi-smoke/).
+## Set up the shop endpoint
 
-## Enabling the front door
+Start from a BifrostQL host wired to the SQL Server [shop database](https://github.com/standardbeagle/BifrostQL/blob/main/site/videos/demos/quickstart/db/shop.sql) (`customers`, `products`, `orders`, and `order_items`, with orders in `west` and `east`), or follow the [Quickstart](/BifrostQL/getting-started/) first.
 
-Register the adapter with `AddBifrostPgwire`. Two settings are required and checked
-fail-fast at startup, so the port does not start without an identity source or a TLS
-certificate:
+### 1. Add reporting columns and views
 
-- an `IPgCredentialStore` — the identity source pg logins authenticate against;
-- `PgWireOptions.ServerCertificate` — the cert presented on `SSLRequest`.
+This step adds `placed_at`, `total`, `sales_by_status`, and `sales_by_day` for the Grafana panels and view queries below. If you only want to see the two logins split `orders`, skip this step, leave out the two view rules in step 2, and drop `total` and `placed_at` from the `orders` query.
 
-```csharp
-builder.Services.AddBifrostPgwire(o =>
-{
-    o.Port = 5432;                                 // default 5432 (the postgres port)
-    o.AuthMethod = PgAuthMethod.ScramSha256;       // default; the secret never crosses the wire
-    o.MaxConnections = 100;                        // default; N+1th refused with 53300
-    o.Endpoint = "/graphql";                       // which BifrostQL endpoint to read; null = the only one
-    o.ServerCertificate = LoadServerCertificate(); // REQUIRED — no cert, no start
-});
-
-// REQUIRED — the identity source; there is no default registration.
-builder.Services.AddSingleton<IPgCredentialStore, MyCredentialStore>();
+```sql
+ALTER TABLE dbo.orders ADD placed_at DATETIME2 NULL, total DECIMAL(10, 2) NULL;
+GO
+UPDATE dbo.orders SET placed_at = '2026-12-01 09:15:00', total = 313.00 WHERE id = 1;
+UPDATE dbo.orders SET placed_at = '2026-12-03 14:40:00', total = 64.50  WHERE id = 2;
+UPDATE dbo.orders SET placed_at = '2026-12-08 11:05:00', total = 32.00  WHERE id = 3;
+UPDATE dbo.orders SET placed_at = '2026-12-15 16:20:00', total = 64.50  WHERE id = 4;
+UPDATE dbo.orders SET placed_at = '2026-12-22 10:30:00', total = 378.00 WHERE id = 5;
+GO
+CREATE VIEW dbo.sales_by_status AS
+SELECT region, status, COUNT(*) AS order_count, SUM(total) AS total
+FROM dbo.orders
+GROUP BY region, status;
+GO
+CREATE VIEW dbo.sales_by_day AS
+SELECT region, CAST(placed_at AS DATE) AS sale_date, COUNT(*) AS order_count, SUM(total) AS total
+FROM dbo.orders
+GROUP BY region, CAST(placed_at AS DATE);
 ```
 
-By default, `BindAddress` is `IPAddress.Loopback` (`127.0.0.1`), so only local clients
-can reach the port. Set `o.BindAddress = IPAddress.Any;` (or a specific interface
-address) to accept remote clients such as Grafana or Metabase running on another host
-or inside Docker. Your hosting URLs (`UseUrls`, `ASPNETCORE_URLS`, `--urls`) continue to bind alongside it. See [Authentication and identity mapping](#authentication-and-identity-mapping)
-for a complete `MyCredentialStore` and `LoadServerCertificate` implementation.
+### 2. Scope orders and views in appsettings.json
 
-`PgWireOptions`:
+Add `"Metadata"` under `"BifrostQL"` in `appsettings.json`:
 
-| Option | Type | Default | Meaning |
-|--------|------|---------|---------|
-| `Port` | `int` | `5432` | TCP port the front door listens on. |
-| `BindAddress` | `IPAddress` | `IPAddress.Loopback` (`127.0.0.1`) | IP address the listener binds to. Reachable only from the host until widened; set `IPAddress.Any` or a specific interface to accept remote clients. |
-| `AuthMethod` | `PgAuthMethod` | `ScramSha256` | Authentication challenge. `PgAuthMethod` has two values: `ScramSha256` (secret never sent on the wire) and `Cleartext` (password sent over the TLS-wrapped socket). |
-| `AllowCleartextPasswordWithoutTls` | `bool` | `false` | Development-only override that permits `PgAuthMethod.Cleartext` over a non-TLS connection. Logs a startup warning when enabled. Ignored unless `AuthMethod` is `Cleartext`. |
-| `MaxConnections` | `int` | `100` | Concurrent admitted connections (reserved at accept, before TLS and auth); the next is refused with `53300 too_many_connections`. Must be at least `1`. |
-| `ServerCertificate` | `X509Certificate2?` | *(none — required)* | Cert presented on `SSLRequest`. The port refuses to start without it. |
-| `HandshakeTimeout` | `TimeSpan` | `30s` | Pre-auth deadline from accept to `ReadyForQuery`; a silent or slow peer is cut off. |
-| `WriteTimeout` | `TimeSpan` | `60s` | Deadline for each write once the session is authenticated. Reads may wait forever (an idle pooled connection is normal), but a client that stops reading its results is disconnected when a write stalls this long, and its connection slot is released. Must be positive. |
-| `MaxPreparedStatements` | `int` | `200` | Named prepared statements one session may hold. Over the cap, `Parse` returns `54000 program_limit_exceeded` and the session survives. The unnamed statement is exempt. |
-| `MaxPortals` | `int` | `200` | Named portals one session may hold. Over the cap, `Bind` returns `54000 program_limit_exceeded` and the session survives. The unnamed portal is exempt. |
-| `MaxSessionStatementBytes` | `long` | `8 MiB` (`8388608`) | Total bytes a session's named prepared statements hold: each statement's SQL text, its cached parse and its parameter-type OIDs, estimated conservatively (a long `IN` list costs far more than its text). A `Parse` that would cross it gets `54000`. The unnamed statement is exempt. Must be positive. |
-| `MaxSessionPortalBytes` | `long` | `32 MiB` (`33554432`) | Total bytes open portals may hold: each portal's received `Bind` parameter bytes and what the statement it was bound from holds, the translated plan a portal keeps once it is described or executed, the rows a catalog-query portal keeps, and the result rows suspended portals (row-limited `Execute`) keep for resume. Portals close at `Sync` or `Close('P')`. A `Bind` that would cross it gets `54000`, and so does a `Describe` or `Execute` whose plan, catalog rows or suspension would cross it, before any row is sent. Must be positive. |
-| `MaxAuthAttemptsPerSource` | `int` | `100` | Authentication attempts (SCRAM or cleartext) admitted from one client IP per `AuthRateLimitWindow`. Over the cap, the refusal is issued before any credential lookup or PBKDF2 work, with the same `28P01 invalid_password` shape as a wrong password. Must be at least `1`. |
-| `MaxAuthAttemptsPerAccount` | `int` | `100` | Authentication attempts admitted against one login name per `AuthRateLimitWindow`, whatever their source. Same refusal as the per-source cap. Every connection counts, so set it above the rate a connection pool for one login reconnects. Must be at least `1`. |
-| `AuthRateLimitWindow` | `TimeSpan` | `1m` | Fixed window for both authentication caps. Must be positive. |
-| `Endpoint` | `string?` | `null` | Registered BifrostQL endpoint path to read against; `null` selects the single endpoint. Unset with several endpoints registered, or a path none is registered under, refuses to start. |
+```json
+{
+  "BifrostQL": {
+    "Metadata": [
+      "dbo.orders { tenant-filter: region }",
+      "dbo.sales_by_day { tenant-filter: region }",
+      "dbo.sales_by_status { tenant-filter: region }"
+    ]
+  }
+}
+```
 
-## Authentication and identity mapping
+Each entry names a table or view with its rule in braces, so `dbo.orders { tenant-filter: region }` matches `region` to the login's `LocalAuthClaims.Tenant` claim; see [Metadata Keys](/BifrostQL/reference/metadata-keys/). Every table and view needs its own rule, because a view without one stays unscoped even when its base table is filtered. Here, `customers`, `products`, and `order_items` have no region rule, so both logins read all of their rows.
 
-A pg client presents a **startup username**. `IPgCredentialStore.FindAsync(username, cancellationToken)`
-resolves it to a `PgLogin(Verifier, Principal)`:
+### 3. Supply a TLS certificate
 
-- **`Verifier`** — a SCRAM-SHA-256 verifier (`PgScramVerifier`: salt, iterations,
-  StoredKey, ServerKey per RFC 5802 §3) derived from the shared secret with
-  `PgScramVerifier.Derive(password)`. The store never holds the plaintext secret:
-  under SCRAM the server verifies the client proof against the StoredKey directly and
-  the secret never crosses the wire; under `Cleartext` the supplied password is
-  re-derived against the stored salt and compared in constant time
-  (`PgScramVerifier.VerifyPassword`).
-- **`Principal`** — the `ClaimsPrincipal` that login maps to. This is the *candidate*
-  identity only: it is still projected through
-  [`IBifrostAuthContextFactory`](/BifrostQL/guides/protocol-adapters/#identity-the-auth-context-factory),
-  the same fail-closed seam the HTTP GraphQL and binary WebSocket gates use. A
-  subject-less or unmapped-issuer principal is rejected there with `28000 invalid_authorization_specification`.
+The port won't open without a TLS certificate. For local tries, generate a self-signed certificate and key (`server.crt` and `server.key`) in your project directory:
 
-Minimal `IPgCredentialStore` and PEM certificate loader:
+```bash
+openssl req -x509 -newkey rsa:2048 -nodes -keyout server.key -out server.crt -days 30 -subj "/CN=localhost"
+```
+
+On a real host, use a certificate your clients trust and pass its paths to `CreateFromPemFile` below.
+
+The server doesn't force clients to use TLS under the default login method, so configure clients with `sslmode=require` or stricter on untrusted networks.
+
+### 4. Store passwords and register pgwire
+
+Save passwords in user secrets (which load only in the `Development` environment), or pass `Pgwire__WestPassword` and `Pgwire__EastPassword` as environment variables:
+
+```bash
+dotnet user-secrets init
+dotnet user-secrets set "Pgwire:WestPassword" "<west-password>"
+dotnet user-secrets set "Pgwire:EastPassword" "<east-password>"
+```
+
+Register `AddBifrostPgwire` and an `IPgCredentialStore` in `Program.cs`, keeping `DbConnFactoryResolver.Register` from the Quickstart. The store maps each username to a SCRAM-SHA-256 verifier (a salted password hash that lets the server check logins without holding plaintext passwords) and the user's claims. This full `IPgCredentialStore` derives verifiers at startup for brevity; in production, derive and store `PgScramVerifier` values at provisioning and never store plaintext passwords:
 
 ```csharp
 using System.Security.Claims;
 using System.Security.Cryptography.X509Certificates;
+using BifrostQL.Server;
 using BifrostQL.Server.Auth;
 using BifrostQL.Server.Pgwire;
 
-static X509Certificate2 LoadServerCertificate() =>
-    X509Certificate2.CreateFromPemFile("server.crt", "server.key");
-
-public sealed class MyCredentialStore : IPgCredentialStore
+// Keep your DbConnFactoryResolver.Register(...) call from the Quickstart.
+var builder = WebApplication.CreateBuilder(args);
+builder.Services.AddBifrostQL(o => o.BindStandardConfig(builder.Configuration));
+builder.Services.AddBifrostPgwire(o =>
 {
-    // Derive and persist PgScramVerifier when provisioning a login; never store plaintext passwords.
+    o.Port = 5432;
+    o.Endpoint = "/graphql";
+    o.ServerCertificate = X509Certificate2.CreateFromPemFile("server.crt", "server.key");
+});
+builder.Services.AddSingleton<IPgCredentialStore, ShopCredentialStore>();
+
+var app = builder.Build();
+app.UseBifrostQL();
+await app.RunAsync();
+
+public sealed class ShopCredentialStore(IConfiguration config) : IPgCredentialStore
+{
+    // Demo-only: derives verifiers at startup from config. Persist PgScramVerifier in production.
     private readonly Dictionary<string, PgLogin> _logins = new(StringComparer.Ordinal)
     {
-        ["analyst_a"] = new PgLogin(
-            PgScramVerifier.Derive("replace-with-strong-secret"),
-            new ClaimsPrincipal(new ClaimsIdentity(new[]
-            {
-                new Claim(ClaimTypes.NameIdentifier, "user-a"),
-                new Claim(LocalAuthClaims.Tenant, "tenant-a"),
-            }, authenticationType: "pgwire"))),
+        ["west"] = CreateLogin("west", Require(config, "Pgwire:WestPassword")),
+        ["east"] = CreateLogin("east", Require(config, "Pgwire:EastPassword")),
     };
 
     public Task<PgLogin?> FindAsync(string username, CancellationToken cancellationToken) =>
         Task.FromResult(_logins.TryGetValue(username, out var login) ? login : null);
+
+    private static string Require(IConfiguration config, string key) =>
+        config[key] ?? throw new InvalidOperationException($"Missing configuration value '{key}'.");
+
+    private static PgLogin CreateLogin(string region, string password) => new(
+        PgScramVerifier.Derive(password),
+        new ClaimsPrincipal(new ClaimsIdentity(new[]
+        {
+            new Claim(ClaimTypes.NameIdentifier, region),
+            new Claim(LocalAuthClaims.Tenant, region),
+        }, authenticationType: "pgwire")));
 }
 ```
 
-Authentication fails closed. An unknown username resolves to `null` and authentication
-fails — a store must never hand back an ambient or anonymous identity to stand in for
-a failed lookup. There is no default `IPgCredentialStore` registration, so a deployment
-without a credential store does not start. The tenant/policy claims on the mapped
-principal are what scope every subsequent read.
+Start the host from your project directory (with `server.crt` and `server.key` beside `Program.cs`):
 
-An unknown username still runs the full exchange against a decoy verifier with the
-same iteration count and a salt derived from the username (stable across
-connections, as RFC 5802 §5.1 requires), so it fails at the proof step with the same
-work and the same wire shape as a wrong password — no user-existence oracle by
-timing, by error, or by salt change.
+```bash
+dotnet run
+```
 
-TLS is client-initiated per the protocol: the front door answers `SSLRequest` by
-upgrading to TLS 1.2 or 1.3 with `ServerCertificate` (STARTTLS-style, not Kestrel
-HTTPS). TLS is not enforced for `PgAuthMethod.ScramSha256` sessions: a client that
-skips `SSLRequest` (for example `sslmode=disable`) is still authenticated with SCRAM
-and served rows over the unencrypted TCP socket, so configure clients with
-`sslmode=require` (or stricter) whenever queries or results cross an untrusted network.
-Under `PgAuthMethod.Cleartext`, a client that skips `SSLRequest` is refused before any
-credential lookup or password challenge (`08P01 protocol_violation`) unless the
-development-only `AllowCleartextPasswordWithoutTls` option is set to `true`.
+Three checks stop startup before port `5432` opens:
 
-## The supported SQL subset
+- **No certificate**: Startup stops with `PgWireOptions.ServerCertificate is required: the pgwire front door refuses to start without TLS, so credentials are never invited across the wire in the clear.`
+- **No credential store**: Startup stops because the container can't resolve `IPgCredentialStore`.
+- **Unknown endpoint**: Startup stops with `AddBifrostPgwire: PgWireOptions.Endpoint '<path>' names no registered GraphQL endpoint.`; leave `Endpoint` unset only with one GraphQL endpoint.
 
-The read path accepts an **allowlist** grammar: it recognizes only the shapes below and
-rejects everything else. It never rebuilds or forwards your SQL text — it parses to a
-typed AST and maps that onto a programmatic `GqlObjectQuery` with every literal bound as
-a parameter, so a hostile string is data, never SQL.
+An invalid metadata rule doesn't stop the host from starting, but the port serves no data until the rule is right. GraphQL requests to that endpoint get HTTP 200 with `"The server's BifrostQL configuration is invalid; an operator must correct it. The server log names the problem."`, and the server log names the table, the key, and the reason.
 
-Table, schema, and column identifiers match case-insensitively against either database
-names or GraphQL names; double-quoted identifiers are accepted and matched the same
-way. When a bare table name exists in more than one readable schema, the query is
-rejected with `42601` (`pgwire: relation "<name>" is ambiguous: qualify it with its schema
-(e.g. schema.<name>).`), so qualify it as `schema.table`. A table in another schema
-that the caller may not read is invisible and does not make a readable bare name
-ambiguous.
+## Query as west and east in psql
 
-**Accepted:**
+Sign in as Mia (`user=west`). The port requires `user` and ignores `dbname` for routing because `PgWireOptions.Endpoint` picks the endpoint; `dbname=bifrost` matches `current_database()`. `psql` asks for `west`'s password:
+
+```bash
+psql "host=localhost port=5432 user=west dbname=bifrost sslmode=require"
+```
+
+Run `\dt` to list readable tables and views (bare `\d` works too):
+
+```text
+ Schema |      Name       | Type  |  Owner
+--------+-----------------+-------+---------
+ dbo    | customers       | table | bifrost
+ dbo    | order_items     | table | bifrost
+ dbo    | orders          | table | bifrost
+ dbo    | products        | table | bifrost
+ dbo    | sales_by_day    | table | bifrost
+ dbo    | sales_by_status | table | bifrost
+(6 rows)
+```
+
+Views list as `table` with owner `bifrost`, and without step 1 only the four base tables appear; `east` sees the same list because catalog views filter by read policy only. `psql \d orders` fails because `psql`'s own catalog query uses an operator the port doesn't read, so it returns an odd error: SQLSTATE `42601` (the five-character PostgreSQL error code drivers inspect) with `pgwire: unsupported SQL — unexpected character '~'.` Use `information_schema.columns` instead:
+
+```sql
+SELECT column_name, data_type
+FROM information_schema.columns
+WHERE table_name = 'orders';
+```
+
+As `west`, that returns six columns: `id` and `customer_id` as `integer`, `region` and `status` as `character varying`, `placed_at` as `timestamp without time zone`, and `total` as `numeric` (the last two come from step 1).
+
+Query `orders` as `west` with no `WHERE` clause to see Mia's three rows (drop `total` and `placed_at` if you skipped step 1):
+
+```sql
+SELECT id, region, status, total, placed_at FROM orders;
+```
+
+```text
+ id | region | status  | total  |      placed_at
+----+--------+---------+--------+---------------------
+  1 | west   | open    | 313.00 | 2026-12-01 09:15:00
+  3 | west   | shipped |  32.00 | 2026-12-08 11:05:00
+  4 | west   | open    |  64.50 | 2026-12-15 16:20:00
+(3 rows)
+```
+
+Reconnect with `user=east`, enter `east`'s password, and run the same query for Leo's two rows:
+
+```text
+ id | region | status  | total  |      placed_at
+----+--------+---------+--------+---------------------
+  2 | east   | shipped |  64.50 | 2026-12-03 14:40:00
+  5 | east   | open    | 378.00 | 2026-12-22 10:30:00
+(2 rows)
+```
+
+Sign in as `west` again; a caller's `WHERE` clause can't widen the tenant rule:
+
+```sql
+SELECT id, region FROM orders WHERE region = 'east' OR id > 0;
+```
+
+That returns orders `1`, `3`, and `4`, all `west`. Still as `west`, if you added the views in step 1, query the scoped view:
+
+```sql
+SELECT * FROM sales_by_status ORDER BY status;
+```
+
+That returns `open` with 2 orders totaling `377.50` and `shipped` with 1 order totaling `32.00`.
+
+If `psql` can't connect:
+
+- **Wrong password, unknown user, or rate limit**: `psql` prints `FATAL:  password authentication failed.` Too many sign-in attempts look just the same as a wrong password. Every sign-in counts toward the rate limits, including successful ones; see [Authentication and identity mapping](#authentication-and-identity-mapping).
+- **Missing subject claim**: `psql` prints `FATAL:  authenticated login does not map to an authorized identity.`; set `ClaimTypes.NameIdentifier` on the principal.
+- **Self-signed local certificate**: `sslmode=verify-full` rejects untrusted certificates, so use `sslmode=require` locally.
+
+## Connect Grafana
+
+By default, `BindAddress` is `127.0.0.1`, so pgwire answers only on this machine. If Grafana runs in Docker or on another host, widen `BindAddress` in `AddBifrostPgwire`; that makes the port reachable from the network, so keep `sslmode=require` and check your firewall.
+
+Add a PostgreSQL data source in Grafana (host, port `5432`, database `bifrost`, TLS `require`, login `west`) and click **Save & test**; Grafana reports `Database Connection OK`. Add a second data source with login `east`. BifrostQL filters by each data source's login regardless of the Grafana viewer, so give Mia and Leo access only to their own data source in Grafana.
+
+Grafana's visual query builder and macros like `$__time` and `$__timeGroup` fail because they send unsupported queries, so panels need hand-written `SELECT` queries in **Code** mode. In a panel on Mia's `west` data source, switch to **Code** mode and run:
+
+```sql
+SELECT sale_date, total
+FROM sales_by_day
+ORDER BY sale_date;
+```
+
+That returns Mia's three days: `2026-12-01` at `313.00`, `2026-12-08` at `32.00`, and `2026-12-15` at `64.50`. `DATE` columns arrive as plain dates from SQL Server and MySQL too.
+
+For a full two-login walkthrough, see the [pgwire BI-Tool Smoke Runbook](/BifrostQL/guides/pgwire-bi-smoke/).
+
+## Other clients and what can't connect
+
+### libpq
+
+Standard `libpq` URIs work with SSL enabled:
+
+```text
+postgresql://<login>:<secret>@localhost:5432/bifrost?sslmode=require
+```
+
+### Npgsql (.NET)
+
+The port uses text format only and emulates part of the catalog, so Npgsql needs two settings:
+
+- **`EnableTypeLoading(false)`** skips loading the type catalog on connect, which otherwise fails with `42601`.
+- **`AllResultTypesAreUnknown = true`** on every command requests text results instead of binary (`0A000 binary result format is not supported; request text format.`); read columns with `reader.GetString(i)`.
+
+`string` parameters work with `AddWithValue`, while Npgsql sends `int` and `decimal` parameters in binary and the port refuses them with `0A000` (`binary parameter format is not supported; use text format.`). A number parameter works when you send it as text with a string value and `NpgsqlDbType.Unknown`, for example on `WHERE id = $1`:
+
+```csharp
+cmd.Parameters.Add(new NpgsqlParameter { Value = "1", NpgsqlDbType = NpgsqlDbType.Unknown });
+```
+
+As `west`, this sample prints `1 open` and `4 open`:
+
+```csharp
+using Npgsql;
+
+var builder = new NpgsqlDataSourceBuilder(
+    "Host=localhost;Port=5432;Database=bifrost;Username=west;Password=<west-password>;SSL Mode=Require");
+builder.ConfigureTypeLoading(t => t.EnableTypeLoading(false));
+await using var dataSource = builder.Build();
+
+await using var conn = await dataSource.OpenConnectionAsync();
+await using var cmd = new NpgsqlCommand("SELECT id, status FROM orders WHERE status = $1 LIMIT 10", conn)
+{
+    AllResultTypesAreUnknown = true,
+};
+cmd.Parameters.AddWithValue("open");
+
+await using var reader = await cmd.ExecuteReaderAsync();
+while (await reader.ReadAsync())
+    Console.WriteLine($"{int.Parse(reader.GetString(0))} {reader.GetString(1)}");
+```
+
+### Clients that can't connect
+
+Metabase, which uses the PostgreSQL JDBC driver, can't add this port as a database because it opens sessions with `SET application_name = ...` and `SELECT 1`, both refused with `42601`. We haven't got another JDBC tool running against this port, so don't count on one working.
+
+## Authentication and identity mapping
+
+`IPgCredentialStore.FindAsync(username, cancellationToken)` maps a startup username to a `PgLogin(Verifier, Principal)`:
+
+- **`Verifier`** holds the `PgScramVerifier.Derive(password)` value for that login. Under `ScramSha256`, the secret never crosses the wire; under `Cleartext`, the server checks the password against the stored verifier. If your store uses its own iteration count or salt length, set `ScramIterations` and `ScramSaltLength` to match, or those logins are refused.
+- **`Principal`** is projected through [`IBifrostAuthContextFactory`](/BifrostQL/guides/protocol-adapters/#identity-the-auth-context-factory), the same check used by HTTP GraphQL and WebSockets; a subject-less or unmapped-issuer principal fails with `28000`.
+
+Authentication fails closed: an unknown username returns `null`, and a store must never return an ambient or anonymous identity. Unknown usernames run the same SCRAM exchange, and an unknown username, wrong password, or exceeded auth rate limit (`MaxAuthAttemptsPerSource` or `MaxAuthAttemptsPerAccount`) all end with `28P01`.
+
+On `SSLRequest`, pgwire upgrades the connection to TLS 1.2 or 1.3. Under default `ScramSha256`, the server doesn't force TLS, so `sslmode=disable` still signs in and sends rows in plaintext; ask for TLS with `sslmode=require` or stricter on untrusted networks. Under `Cleartext`, skipping `SSLRequest` fails with `08P01` (`FATAL:  cleartext password authentication requires a TLS connection; send SSLRequest first.`) unless `AllowCleartextPasswordWithoutTls` is `true` in local development.
+
+## Supported SQL subset
+
+The port parses SQL with an allowlist grammar into a parameterized BifrostQL query, so raw SQL never reaches your database. Identifiers match case-insensitively, including double-quoted names; `SELECT "ID", "Region" FROM "Orders" LIMIT 1;` as `west` returns `1` and `west` in lowercase headers. A bare table name in two readable schemas fails with `42601` and `pgwire: relation "<name>" is ambiguous: qualify it with its schema (e.g. schema.<name>).`
+
+### Accepted SQL
 
 | Feature | Detail |
 |---------|--------|
-| Statement | A single `SELECT` (one statement; no trailing `;` second statement). |
-| Projection | `SELECT *` or an explicit column list. |
-| `FROM` | One table (`schema.table` or bare `table`), optional alias. |
-| `JOIN` | **One** `INNER JOIN` on a single equality (`a.x = b.y`), and only where it maps to a **forward (many-to-one), single-column FK, single-link** schema relationship. Joined columns are returned under `<joinTable>.<column>`. |
-| `WHERE` | Predicates combined with `AND` / `OR` and parentheses, up to 64 levels of parenthesized nesting. |
-| Operators | `=`, `<>`, `!=`, `<`, `<=`, `>`, `>=`, `LIKE`, `IN (…)`, `BETWEEN … AND …`, `IS NULL`, `IS NOT NULL`. |
-| Literals | Quoted strings, numbers (incl. a leading `+`/`-` sign), `TRUE`/`FALSE`/`NULL`. |
-| `ORDER BY` | One or more columns, `ASC`/`DESC`. |
-| `LIMIT` / `OFFSET` | Non-negative integers. No `LIMIT` means every row, up to the server row ceiling (see [Row limit](#row-limit)). |
-| Parameters | Extended-protocol `$1` through `$32767` placeholders in value positions (prepared statements). |
+| Statement | One `SELECT` runs per message; empty statements and standalone `-- ping` probes return empty results. |
+| Projection | `SELECT *` or explicit columns work, with no aliases. |
+| `FROM` | One table (`schema.table` or `table`) works with an optional alias. |
+| `JOIN` | One `INNER JOIN` on `a.x = b.y` works for a forward many-to-one, single-column FK. Missing or hidden joined rows drop out, `LIMIT`/`OFFSET`/`max-query-rows` count joined rows (`west` joining `order_items` to `orders` gets 4 rows instead of 7), and joined columns return as `<joinTable>.<column>`. |
+| `WHERE` | Predicates combine with `AND`, `OR`, and up to 64 levels of parentheses. |
+| Operators | `=`, `<>`, `!=`, `<`, `<=`, `>`, `>=`, `LIKE`, `IN (...)`, `BETWEEN ... AND ...`, `IS NULL`, and `IS NOT NULL` are supported. |
+| Literals | Quoted strings, signed or unsigned numbers, `TRUE`, `FALSE`, and `NULL` bind as parameters. |
+| `ORDER BY` | Base-table columns sort with optional `ASC` or `DESC`. |
+| `LIMIT` / `OFFSET` | Non-negative integers page results; omitting `LIMIT` requests all rows under [Row limit](#row-limit). |
+| Parameters | Extended-protocol `$1` through `$32767` bind in value positions. |
 
-**Rejected** — each returns a SQLSTATE error so the client can tell an unsupported feature
-from a syntax error (see [Query errors and SQLSTATE codes](#query-errors-and-sqlstate-codes)):
+### Rejected SQL
 
-| Rejected | Error |
-|----------|-------|
-| Anything that isn't `SELECT` (INSERT/UPDATE/DELETE and other writes) | `42601 syntax_error` — `"pgwire: unsupported SQL — only SELECT statements are supported."` |
-| CTEs (`WITH …`) | `42601 syntax_error` — `"pgwire: unsupported SQL — only SELECT statements are supported."` |
-| Multiple statements after `;`, trailing tokens, a second `JOIN`, SQL comments | `42601 syntax_error` |
-| Non-integer / negative `LIMIT`/`OFFSET`, malformed literal, bad `$N` placeholder (outside `$1`..`$32767`), `WHERE` nesting deeper than 64 | `42601 syntax_error` |
-| `SELECT DISTINCT` / `ALL` | `0A000 feature_not_supported` |
-| Function calls (e.g. `count(*)`, `now()`) | `0A000 feature_not_supported` |
-| `IN (SELECT …)` subqueries | `0A000 feature_not_supported` |
-| Other subqueries (a derived table in `FROM`, `= (SELECT …)`) | `42601 syntax_error` |
-| `GROUP BY`, `HAVING` | `0A000 feature_not_supported` |
-| `UNION` / `INTERSECT` / `EXCEPT` | `0A000 feature_not_supported` |
-| Non-`INNER` joins, multi-condition `ON` | `0A000 feature_not_supported` |
-| Composite-FK joins, one-to-many (collection) joins | `0A000 feature_not_supported` |
-| Referencing a joined-table column in `WHERE`/`ORDER BY` (joined columns are readable in the `SELECT` list only) | `0A000 feature_not_supported` |
+Every rejected construct returns a non-fatal SQLSTATE and keeps the session open:
 
-Writes are **not supported at all** — this is a read-only surface. There is no
-`INSERT`/`UPDATE`/`DELETE` path; the parser rejects them with `42601 syntax_error`.
+| Rejected construct | SQLSTATE |
+|--------------------|----------|
+| `INSERT`, `UPDATE`, `DELETE`, `WITH` CTEs, `BEGIN`, `SET`, `SHOW` | `42601` (`"pgwire: unsupported SQL — only SELECT statements are supported."`) |
+| Multiple statements, trailing tokens, a second `JOIN`, comments beside a statement | `42601` |
+| Column aliases (`id AS x`), scalar expressions (`SELECT 1`), type casts (`id::text`) | `42601` |
+| Bad `LIMIT`/`OFFSET`, malformed literals, `$N` outside `$1`..`$32767`, `WHERE` nesting over 64 | `42601` |
+| Subqueries in `FROM` or `= (SELECT ...)` | `42601` |
+| `SELECT DISTINCT`/`ALL`, function calls (`count(*)`), `NOT` outside `IS NOT NULL` | `0A000` |
+| `IN (SELECT ...)`, `GROUP BY`, `HAVING`, `UNION`, `INTERSECT`, `EXCEPT` | `0A000` |
+| Non-`INNER` joins, multi-condition `ON`, composite-FK or one-to-many joins, joined columns in `WHERE`/`ORDER BY` | `0A000` |
 
 ### Examples
 
-Accepted queries. In order: a multi-predicate `WHERE` with `IN`, `BETWEEN`, `ORDER BY` and `LIMIT`; a forward (many-to-one) single-column FK `INNER JOIN`; and a `$1` placeholder, which needs the extended protocol (a JDBC or libpq prepared statement, psql `\bind`, or an Npgsql command configured as in [Npgsql (.NET)](#npgsql-net)). The block has no `--` annotations because SQL comments are rejected with `42601`:
+As `west`, this filter returns orders `1` and `3`, and the join returns Mia's two matching orders:
 
 ```sql
-SELECT id, status, total
-FROM dbo.orders
-WHERE status IN ('open', 'pending') AND total BETWEEN 100 AND 500
-ORDER BY total DESC
-LIMIT 25;
+SELECT id FROM orders WHERE id IN (1, 3) AND total IS NOT NULL;
 
 SELECT o.id, o.total, c.name
 FROM orders o
 INNER JOIN customers c ON o.customer_id = c.id
-WHERE o.total >= 100
+WHERE o.total >= 50
 ORDER BY o.id ASC
 LIMIT 10;
-
-SELECT id, name FROM customers WHERE status = $1 LIMIT 10;
 ```
-
-Joined columns are qualified in the result header with the joined table's database name
-(`<joinTable>.<column>`) to avoid colliding with base columns:
 
 ```text
- id  | total  | customers.name
------+--------+----------------
- 101 | 249.50 | Acme Corp
-(1 row)
+ id | total  | customers.name
+----+--------+----------------
+  1 | 313.00 | Ada Park
+  4 |  64.50 | Ada Park
+(2 rows)
 ```
 
-Rejected queries return a non-fatal `ERROR` and leave the session usable:
+In `psql` as `west`, omit the semicolon before `\bind` (returns orders `1` and `4`, both `open`):
+
+```sql
+SELECT id, status FROM orders WHERE status = $1 LIMIT 10
+\bind 'open' \g
+```
+
+Rejected queries return `ERROR` and keep the session open:
 
 ```text
 bifrost=> SELECT count(*) FROM orders;
@@ -234,132 +370,27 @@ bifrost=> WITH recent AS (SELECT id FROM orders) SELECT id FROM recent;
 ERROR:  pgwire: unsupported SQL — only SELECT statements are supported.
 ```
 
-### Value formats (extended protocol)
+### Extended protocol and catalog
 
-Prepared statements and their parameters/results are **TEXT format only**. JDBC and
-libpq use text by default. Npgsql does not: it asks for binary results and sends typed
-parameters in binary, so it needs the settings in [Npgsql (.NET)](#npgsql-net). A
-**BINARY** parameter or result format code in a `Bind` message is rejected with
-`0A000 feature_not_supported` (binary format is not implemented). `CancelRequest` is honored, and the connection cap
-returns `53300 too_many_connections`.
+In the extended protocol, `Parse` stores a named prepared statement, `Bind` attaches parameters to a portal (a bound execution holding pending rows), `Describe` inspects columns, `Execute` fetches rows, and `Sync` ends the batch. `CancelRequest` aborts an in-flight query.
 
-### Row limit
+Schema discovery reads a policy-filtered schema and fails closed: unreadable tables and read-denied columns are omitted from catalog views and `SELECT *`. Querying an unreadable table returns `42601` (`pgwire: relation "<name>" does not exist.`, or `<schema>.<name>` when qualified), and naming a read-denied column returns `42703`.
 
-A `SELECT` without `LIMIT` means every row, as it does in PostgreSQL. The endpoint's
-[`max-query-rows`](/BifrostQL/reference/configuration/) ceiling (default 10000) still
-bounds every read, and pgwire never cuts a result short quietly:
+Six single-relation catalog views are emulated: `pg_namespace`, `pg_class`, `pg_attribute`, and `pg_type` with or without `pg_catalog.`, plus `information_schema.tables` and `information_schema.columns`. Other schema-qualified `pg_catalog.*` and `information_schema.*` relations like `pg_catalog.pg_index`, `pg_catalog.pg_constraint`, and `pg_catalog.pg_attrdef`, plus unsupported catalog joins, return `0A000`. Bare unemulated names like `pg_index` return `42601` (`pgwire: relation "pg_index" does not exist.`).
 
-- **No `LIMIT`:** you get every row while the result fits under the ceiling. A single
-  statement returns at most `max-query-rows` − 1 rows, because the server fetches one
-  extra row to detect a result the ceiling would cut.
-- **`LIMIT n`:** you get at most `n` rows. A `LIMIT` at or above the ceiling behaves
-  like no `LIMIT`.
-- **Over the ceiling:** when the table has more rows than the ceiling allows, the query
-  fails with `54000 program_limit_exceeded` ("result exceeds the server row limit; add
-  a LIMIT clause") and sends no rows. The session stays usable. Narrow the query with
-  `WHERE`, or page it with `LIMIT`/`OFFSET`.
-
-The check runs on the whole result before the first `DataRow`, in both the simple and
-the extended protocol. An extended-protocol `Execute` with a `max_rows` count pages
-through a result that already passed the check; it never sees a partial one.
-
-## Query errors and SQLSTATE codes
-
-Query-phase errors map to one of five outcomes, and in all five cases the server keeps
-the session so you can issue another query on it:
-
-1. **Out-of-subset and validation errors** — a query outside the grammar, or a missing
-   relation, column, statement, portal, or session limit, yields a curated `ERROR`
-   `ErrorResponse` with the SQLSTATE and message naming the syntax or unsupported feature.
-2. **Authorization denials** — a pipeline policy denial (`ACCESS_DENIED`) maps to
-   `42501 insufficient_privilege` with the fixed message `permission denied.`. The
-   message omits table and column identifiers so it cannot be used to enumerate denied
-   schema objects, and the SQLSTATE tells drivers not to retry.
-3. **Query cancellation** — a matched out-of-band `CancelRequest` aborts the in-flight
-   query with `57014 query_canceled` (`canceling statement due to user request`). A
-   statement the backing database cancels at its own time limit (PostgreSQL
-   `statement_timeout`, a driver command timeout) also answers `57014`, with
-   `canceling statement due to statement timeout`.
-4. **Database errors** — a statement the backing database refused (for example, a
-   column dropped in the database before a schema reload) yields `HV000 fdw_error` with
-   the fixed message `the database could not run the statement.`. It is a statement
-   error: the session stays usable for the next statement. A value the database could
-   not read as its column's type (a malformed uuid or date) yields `22000 data_exception`
-   with the fixed message `a value could not be read as its column's type.`.
-5. **Internal execution faults** — any other exception deeper in the pipeline is
-   sanitized to `XX000 internal_error` with the fixed message
-   `internal error during query execution.`. Its real text is **never** put on the wire,
-   because it could carry raw driver or database detail. The full exception is logged
-   server-side; only the sanitized string crosses the wire. Npgsql treats class `XX` as
-   connection-fatal and closes its side of the session on this code.
-
-If a chart query fails with `internal error during query execution.`, check the server
-logs for the underlying exception.
-
-All SQLSTATE codes pgwire emits:
-
-| SQLSTATE | Condition | Severity | When emitted |
-|----------|-----------|----------|--------------|
-| `08P01` | `protocol_violation` | `FATAL` / `ERROR` | Handshake or wire-framing violation (missing `user`, cleartext without TLS, repeat `SSLRequest`, malformed SCRAM or frame length) closes the connection; a malformed extended-protocol message (a `Bind` format-code count that matches neither 0, 1 nor the parameter count, an invalid `Describe` target, an unexpected message type) returns `ERROR` and the server keeps the session. PostgreSQL answers these the same way, and Npgsql, which never sends them, closes its side of the connection on `08P01`. |
-| `22P02` | `invalid_text_representation` | `ERROR` | A `Bind` parameter's text that its declared type cannot read (`not-a-number` for an `int8`). The session stays usable. |
-| `22003` | `numeric_value_out_of_range` | `ERROR` | A `Bind` parameter's number that its declared type cannot hold. The session stays usable. |
-| `22000` | `data_exception` | `ERROR` | The backing database could not read a value in the statement as its column's type, such as a malformed uuid or date (`a value could not be read as its column's type.`). The value is not echoed. The session stays usable. |
-| `28000` | `invalid_authorization_specification` | `FATAL` | Credentials verified, but `IBifrostAuthContextFactory` could not project an authorized identity (for example, missing subject or unmapped OIDC issuer). |
-| `28P01` | `invalid_password` | `FATAL` | Unknown username, wrong password, or authentication rate limit exceeded. |
-| `53300` | `too_many_connections` | `FATAL` | `MaxConnections` reached at accept. |
-| `42601` | `syntax_error` | `ERROR` | Unrecognized SQL, non-`SELECT` statement, comments, multiple statements, invalid literal or `$N` placeholder, `WHERE` nesting over 64, or unknown/ambiguous relation. |
-| `0A000` | `feature_not_supported` | `ERROR` | Recognized out-of-subset SQL, unemulated catalog relation or catalog join, unsupported frontend message type, or binary format code in `Bind`. |
-| `42703` | `undefined_column` | `ERROR` | Unknown column or a column denied by read policy on a user table. An unknown column on an emulated catalog relation (`pg_catalog.*`, `information_schema.*`) returns `42601` instead. |
-| `42501` | `insufficient_privilege` | `ERROR` | Pipeline authorization policy denial (`permission denied.`). |
-| `40001` | `serialization_failure` | `ERROR` | A [schema reload](/BifrostQL/concepts/schema-generation/) overtook the statement (`The schema was reloaded while this request ran; send the request again.`). Nothing ran and the session stays usable; send the statement again. Drivers and ORMs already treat `40001` as retryable. `57P01` is not used because it tells a driver the connection is ending. |
-| `26000` | `invalid_sql_statement_name` | `ERROR` | Unknown prepared statement or portal in `Bind`, `Describe`, or `Execute`. |
-| `54000` | `program_limit_exceeded` | `ERROR` | Result exceeds the endpoint's `max-query-rows` ceiling, or a per-session `MaxPreparedStatements`, `MaxPortals`, `MaxSessionStatementBytes` or `MaxSessionPortalBytes` cap is exceeded. The message names which. The session stays usable. Not `53400`, which Npgsql treats as connection-fatal (and as transient, so a retry policy would repeat it). |
-| `57014` | `query_canceled` | `ERROR` | In-flight query aborted by a matching `CancelRequest` (`canceling statement due to user request`), or cancelled by the backing database at its own time limit (`canceling statement due to statement timeout`). The session stays usable. |
-| `HV000` | `fdw_error` | `ERROR` | The backing database refused the statement (`the database could not run the statement.`). The session stays usable. Not `XX000`, which drivers such as Npgsql treat as connection-fatal. |
-| `XX000` | `internal_error` | `ERROR` | Unhandled execution fault sanitized to `internal error during query execution.`. |
-
-## Catalog introspection
-
-`psql \dt` (and bare `\d`), along with schema-discovery queries BI tools issue at
-connect, are answered from a `DbModel`-derived, **identity-filtered** projection of
-`pg_catalog` and `information_schema`. You only see the tables and columns your
-identity may READ: the catalog is filtered by the **same** `PolicyEvaluator` read check
-the query path enforces, and **fails closed** — a table whose policy cannot be evaluated
-is omitted, and a read-denied column is absent from the emulated `pg_attribute` /
-`information_schema.columns`. The catalog can never leak the existence of a table you
-cannot query. A query naming such a table, in `FROM` or `JOIN`, answers
-`pgwire: relation "<name>" does not exist.` (`pgwire: relation "<schema>.<name>" does not exist.` when
-schema-qualified) exactly like a table that is not there.
-
-Emulated catalog relations (single-relation `SELECT` only):
-
-- `pg_catalog.pg_namespace` (or bare `pg_namespace`)
-- `pg_catalog.pg_class` (or bare `pg_class`)
-- `pg_catalog.pg_attribute` (or bare `pg_attribute`)
-- `pg_catalog.pg_type` (or bare `pg_type`)
-- `information_schema.tables`
-- `information_schema.columns`
-
-Other `pg_catalog.*` and `information_schema.*` relations (such as `pg_index`,
-`pg_constraint`, and `pg_attrdef`) and catalog joins outside `psql`'s `\d`/`\dt`
-relation-listing query are rejected with `0A000 feature_not_supported`. Because
-`psql \d <table>` issues catalog joins and reads relations that are not emulated, it fails; inspect columns with a single-table
-`SELECT` against `information_schema.columns` instead.
-
-Supported scalar introspection queries:
+Outside table queries, only these exact scalar statements work:
 
 | Query | Value returned |
 |-------|----------------|
 | `SELECT version()` | `PostgreSQL 16.0 (BifrostQL)` |
-| `SELECT current_schema()` / `SELECT current_schema` | `public` |
-| `SELECT current_database()` / `SELECT current_database` / `SELECT current_catalog` | `bifrost` |
-| `SELECT current_user` / `SELECT session_user` / `SELECT user` | Authenticated `user_id` (or `bifrost` if unset) |
+| `SELECT current_schema()` | Caller's table schema (`dbo` on SQL Server). |
+| `SELECT current_database()` / `SELECT current_catalog` | `bifrost` |
+| `SELECT current_user` / `SELECT user` | Authenticated login name (such as `west`). |
 
-### Advertised PostgreSQL type OIDs
+<details>
+<summary>Advertised PostgreSQL type OIDs</summary>
 
-Column data types (after stripping length/precision suffixes such as `varchar(50)`) map
-to fixed PostgreSQL type OIDs in both `RowDescription` and the emulated `pg_type` /
-`information_schema.columns` views (`typmod` is always `-1`):
+Column types (after stripping length and precision suffixes like `varchar(50)`) map to fixed PostgreSQL type OIDs, numeric type identifiers, in `RowDescription`, `pg_type`, and `information_schema.columns`, including short and long PostgreSQL spellings:
 
 | SQL column types | PostgreSQL type | OID |
 |------------------|-----------------|-----|
@@ -381,110 +412,77 @@ to fixed PostgreSQL type OIDs in both `RowDescription` and the emulated `pg_type
 | `bytea` | `bytea` | `17` |
 | `text`, `ntext`, `clob`, `xml`, and any unrecognized type | `text` | `25` |
 
-A PostgreSQL backing database reports its column types in the long form
-(`character varying`, `timestamp with time zone`); both the long and short spellings map.
+</details>
 
-## Security guarantees
+<details>
+<summary>Session memory and framing limits</summary>
 
-- **Bounded sessions.** Portals close at `Sync` and on a simple query (the end of the
-  implicit transaction, as in PostgreSQL), so a row-limited `Execute` can only be resumed
-  inside one `Sync` batch. Retained SQL text and suspended rows are capped by bytes per
-  session, and a stalled post-auth write ends the session after `WriteTimeout`.
-- **Hidden columns are absent.** `SELECT *` omits columns your read policy denies, and naming
-  one answers `42703 undefined_column`, exactly as for a column that does not exist.
-- **Strict framing.** A length field that runs past its message (1 MiB maximum), a repeat `SSLRequest` after
-  TLS is up, or a SCRAM exchange whose GS2 header or channel-binding echo (`c=`) is not the
-  plain `n,,` / `y,,` form is refused as `08P01 protocol_violation`. A bad length on a
-  packet before `StartupMessage` closes the connection without an error response.
+- **Portals and memory**: Open portals close at `Sync`, so a row-limited `Execute` resumes only within that batch. Named statements and open portals are capped per session by count and bytes, and stalled post-auth writes close after `WriteTimeout`.
+- **Framing**: Messages over 1 MiB and repeat `SSLRequest` frames after TLS is active fail with `08P01`. A bad packet length before `StartupMessage` closes the socket with no error response.
 
-## Connecting clients
+</details>
 
-At startup, pgwire requires the `user` parameter and ignores the client's `database`
-parameter for routing — the target BifrostQL endpoint is configured server-side through
-`PgWireOptions.Endpoint`. The examples below pass `dbname=bifrost` to match the name
-reported by `current_database()` and `information_schema.tables`.
+## Row limit
 
-### psql
+- **Default ceiling**: Every `SELECT` is bounded by [`max-query-rows`](/BifrostQL/reference/configuration/) (default `10000`), and pgwire never truncates quietly.
+- **At the limit**: Without `LIMIT`, a query succeeds up to `9,999` matching rows at the default ceiling and fails with `54000` (`result exceeds the server row limit; add a LIMIT clause`) at `10,000` or more, sending no rows. The check finishes before the first row is sent in both simple and extended protocols.
+- **How to page**: `LIMIT n` below the ceiling returns at most `n` rows; `LIMIT` at or above the ceiling behaves like no `LIMIT`. Narrow reads with `WHERE` or page with `LIMIT` and `OFFSET`.
 
-```bash
-psql "host=localhost port=5432 user=<login> dbname=bifrost sslmode=require"
-```
+## Query errors and SQLSTATE codes
 
-List the tables you may read, then a table's columns and types (both policy-filtered), then rows (only your tenant's):
+`ERROR` keeps the session open; `FATAL` closes the connection. On `XX000`, check the server log for the exception.
 
-```sql
-\dt
-SELECT column_name, data_type
-FROM information_schema.columns
-WHERE table_name = '<table>';
-SELECT * FROM <table> LIMIT 10;
-```
+| SQLSTATE | Condition | Severity | When pgwire emits it |
+|----------|-----------|----------|----------------------|
+| `08P01` | `protocol_violation` | `FATAL` / `ERROR` | Handshake or framing violations (missing `user`, cleartext without TLS, repeat `SSLRequest`, bad frame length) close the connection; malformed extended-protocol messages return `ERROR`. |
+| `0A000` | `feature_not_supported` | `ERROR` | The query used a disallowed feature in [Rejected SQL](#rejected-sql), an unemulated schema-qualified catalog relation or join, an unsupported message, or binary format in `Bind`. |
+| `22000` | `data_exception` | `ERROR` | The database couldn't read a value as its column's type (`a value could not be read as its column's type.`), on any database including SQL Server; the database's own message stays in the server log. |
+| `22003` | `numeric_value_out_of_range` | `ERROR` | A `Bind` parameter with a declared numeric type overflowed that type. |
+| `22P02` | `invalid_text_representation` | `ERROR` | A `Bind` parameter with a declared type couldn't parse, like `not-a-number` for `int8`. |
+| `26000` | `invalid_sql_statement_name` | `ERROR` | `Bind`, `Describe`, or `Execute` named an unknown prepared statement or portal. |
+| `28000` | `invalid_authorization_specification` | `FATAL` | `IBifrostAuthContextFactory` couldn't project an authorized identity (`authenticated login does not map to an authorized identity.`). |
+| `28P01` | `invalid_password` | `FATAL` | The username was unknown, the password was wrong, the stored verifier didn't match `ScramIterations` or `ScramSaltLength`, or an auth rate limit triggered (`password authentication failed.`). |
+| `40001` | `serialization_failure` | `ERROR` | A [schema reload](/BifrostQL/concepts/schema-generation/) overtook the query (`The schema was reloaded while this request ran; send the request again.`); retry on the session. |
+| `40P01` | `deadlock_detected` | `ERROR` | The database reported a deadlock; retry on the open session. |
+| `42501` | `insufficient_privilege` | `ERROR` | Read policy denied the query (`permission denied.`), omitting table and column names. |
+| `42601` | `syntax_error` | `ERROR` | The query hit a syntax rule in [Rejected SQL](#rejected-sql), named an unknown, unreadable, or ambiguous relation, or named an unknown catalog column. |
+| `42703` | `undefined_column` | `ERROR` | A user-table column didn't exist or was denied by read policy. |
+| `53300` | `too_many_connections` | `FATAL` | Accepting hit `MaxConnections`; `psql` prints `server sent an error response during SSL exchange` under `sslmode=require`, or `FATAL:  too many connections for the pgwire endpoint` under `sslmode=disable`. |
+| `54000` | `program_limit_exceeded` | `ERROR` | The query hit `max-query-rows` or a session statement or portal cap; the message names which. |
+| `57014` | `query_canceled` | `ERROR` | `CancelRequest` sent `canceling statement due to user request`, or a database timeout sent `canceling statement due to statement timeout`. |
+| `57P01` | `admin_shutdown` | `FATAL` | The host is shutting down (`terminating connection due to server shutdown`). |
+| `HV000` | `fdw_error` | `ERROR` | The database refused the statement (`the database could not run the statement.`). |
+| `XX000` | `internal_error` | `ERROR` | An execution fault was sanitized to `internal error during query execution.` |
 
-### JDBC / libpq
+## Options
 
-Standard postgres connection strings work. Keep SSL on and use TEXT-format prepared
-statements (the driver default):
+Configure these properties inside `AddBifrostPgwire(o => { ... })`:
 
-```text
-jdbc:postgresql://localhost:5432/bifrost?user=<login>&password=<secret>&ssl=true&sslmode=require
-```
+| Option | Type | Default | What it controls |
+|--------|------|---------|------------------|
+| `Port` | `int` | `5432` | The listener binds to this TCP port. |
+| `BindAddress` | `IPAddress` | `IPAddress.Loopback` (`127.0.0.1`) | The listener binds to this IP; widen to `IPAddress.Any` or an interface for remote clients. |
+| `AuthMethod` | `PgAuthMethod` | `ScramSha256` | Logins use `ScramSha256` or `Cleartext` inside TLS. |
+| `AllowCleartextPasswordWithoutTls` | `bool` | `false` | This dev-only flag permits `Cleartext` without TLS with a startup warning; `ScramSha256` ignores it. |
+| `ScramIterations` | `int` | `4096` | Every verifier in your credential store must use this iteration count. The default is what `PgScramVerifier.Derive` uses, so set it only when your store derives with a value of its own. A login whose verifier has another count is refused with `invalid_password`, and the server log names that login. |
+| `ScramSaltLength` | `int` | `16` | Every verifier in your credential store must use this salt length in bytes (1 to 1024). The default is what `PgScramVerifier.Derive` uses, so set it only when your store derives with a value of its own. A login whose verifier has another length is refused with `invalid_password`, and the server log names that login. |
+| `MaxConnections` | `int` | `100` | The port caps concurrent connections before TLS and auth (minimum `1`). |
+| `ServerCertificate` | `X509Certificate2?` | *(required)* | The server presents this TLS certificate on `SSLRequest`; startup stops without it. |
+| `HandshakeTimeout` | `TimeSpan` | `30s` | Pre-auth connections must reach `ReadyForQuery` within this window. |
+| `WriteTimeout` | `TimeSpan` | `60s` | Each post-auth write must finish within this positive window; idle reads wait forever. |
+| `MaxPreparedStatements` | `int` | `200` | Each session holds up to this many named prepared statements. |
+| `MaxPortals` | `int` | `200` | Each session holds up to this many named portals. |
+| `MaxSessionStatementBytes` | `long` | `8 MiB` (`8388608`) | Named statements, cached parses, and parameter OIDs stay within this positive byte cap. |
+| `MaxSessionPortalBytes` | `long` | `32 MiB` (`33554432`) | Open portals' parameters, plans, catalog rows, and suspended rows stay within this positive byte cap. |
+| `MaxAuthAttemptsPerSource` | `int` | `100` | One client IP gets this many login attempts per window (minimum `1`). |
+| `MaxAuthAttemptsPerAccount` | `int` | `100` | One login gets this many attempts across all IPs per window (minimum `1`); set above your pool's reconnect rate. |
+| `AuthRateLimitWindow` | `TimeSpan` | `1m` | Both auth rate limits share this positive window. |
+| `Endpoint` | `string?` | `null` | Queries target this GraphQL endpoint; `null` selects the single endpoint and fails startup otherwise. |
 
-`libpq`:
+## Related
 
-```text
-postgresql://<login>:<secret>@localhost:5432/bifrost?sslmode=require
-```
-
-### Npgsql (.NET)
-
-Npgsql works with three settings, all needed because pgwire is text-format only and
-emulates only part of the catalog:
-
-- **`EnableTypeLoading(false)`** on the data source. Npgsql otherwise loads the server's
-  type catalog when a connection opens, with queries outside the read-only subset.
-- **`AllResultTypesAreUnknown = true`** on every command. Npgsql otherwise requests
-  binary results and the `Bind` is refused with `0A000`. Every column then arrives as a
-  string (`reader.GetString(i)`); convert it yourself.
-- **`NpgsqlDbType.Unknown`** on every parameter. A typed parameter (`int`, `DateTime`,
-  even `string` through `AddWithValue`) is sent in binary and refused with `0A000`; an
-  `Unknown` parameter goes as text and the server types it against its column.
-
-```csharp
-using Npgsql;
-using NpgsqlTypes;
-
-var builder = new NpgsqlDataSourceBuilder(
-    "Host=localhost;Port=5432;Database=bifrost;Username=<login>;Password=<secret>;SSL Mode=Require");
-builder.ConfigureTypeLoading(t => t.EnableTypeLoading(false));
-await using var dataSource = builder.Build();
-
-await using var conn = await dataSource.OpenConnectionAsync();
-await using var cmd = new NpgsqlCommand("SELECT id, name FROM orders WHERE status = $1 LIMIT 10", conn)
-{
-    AllResultTypesAreUnknown = true,
-};
-cmd.Parameters.Add(new NpgsqlParameter { Value = "open", NpgsqlDbType = NpgsqlDbType.Unknown });
-
-await using var reader = await cmd.ExecuteReaderAsync();
-while (await reader.ReadAsync())
-    Console.WriteLine($"{int.Parse(reader.GetString(0))} {reader.GetString(1)}");
-```
-
-Npgsql splits a command holding several `;`-separated statements into separate
-statements on the client before sending them, so each one is judged on its own.
-
-### Grafana / Metabase
-
-Both connect via their PostgreSQL datasource/driver with SSL enabled, introspect the
-schema through the emulated catalog, and chart a table within the read-only subset. The
-full click-by-click walkthrough — including confirming tenant isolation with a second
-login — is the [pgwire BI-Tool Smoke Runbook](/BifrostQL/guides/pgwire-bi-smoke/).
-
-## See also
-
-- [Protocol Adapters (concept)](/BifrostQL/concepts/protocol-adapters/) — why an adapter owns only its wire and codec.
-- [Authoring a Protocol Adapter](/BifrostQL/guides/protocol-adapters/) — the intent APIs and conformance kit pgwire is built on.
-- [Host Options Reference](/BifrostQL/reference/host-options/) — full `PgWireOptions` property reference.
-- [pgwire BI-Tool Smoke Runbook](/BifrostQL/guides/pgwire-bi-smoke/) — validate real Grafana/Metabase end to end.
-- [Redis Wire Protocol (RESP)](/BifrostQL/guides/resp/) — the sibling front door that reads rows as key-addressed values.
-- [Authentication](/BifrostQL/guides/authentication/) — how principals and claims are mapped.
+- [Protocol Adapters](/BifrostQL/concepts/protocol-adapters/): how adapters own only wire and codec.
+- [Authoring a Protocol Adapter](/BifrostQL/guides/protocol-adapters/): intent APIs and conformance tests behind pgwire.
+- [Host Options Reference](/BifrostQL/reference/host-options/): every host configuration option.
+- [Redis Wire Protocol (RESP)](/BifrostQL/guides/resp/): key-addressed row reads over Redis commands.
+- [Authentication](/BifrostQL/guides/authentication/): how principals, claims, and issuers map to identities.

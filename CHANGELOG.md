@@ -245,6 +245,15 @@ apply each breaking or behaviour-change step on the way.
   dispatcher write the table, and your own SQL, triggers and functions queue rows as before. Add the rule where a screen or
   an adapter reads the outbox through BifrostQL; `OutboxRequeue.RequeueAsync` and `retain`/`ttl` on the table
   need none. `visibility: hidden` on the outbox no longer stops the model from loading.
+- **Breaking: an endpoint without undo no longer serves the undo store.** Where no table is `deferrable`, `change_sets`
+  and `change_set_deltas` follow the rule of the outbox: they are not served, over GraphQL or any other protocol, until
+  the endpoint's base metadata names the table without a wildcard and sets it visible:
+  `dbo.change_sets { visibility: visible; tenant-filter: tenant; policy-actions: read }`. They are then read only, and a
+  profile cannot open them. Add the rule where a screen or an adapter reads one of them on such an endpoint.
+  `change_set_deltas` has no tenant column and holds whole rows, so name it only where every caller may read all of them. The
+  rule looks at the metadata a request runs under: if only a profile marks a table `deferrable`, requests without that
+  profile need the rule too. An endpoint with a `deferrable` table works as before, and so does a table with one of these names
+  that lacks the store's columns.
 - **Breaking: a `blind-index` column belongs to one encrypted column.** Model load refuses two encrypted columns of a
   table that name the same `blind-index` column, and names both: give each its own index column. A
   `Connectors:ConnectionsTable` with a `blind-index` on `access_token`, `refresh_token` or `token_expires_at` is refused
@@ -362,6 +371,10 @@ apply each breaking or behaviour-change step on the way.
   least 2 characters.; email must be a valid email address.` The reasons are now separated by a space after a full stop
   and by `; ` otherwise, in the server's message and in the ones the React, editor and binary clients put together. A
   client that splits the message on `; ` has to read `extensions` or the separate errors instead.
+- **A metadata reference finds a table whose own name has a dot.** `dbo.Order.Details` was read as the table `Details` in
+  the schema `dbo.Order`. It now means `[dbo].[Order.Details]`, for example in `outbox-table` and `history-table`. On a
+  `deferrable` table with such a name and `hold-events: until-approved`, a reviewer now finds the change, and it stays
+  held until it is reviewed, also after its undo window ends.
 - **A change to a hidden table that requires approval can be found and decided.** A `ttl` purge of a table with
   `visibility: hidden` and `approval: enabled` queues its deletes, and `approve` and `reject` answered that the table is
   unavailable. They now work for a caller with the table's `approver-role`, and `pending_changes` lists the table's

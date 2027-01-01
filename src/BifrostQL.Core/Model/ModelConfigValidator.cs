@@ -3315,6 +3315,45 @@ namespace BifrostQL.Core.Model
             return advisories;
         }
 
+        /// <summary>
+        /// The <c>ON DELETE CASCADE</c> keys through which a purge removes rows the model does not know, so their
+        /// change history and undo records, and those of the rows below them, stay. Empty for a model that keeps
+        /// neither. Logged at Warning by <c>DbModelLoader.BuildModel</c>.
+        /// </summary>
+        internal static IReadOnlyList<string> RetentionCascadeAdvisories(IDbModel model)
+        {
+            if (model is not DbModel { UnfollowedCascades: { Count: > 0 } unfollowed })
+                return Array.Empty<string>();
+            var tables = model.Tables.Concat(model.HiddenTables).ToList();
+            if (!tables.Any(Modules.Retention.RetentionCascades.IsTracked))
+                return Array.Empty<string>();
+
+            var reached = tables.Where(Modules.Retention.RetentionCascades.IsErasedFrom)
+                .Select(table => (Purged: table, Tables: Modules.Retention.RetentionCascades.Reached(table))).ToList();
+            var advisories = new List<string>();
+            foreach (var key in unfollowed)
+            {
+                // A child the model does have, with a column it does not, matters only where its rows' values are kept.
+                if (Named(key.ChildTableSchema, key.ChildTableName) is { } child
+                    && !Modules.Retention.RetentionCascades.Reached(child).Any(Modules.Retention.RetentionCascades.IsTracked))
+                    continue;
+                var parent = Named(key.ParentTableSchema, key.ParentTableName);
+                var purged = reached.Where(entry => parent is not null && entry.Tables.Contains(parent))
+                    .Select(entry => $"{entry.Purged.TableSchema}.{entry.Purged.DbName}").ToList();
+                if (purged.Count > 0)
+                    advisories.Add(
+                        $"a retention purge of {string.Join(", ", purged)} also removes rows of " +
+                        $"{key.ChildTableSchema}.{key.ChildTableName}, through the foreign key '{key.ConstraintName}' (ON DELETE CASCADE), " +
+                        "but the model does not have that table or one of the key's columns. The change history and undo records of those " +
+                        "rows, and of rows removed with them, are not erased. If the table is in this database, let the server's login read it.");
+            }
+            return advisories;
+
+            IDbTable? Named(string schema, string name) => tables.FirstOrDefault(table =>
+                string.Equals(table.TableSchema, schema, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(table.DbName, name, StringComparison.OrdinalIgnoreCase));
+        }
+
         private static string Problem(IDbTable table, string metadataKey, string? value, string reason)
             => $"  {table.TableSchema}.{table.DbName} [{metadataKey}]: '{value}' - {reason}";
     }

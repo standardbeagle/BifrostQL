@@ -3313,6 +3313,13 @@ namespace BifrostQL.Core.Modules.OperationId
 }
 namespace BifrostQL.Core.Modules.Retention
 {
+    public sealed class CascadeErasureHook : BifrostQL.Core.Modules.IBeforeCommitMutationHook, BifrostQL.Core.Modules.IInTransactionMutationHook
+    {
+        public CascadeErasureHook(BifrostQL.Core.Modules.History.HistoryMutationHook history) { }
+        public System.Threading.Tasks.ValueTask AfterWriteInTransactionAsync(BifrostQL.Core.Modules.MutationObserverContext context) { }
+        public bool AppliesTo(BifrostQL.Core.Model.IDbTable table) { }
+        public System.Threading.Tasks.ValueTask<System.Collections.Generic.IReadOnlyList<string>> BeforeCommitAsync(BifrostQL.Core.Modules.MutationObserverContext context) { }
+    }
     public readonly struct RetentionCandidate : System.IEquatable<BifrostQL.Core.Modules.Retention.RetentionCandidate>
     {
         public RetentionCandidate(string Table, BifrostQL.Core.Modules.Retention.RetentionMode Mode, object? Tenant, System.Collections.Generic.IReadOnlyList<object?> PrimaryKey) { }

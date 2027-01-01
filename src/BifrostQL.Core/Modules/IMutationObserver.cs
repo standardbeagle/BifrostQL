@@ -153,6 +153,10 @@ public sealed class BeforeCommitMutationHooks
 {
     private readonly IReadOnlyCollection<IBeforeCommitMutationHook> _hooks;
 
+    // What the questions below are asked of. The cascade hook acts on a purge alone, which deletes row by row,
+    // so it keeps no other write from sharing statements.
+    private IEnumerable<IBeforeCommitMutationHook> WriteHooks => _hooks.Where(hook => hook is not Retention.CascadeErasureHook);
+
     public BeforeCommitMutationHooks(IReadOnlyCollection<IBeforeCommitMutationHook> hooks)
     {
         _hooks = hooks;
@@ -165,7 +169,7 @@ public sealed class BeforeCommitMutationHooks
     /// </summary>
     public bool AnyApplies(IDbTable table)
     {
-        foreach (var hook in _hooks)
+        foreach (var hook in WriteHooks)
             if (hook.AppliesTo(table))
                 return true;
         return false;
@@ -176,7 +180,7 @@ public sealed class BeforeCommitMutationHooks
     /// That one does nothing before an insert; any other may read what the earlier rows wrote.
     /// </summary>
     internal bool AnyAppliesBesideHistory(IDbTable table)
-        => _hooks.Any(hook => hook is not History.HistoryMutationHook && hook.AppliesTo(table));
+        => WriteHooks.Any(hook => hook is not History.HistoryMutationHook && hook.AppliesTo(table));
 
     // Runs, in order, every hook that applies to the context's table and aggregates
     // returned errors. Exceptions are NOT caught — a throwing hook aborts the mutation
@@ -224,6 +228,10 @@ public sealed class InTransactionMutationHooks
 {
     private readonly IReadOnlyCollection<IInTransactionMutationHook> _hooks;
 
+    // What the questions below are asked of. The cascade hook acts on a purge alone, which deletes row by row,
+    // so it keeps no other write from sharing statements.
+    private IEnumerable<IInTransactionMutationHook> WriteHooks => _hooks.Where(hook => hook is not Retention.CascadeErasureHook);
+
     public InTransactionMutationHooks(IReadOnlyCollection<IInTransactionMutationHook> hooks)
     {
         _hooks = hooks;
@@ -235,7 +243,7 @@ public sealed class InTransactionMutationHooks
     /// </summary>
     public bool AnyApplies(IDbTable table)
     {
-        foreach (var hook in _hooks)
+        foreach (var hook in WriteHooks)
             if (hook.AppliesTo(table))
                 return true;
         return false;
@@ -246,7 +254,7 @@ public sealed class InTransactionMutationHooks
     /// <paramref name="table"/>: any but the history writer and, where it can, the undo-record writer.
     /// </summary>
     internal bool AnyAppliesBesideRunRecorders(IDbTable table)
-        => _hooks.Any(hook => hook is not History.HistoryMutationHook && !RecordsUndoOfRuns(hook, table) && hook.AppliesTo(table));
+        => WriteHooks.Any(hook => hook is not History.HistoryMutationHook && !RecordsUndoOfRuns(hook, table) && hook.AppliesTo(table));
 
     /// <summary>Whether writes of <paramref name="table"/> leave undo records, taken from a run's history images.</summary>
     internal bool RecordsUndoOfRuns(IDbTable table)
@@ -264,7 +272,7 @@ public sealed class InTransactionMutationHooks
     /// </summary>
     public bool AnyPerRowApplies(IDbTable table)
     {
-        foreach (var hook in _hooks)
+        foreach (var hook in WriteHooks)
             if (hook is not IInTransactionSetMutationHook && hook.AppliesTo(table))
                 return true;
         return false;
@@ -275,7 +283,7 @@ public sealed class InTransactionMutationHooks
     /// whole, except where it calls a host's own writer, and so does the undo-record writer beside it.
     /// </summary>
     internal bool AnyPerRowAppliesToInsertRun(IDbModel model, IDbTable table)
-        => _hooks.Any(hook => hook is not IInTransactionSetMutationHook && hook.AppliesTo(table)
+        => WriteHooks.Any(hook => hook is not IInTransactionSetMutationHook && hook.AppliesTo(table)
                               && !(RecordsHistory(table) && RecordsUndoOfRuns(hook, table))
                               && !(hook is History.HistoryMutationHook && History.HistoryMutationHook.TakesInsertRuns(model, table)));
 

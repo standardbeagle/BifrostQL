@@ -71,6 +71,13 @@ namespace BifrostQL.Server
                 sp.GetRequiredService<BifrostQL.Core.Modules.History.HistoryMutationHook>());
             services.AddSingleton<IInTransactionMutationHook>(sp =>
                 sp.GetRequiredService<BifrostQL.Core.Modules.History.HistoryMutationHook>());
+            // Erases the rows a purge removes by ON DELETE CASCADE. Like the history writer it spans both
+            // phases: it reads the rows before the delete and erases those that are gone after it.
+            services.AddSingleton<BifrostQL.Core.Modules.Retention.CascadeErasureHook>();
+            services.AddSingleton<IBeforeCommitMutationHook>(sp =>
+                sp.GetRequiredService<BifrostQL.Core.Modules.Retention.CascadeErasureHook>());
+            services.AddSingleton<IInTransactionMutationHook>(sp =>
+                sp.GetRequiredService<BifrostQL.Core.Modules.Retention.CascadeErasureHook>());
             // The approval write-gate. On a table opted into `approval`, it enqueues the
             // (post-transformer, tenant/policy-scoped) intended change into a pending_changes
             // row on its OWN committed connection, then vetoes the target write so the change

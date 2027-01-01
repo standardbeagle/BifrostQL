@@ -12,7 +12,7 @@ We'll use the shop database from the guide ([shop.sql](https://github.com/standa
 You need `psql` locally, plus Docker on Linux for step 4.
 
 :::danger[Widening the listener]
-Grafana on another machine can't reach `127.0.0.1:5432`, and Docker Desktop forwarding wasn't tested. If you need to widen `BindAddress` (such as `IPAddress.Any`), [Postgres Wire Protocol Emulation](/BifrostQL/guides/pgwire/) shows how. Set strong passwords while it's open, and restore `127.0.0.1` afterward.
+Grafana on another machine can't reach `127.0.0.1:5432`, and Docker Desktop forwarding wasn't tested. If you need to widen `BindAddress` (such as `IPAddress.Any`), [Postgres Wire Protocol Emulation](/BifrostQL/guides/pgwire/) shows how. Replace the sample passwords with strong ones before widening the address, and restore `127.0.0.1` afterward.
 :::
 
 ## Step 1: Verify `west` in `psql`

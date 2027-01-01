@@ -364,13 +364,13 @@ export function sourcePage(title, file, text, ranges, {mark = [], footer = '', s
 // letterboxed on black, paused on its first frame until the take calls
 // window.clipPlay(). window.clipReady is true once the whole clip can play;
 // window.clipTime() is the playhead in seconds. `chip` is one line of small
-// type over the clip's top-right corner (say what the clip is).
-export function clipPage(src, {chip = ''} = {}) {
+// type in the clip's right corner, at the top or (`chipAt`) the bottom (say what the clip is).
+export function clipPage(src, {chip = '', chipAt = 'top'} = {}) {
   const esc = escapeHtml;
   return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>clip</title><style>
   html,body{margin:0;height:100%;background:#000;overflow:hidden}
   video{position:fixed;inset:0;width:100%;height:100%;object-fit:contain}
-  .chip{position:fixed;top:10px;right:12px;padding:5px 10px;border-radius:6px;background:rgba(13,17,23,.82);color:#e6edf3;font:600 13px Inter,'Segoe UI',system-ui,sans-serif}
+  .chip{position:fixed;${chipAt}:10px;right:12px;padding:5px 10px;border-radius:6px;background:rgba(13,17,23,.82);color:#e6edf3;font:600 13px Inter,'Segoe UI',system-ui,sans-serif}
 </style></head><body><video id="v" src="${esc(src)}" preload="auto" muted playsinline></video>${chip ? `<div class="chip" data-testid="chip">${esc(chip)}</div>` : ''}
 <script>
   const v = document.getElementById('v');

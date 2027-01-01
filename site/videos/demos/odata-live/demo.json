@@ -1,0 +1,93 @@
+{
+  "name": "odata-live",
+  "posterAt": 78.5,
+  "setup": {
+    "upstream": "./upstream.mjs",
+    "waitFor": "http://127.0.0.1:5461/",
+    "upstreamReadyMs": 180000
+  },
+  "segments": [
+    {
+      "id": "film",
+      "type": "browser",
+      "raw": true,
+      "contentFrame": "app",
+      "url": "http://127.0.0.1:5461/",
+      "script": "./segments/film.mjs",
+      "keep": [
+        [
+          "mark:open",
+          "end"
+        ]
+      ],
+      "endAt": "mark:tagline-0.7"
+    },
+    {
+      "id": "card-outro",
+      "title": "Fresh orders in Excel, without the export",
+      "sub": "BifrostQL stands in front of the SQL database you already have and serves an OData feed Excel can refresh."
+    }
+  ],
+  "narration": {
+    "segments": [
+      {
+        "id": "n1",
+        "text": "Mia's order list in Excel is a copy Sam sent Monday. A Tuesday order waits for the next export. <#0.2#> With BifrostQL, that list comes straight from the database."
+      },
+      {
+        "id": "n2",
+        "text": "Sam's only login to the database sees every region, and Mia runs just the west. So Sam exports the list by hand."
+      },
+      {
+        "id": "n3",
+        "text": "BifrostQL is a .NET library. It reads the database you already have and serves its tables as OData, a feed Excel can read."
+      },
+      {
+        "id": "n4",
+        "text": "One line sets tenant-filter to region, so the orders table only returns your rows. <#0.2#> Each login belongs to one region."
+      },
+      {
+        "id": "n5",
+        "text": "In Excel, under Data, Get Data, From Other Sources, OData Feed, Mia types the address."
+      },
+      {
+        "id": "n6",
+        "text": "Mia signs in with the west login. Excel warns the password's unencrypted over local HTTP. A shared feed needs HTTPS. <#0.2#> Navigator lists the shop's tables."
+      },
+      {
+        "id": "n7",
+        "text": "Mia loads orders. <#0.2#> 3 rows arrive: orders 1, 3, and 4, all west. <#0.2#> Here's the SQL that ran, with its filter on region. East's rows never reach the workbook.",
+        "minimax": {
+          "emotion": "happy"
+        }
+      },
+      {
+        "id": "n8",
+        "text": "Now an INSERT adds west order 6 to SQL Server. With the copy, Mia would see it next Monday."
+      },
+      {
+        "id": "n9",
+        "text": "Back in Excel, Mia presses Refresh. Watch the last row. <#0.2#> Now there's a fourth row: order 6.",
+        "minimax": {
+          "emotion": "happy"
+        }
+      },
+      {
+        "id": "n10",
+        "text": "It's the same address. <#0.2#> Leo signs in with the east login and gets orders 2 and 5."
+      },
+      {
+        "id": "n11",
+        "text": "Excel reloads when you press Refresh. <#0.2#> This feed is read-only, so it can't change the database.",
+        "minimax": {
+          "emotion": "calm"
+        }
+      },
+      {
+        "id": "n12",
+        "at": "card-outro+0.35",
+        "text": "Sam doesn't send an export on Mondays anymore. Mia just refreshes."
+      }
+    ]
+  }
+}

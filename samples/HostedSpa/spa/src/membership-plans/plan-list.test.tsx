@@ -5,8 +5,12 @@ import { PathProvider } from '@standardbeagle/virtual-router';
 import { AppShellProvider } from '@bifrostql/app-shell';
 import type { AppMetadata } from '@bifrostql/app-shell';
 import { PlanList } from './plan-list';
-import { MEMBERS_FINANCE } from './finance-fields';
-import { answerSchemaQuery } from '../test-support/server-schema';
+import {
+  answerSchemaQuery,
+  NO_FINANCE,
+  READ_ONLY,
+  type ServerAnswer,
+} from '../test-support/server-schema';
 
 const ENDPOINT = 'http://localhost:5000/graphql';
 
@@ -20,9 +24,11 @@ interface TestIdentity {
   roles: string[];
   permissions: string[];
   claims: Record<string, unknown>;
+  tenantId?: string;
+  server?: ServerAnswer;
 }
 
-function identityWith(permissions: string[]): TestIdentity {
+function identityWith(server: ServerAnswer = {}): TestIdentity {
   return {
     id: 'user-1',
     provider: 'local',
@@ -30,7 +36,9 @@ function identityWith(permissions: string[]): TestIdentity {
     displayName: 'Test Officer',
     orgIds: [],
     roles: [],
-    permissions,
+    permissions: [],
+    tenantId: '1',
+    server,
     claims: {},
   };
 }
@@ -81,7 +89,7 @@ function createFetchMock(
   graphqlRequests = [];
   return vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === 'string' ? input : input.toString();
-    const schema = answerSchemaQuery(init);
+    const schema = answerSchemaQuery(init, identity?.server);
     if (schema) {
       return schema;
     }
@@ -138,7 +146,7 @@ function createFetchMock(
           data: {
             membership_plans: paged([
               {
-                id: 3,
+                plan_id: 3,
                 name: 'Annual',
                 billing_period: 'annual',
                 price_cents: 5000,
@@ -174,7 +182,7 @@ describe('PlanList', () => {
 
   it('renders the metadata-driven plan table', async () => {
     // Arrange
-    globalThis.fetch = createFetchMock(identityWith(['main.members.read']));
+    globalThis.fetch = createFetchMock(identityWith(READ_ONLY));
 
     // Act
     renderPlanList();
@@ -189,7 +197,7 @@ describe('PlanList', () => {
   it('shows New plan and Deactivate actions for a writer', async () => {
     // Arrange
     globalThis.fetch = createFetchMock(
-      identityWith(['main.members.read', 'main.members.write']),
+      identityWith(NO_FINANCE),
     );
 
     // Act
@@ -208,7 +216,7 @@ describe('PlanList', () => {
 
   it('hides New plan and Deactivate for a read-only session', async () => {
     // Arrange
-    globalThis.fetch = createFetchMock(identityWith(['main.members.read']));
+    globalThis.fetch = createFetchMock(identityWith(READ_ONLY));
 
     // Act
     renderPlanList();
@@ -224,8 +232,8 @@ describe('PlanList', () => {
   });
 
   it('hides the price_cents column and never queries it for a non-finance session', async () => {
-    // Arrange: a session WITHOUT main.members.finance.
-    globalThis.fetch = createFetchMock(identityWith(['main.members.read']));
+    // Arrange: a caller the server withholds the money columns from.
+    globalThis.fetch = createFetchMock(identityWith(READ_ONLY));
 
     // Act
     renderPlanList();
@@ -242,16 +250,16 @@ describe('PlanList', () => {
     expect(
       screen.getByRole('columnheader', { name: /billing_period/i }),
     ).toBeInTheDocument();
-    // No GraphQL query names the policy-read-denied column.
+    // No GraphQL query names the unreadable column.
     expect(
       graphqlRequests.find((r) => /price_cents/.test(r.query)),
     ).toBeUndefined();
   });
 
   it('shows the price_cents column for a finance session', async () => {
-    // Arrange: a session WITH main.members.finance.
+    // Arrange: a caller who may read and write the money columns.
     globalThis.fetch = createFetchMock(
-      identityWith(['main.members.read', MEMBERS_FINANCE]),
+      identityWith(),
     );
 
     // Act
@@ -272,7 +280,7 @@ describe('PlanList', () => {
     // Arrange
     const user = userEvent.setup();
     globalThis.fetch = createFetchMock(
-      identityWith(['main.members.read', 'main.members.write']),
+      identityWith(NO_FINANCE),
     );
     renderPlanList();
     await waitFor(() =>
@@ -289,7 +297,7 @@ describe('PlanList', () => {
       );
       expect(mutation).toBeDefined();
       expect(mutation!.variables).toEqual({
-        detail: { id: 3, is_active: false },
+        detail: { plan_id: 3, is_active: 0 },
       });
     });
   });
@@ -298,7 +306,7 @@ describe('PlanList', () => {
     // Arrange: the server rejects the deactivating update.
     const user = userEvent.setup();
     globalThis.fetch = createFetchMock(
-      identityWith(['main.members.read', 'main.members.write']),
+      identityWith(NO_FINANCE),
       sampleMetadata,
       { mutationFails: true },
     );

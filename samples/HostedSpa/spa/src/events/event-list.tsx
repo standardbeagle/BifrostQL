@@ -3,23 +3,14 @@ import { useNavigate } from '@standardbeagle/virtual-router';
 import {
   buildColumns,
   useAppMetadata,
-  useSession,
 } from '@bifrostql/app-shell';
 import { BifrostTable } from '@bifrostql/react';
 import type { RowAction } from '@bifrostql/react';
-import { useQueryNames, withQueryNames } from '../common/query-names';
+import { useTable, withTables } from '../common/tables';
+import { rowPath } from '../common/rows';
 
 /** Qualified entity key of the events entity in the overlay. */
 const EVENTS_ENTITY_KEY = 'main.events';
-
-/**
- * Permission required to create and edit events. No distinct event-manager
- * permission is wired yet, so officers/admins are identified by the existing
- * `main.members.write` permission; read-only members do not hold it, so the
- * New event action and the RSVPs row action's edit affordances are gated the
- * same way the rest of the SPA gates writes.
- */
-const MEMBERS_WRITE = 'main.members.write';
 
 /**
  * Metadata-driven event roster screen.
@@ -28,43 +19,34 @@ const MEMBERS_WRITE = 'main.members.write';
  * via {@link buildColumns} — they appear only because the overlay declares
  * those fields, never from hardcoded names. Data is rendered with the
  * `@bifrostql/react` {@link BifrostTable}. Each row offers a View action
- * routing to the event detail screen and a Manage RSVPs action routing to the
- * per-event RSVP screen.
+ * routing to the event form.
  *
  * Mirrors the `PlanList` screen structure. Must be mounted within an
  * `AppShellProvider`, inside `AppLayout` / `ProtectedRoute`.
  */
 function EventListScreen() {
-  const resolveName = useQueryNames();
   const navigate = useNavigate();
   const { entities, isLoading, isError, error } = useAppMetadata();
-  const { permissions } = useSession();
 
   const entity = entities[EVENTS_ENTITY_KEY];
-  const queryName = useMemo(
-    () => resolveName(EVENTS_ENTITY_KEY),
-    [resolveName],
-  );
+  const events = useTable(EVENTS_ENTITY_KEY);
+  const queryName = events.name;
 
   const columns = useMemo(
     () => (entity ? buildColumns(entity) : []),
     [entity],
   );
 
-  const canWrite = permissions.includes(MEMBERS_WRITE);
+  const canCreate = events.can('create');
 
   const rowActions = useMemo<RowAction[]>(
     () => [
       {
         label: 'View',
-        onClick: (row) => navigate(`/events/${String(row.id)}`),
-      },
-      {
-        label: 'Manage RSVPs',
-        onClick: (row) => navigate(`/events/${String(row.id)}/rsvps`),
+        onClick: (row) => navigate(`/events/${rowPath(events, row)}`),
       },
     ],
-    [navigate],
+    [navigate, events],
   );
 
   if (isLoading) {
@@ -91,7 +73,7 @@ function EventListScreen() {
     <section data-testid="event-list">
       <h2>{entity.label ?? 'Events'}</h2>
 
-      {canWrite ? (
+      {canCreate ? (
         <div className="event-list__actions">
           <button type="button" onClick={() => navigate('/events/new')}>
             New event
@@ -103,10 +85,10 @@ function EventListScreen() {
         table={queryName}
         columns={columns}
         rowActions={rowActions}
-        onRowClick={(row) => navigate(`/events/${String(row.id)}`)}
+        onRowClick={(row) => navigate(`/events/${rowPath(events, row)}`)}
       />
     </section>
   );
 }
 
-export const EventList = withQueryNames(EventListScreen);
+export const EventList = withTables(EventListScreen);

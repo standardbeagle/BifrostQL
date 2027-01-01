@@ -383,6 +383,20 @@ apply each breaking or behaviour-change step on the way.
 
 ### Fixed
 
+- **The HostedSpa sample's screens read and write the sample's own data.** They asked for an `id` column no table
+  has, sent numbers as text, left `tenant_id` out of inserts and offered writes only to permission names no login
+  holds, so the dashboard cards failed and members, plans, events and payments could not be opened or saved. Each
+  screen now takes table keys, column types and permitted writes from `_dbSchema` and `_grants`, Email Segments lists
+  the segments of the overlay file, and a sign-in returns to the page first asked for. The household and RSVP
+  screens, for tables the sample does not create, are removed.
+- **`AppNav` from `@bifrostql/app-shell` lists entities for a cookie (local-auth) session.** It filtered on the
+  session's `permissions`, which such a session does not carry, so the menu was empty. It now lists every entity
+  `/_app-metadata` serves the caller; with `permissionFor`, the entries whose permission `_grants` reports.
+  `NavItem.permission` is now optional.
+- **The checkbox control of `@bifrostql/app-shell` shows a stored `1` as checked.** SQLite keeps a boolean in an
+  `INTEGER` column, so an active row read as unchecked.
+- **`FieldControl` shows the value of a `select` or `fk-lookup` field it has no options for.** It drew a select with
+  nothing to choose, which read as empty. Without `enumOptions` or `fkOptions` the field is now a text input.
 - **Several reasons for one refusal read as sentences.** A write refused for more than one reason answered `name must be at
   least 2 characters.; email must be a valid email address.` The reasons are now separated by a space after a full stop
   and by `; ` otherwise, in the server's message and in the ones the React, editor and binary clients put together. A

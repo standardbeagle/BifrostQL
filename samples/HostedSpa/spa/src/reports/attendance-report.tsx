@@ -6,7 +6,7 @@ import {
 import { BifrostTable } from '@bifrostql/react';
 import type { SortOption } from '@bifrostql/react';
 import { ExportButton } from '../exports/export-button';
-import { useQueryNames, withQueryNames } from '../common/query-names';
+import { useTable, withTables } from '../common/tables';
 
 /** Props for {@link AttendanceReport}. */
 export interface AttendanceReportProps {
@@ -20,8 +20,7 @@ export interface AttendanceReportProps {
   /**
    * Server-side sort applied to the table. The two attendance reports differ
    * only by which dimension they group on — by event or by member — so the
-   * sort field is the report's distinguishing input. Tenant scoping is
-   * enforced server-side by the host's `tenant-filter` module.
+   * sort field is the report's distinguishing input.
    */
   sort: SortOption[];
 }
@@ -39,22 +38,17 @@ const EVENT_ATTENDANCE_ENTITY_KEY = 'main.event_attendance';
  * `defaultSort` and renders no row actions, so it is strictly read-only.
  * Grouping "by event" / "by member" is expressed as a server-side sort on the
  * `event_id` / `member_id` column so attendance rows for the same event or
- * member sit together. Tenant scoping is applied server-side by the host's
- * `tenant-filter` module, so every report is tenant-scoped without any
- * client-side tenant predicate.
+ * member sit together.
  *
  * Must be mounted within an `AppShellProvider`, inside `AppLayout` /
  * `ProtectedRoute`.
  */
 function AttendanceReportScreen({ title, testId, sort }: AttendanceReportProps) {
-  const resolveName = useQueryNames();
   const { entities, isLoading, isError, error } = useAppMetadata();
 
   const entity = entities[EVENT_ATTENDANCE_ENTITY_KEY];
-  const queryName = useMemo(
-    () => resolveName(EVENT_ATTENDANCE_ENTITY_KEY),
-    [resolveName],
-  );
+  const attendance = useTable(EVENT_ATTENDANCE_ENTITY_KEY);
+  const queryName = attendance.name;
   const columns = useMemo(
     () => (entity ? buildColumns(entity) : []),
     [entity],
@@ -100,4 +94,4 @@ function AttendanceReportScreen({ title, testId, sort }: AttendanceReportProps) 
   );
 }
 
-export const AttendanceReport = withQueryNames(AttendanceReportScreen);
+export const AttendanceReport = withTables(AttendanceReportScreen);

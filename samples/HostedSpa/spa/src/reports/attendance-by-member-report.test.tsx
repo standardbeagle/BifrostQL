@@ -4,7 +4,12 @@ import { PathProvider } from '@standardbeagle/virtual-router';
 import { AppShellProvider } from '@bifrostql/app-shell';
 import type { AppMetadata } from '@bifrostql/app-shell';
 import { AttendanceByMemberReport } from './attendance-by-member-report';
-import { answerSchemaQuery } from '../test-support/server-schema';
+import {
+  answerSchemaQuery,
+  NO_FINANCE,
+  READ_ONLY,
+  type ServerAnswer,
+} from '../test-support/server-schema';
 
 const ENDPOINT = 'http://localhost:5000/graphql';
 
@@ -18,9 +23,11 @@ interface TestIdentity {
   roles: string[];
   permissions: string[];
   claims: Record<string, unknown>;
+  tenantId?: string;
+  server?: ServerAnswer;
 }
 
-function identityWith(permissions: string[]): TestIdentity {
+function identityWith(server: ServerAnswer = {}): TestIdentity {
   return {
     id: 'user-1',
     provider: 'local',
@@ -28,7 +35,9 @@ function identityWith(permissions: string[]): TestIdentity {
     displayName: 'Test Officer',
     orgIds: [],
     roles: [],
-    permissions,
+    permissions: [],
+    tenantId: '1',
+    server,
     claims: {},
   };
 }
@@ -67,7 +76,7 @@ function createFetchMock(identity: TestIdentity | null) {
   graphqlRequests = [];
   return vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === 'string' ? input : input.toString();
-    const schema = answerSchemaQuery(init);
+    const schema = answerSchemaQuery(init, identity?.server);
     if (schema) {
       return schema;
     }
@@ -115,7 +124,7 @@ function createFetchMock(identity: TestIdentity | null) {
           data: {
             event_attendance: [
               {
-                id: 7,
+                attendance_id: 7,
                 event_id: 1,
                 member_id: 2,
                 checked_in_at: '2026-05-01T18:00:00Z',
@@ -151,7 +160,7 @@ describe('AttendanceByMemberReport', () => {
 
   it('renders the metadata-driven attendance-by-member table', async () => {
     // Arrange
-    globalThis.fetch = createFetchMock(identityWith(['main.members.read']));
+    globalThis.fetch = createFetchMock(identityWith(READ_ONLY));
 
     // Act
     renderReport();
@@ -170,7 +179,7 @@ describe('AttendanceByMemberReport', () => {
 
   it('queries event_attendance sorted by member_id', async () => {
     // Arrange
-    globalThis.fetch = createFetchMock(identityWith(['main.members.read']));
+    globalThis.fetch = createFetchMock(identityWith(READ_ONLY));
 
     // Act
     renderReport();
@@ -188,7 +197,7 @@ describe('AttendanceByMemberReport', () => {
   it('renders no row actions — the report is read-only', async () => {
     // Arrange
     globalThis.fetch = createFetchMock(
-      identityWith(['main.members.read', 'main.members.write']),
+      identityWith(NO_FINANCE),
     );
 
     // Act

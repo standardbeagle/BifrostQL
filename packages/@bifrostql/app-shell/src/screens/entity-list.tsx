@@ -30,7 +30,7 @@ export interface EntityListProps {
  * whenever the server differs: it keeps a non-`dbo` table's bare name unless
  * two schemas collide, and applies `ToGraphQl` cleanup to names with spaces
  * or hyphens. Use {@link useEntityQueryName}, which reads the name from
- * `_dbSchema`. Kept only until the HostedSpa sample moves off it.
+ * `_dbSchema`. Kept for existing callers.
  *
  * @example
  * entityKeyToQueryName('dbo.users') // 'users'

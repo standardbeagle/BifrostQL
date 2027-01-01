@@ -13,17 +13,16 @@ import {
 } from '@bifrostql/react';
 import { buildMemberFormFields } from './member-form-fields';
 import { useWriteFeedback, WriteFeedbackRegion } from '../common/write-feedback';
-import { useQueryNames, withQueryNames } from '../common/query-names';
+import { useIsAdmin, useTable, withTables } from '../common/tables';
+import {
+  changedValues,
+  insertDetail,
+  keyOf,
+  routeFilter,
+} from '../common/rows';
 
 /** Qualified entity key of the members entity in the app-metadata overlay. */
 const MEMBERS_ENTITY_KEY = 'main.members';
-
-/**
- * Permission required to create, edit, and deactivate members. Officers and
- * admins hold this; read-only members do not, so for them the form renders in
- * a non-editable detail mode with no Save/Deactivate actions.
- */
-const MEMBERS_WRITE = 'main.members.write';
 
 /** Status value a deactivated member is set to. */
 const INACTIVE_STATUS = 'inactive';
@@ -35,55 +34,69 @@ const CREATE_PARAM = 'new';
  * Metadata-driven member create / edit / detail form.
  *
  * Mode is derived from the `:id` route param: `new` → create, any other value
- * → edit (or read-only detail when the session lacks `main.members.write`). In
- * edit mode the member row is loaded with {@link useBifrostQuery} filtered by
- * id. Fields — and crucially their *visibility* — come entirely from the
+ * → edit (without a Save button when the server does not let the caller write). In
+ * edit mode the member row is loaded with {@link useBifrostQuery} filtered by its
+ * key. Fields — and crucially their *visibility* — come entirely from the
  * `main.members` overlay via {@link buildMemberFormFields}: `visible: false`
  * fields (`tenant_id`, `deleted_at`, …) are the admin-only/audit fields and are
- * shown only to sessions holding `main.members.admin`, always read-only. Each
+ * shown only to callers
+ * the server grants the `admin` role, always read-only. Each
  * field renders through {@link FieldControl} so scalar/date/select/fk widgets
  * are picked from metadata, never hardcoded.
  *
  * Saving routes through {@link useBifrostMutation}: an insert mutation in
- * create mode, an update mutation (carrying the row `id`) in edit mode. The
- * Deactivate action — available to writers in edit mode, mirroring the list
+ * create mode, an update mutation (carrying the row's key and the changed fields) in edit mode. The
+ * Deactivate action — offered in edit mode when the server allows that write, mirroring the list
  * screen's row action — is an update mutation setting `status` to `inactive`.
  *
  * Must be mounted within an `AppShellProvider` and is intended to sit inside
  * `AppLayout` / `ProtectedRoute`.
  */
 function MemberFormScreen() {
-  const resolveName = useQueryNames();
   const navigate = useNavigate();
   const params = useParams();
   const { entities, isLoading: metadataLoading, isError, error } =
     useAppMetadata();
-  const { permissions } = useSession();
+  const tenantId = useSession().identity?.tenantId;
+  const isAdmin = useIsAdmin();
+  const members = useTable(MEMBERS_ENTITY_KEY);
+  const queryName = members.name;
 
   const rawId = params.id;
   const isCreate = rawId === CREATE_PARAM || rawId === undefined;
   const memberId = isCreate ? undefined : rawId;
 
   const entity = entities[MEMBERS_ENTITY_KEY];
-  const queryName = useMemo(
-    () => resolveName(MEMBERS_ENTITY_KEY),
-    [resolveName],
-  );
+  const canSave = members.can(isCreate ? 'create' : 'update');
 
-  const canWrite = permissions.includes(MEMBERS_WRITE);
+  const canDeactivate =
+    !isCreate && members.can('update') && members.writable('status');
 
+  // The overlay says which fields there are; the server says which of them
+  // this caller may read and write.
   const formFields = useMemo(
-    () => (entity ? buildMemberFormFields(entity, permissions) : []),
-    [entity, permissions],
+    () =>
+      (entity ? buildMemberFormFields(entity, isAdmin) : [])
+        .filter((field) => members.readable(field.name))
+        .map((field) => ({
+          ...field,
+          readOnly: field.readOnly || !members.writable(field.name),
+        })),
+    [entity, isAdmin, members],
   );
+  const editableNames = formFields
+    .filter((field) => !field.readOnly)
+    .map((field) => field.name);
 
-  // Load the existing member in edit mode. The filter keys the row by id; the
-  // selected fields are the overlay-driven form fields plus id.
+  // Load the existing member in edit mode: the overlay-driven form fields plus
+  // the table's key, which the filter matches.
   const memberQuery = useBifrostQuery<Array<Record<string, unknown>>>(
     queryName,
     {
-      fields: ['id', ...formFields.map((f) => f.name)],
-      filter: memberId ? { id: { _eq: memberId } } : undefined,
+      fields: [
+        ...new Set([...members.keys, ...formFields.map((f) => f.name)]),
+      ],
+      filter: routeFilter(members, memberId),
       pagination: { limit: 1 },
       enabled: !isCreate && formFields.length > 0,
     },
@@ -116,37 +129,43 @@ function MemberFormScreen() {
 
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    if (!canWrite) {
+    if (!canSave) {
       return;
     }
-    // Only send editable fields; admin-only/read-only fields are display-only.
-    const editable: Record<string, unknown> = {};
-    for (const field of formFields) {
-      if (!field.readOnly) {
-        editable[field.name] = values[field.name];
-      }
+    const detail = isCreate
+      ? insertDetail(
+          members,
+          Object.fromEntries(editableNames.map((name) => [name, values[name]])),
+          tenantId,
+        )
+      : {
+          ...keyOf(members, loadedRow!),
+          ...changedValues(members, editableNames, values, loadedRow!),
+        };
+    // Nothing changed: there is nothing to ask the server to write.
+    if (!isCreate && Object.keys(detail).length === members.keys.length) {
+      navigate('/members');
+      return;
     }
     // A rejected save leaves the edit buffer intact — the mutation's
     // `onSuccess` navigate only fires when the write actually landed.
     await feedback.run(
       () =>
         isCreate
-          ? insert.mutateAsync({ detail: editable })
-          : update.mutateAsync({
-              detail: { id: loadedRow?.id ?? memberId, ...editable },
-            }),
+          ? insert.mutateAsync({ detail })
+          : update.mutateAsync({ detail }),
       isCreate ? 'Member created.' : 'Member saved.',
     );
   };
 
   const handleDeactivate = async () => {
-    if (!canWrite || isCreate) {
+    if (!canDeactivate) {
       return;
     }
     await feedback.run(
       () =>
         update.mutateAsync({
-          detail: { id: loadedRow?.id ?? memberId, status: INACTIVE_STATUS },
+          detail: { ...keyOf(members, loadedRow!), status: INACTIVE_STATUS },
         }),
       'Member deactivated.',
     );
@@ -202,7 +221,7 @@ function MemberFormScreen() {
           <div key={field.name} data-testid={`member-field-${field.name}`}>
             <FieldControl
               name={field.name}
-              field={field.field}
+              field={{ ...field.field, readOnly: field.readOnly }}
               label={field.name}
               value={values[field.name]}
               onChange={(value) => setField(field.name, value)}
@@ -219,10 +238,10 @@ function MemberFormScreen() {
         ))}
 
         <div className="member-form__actions">
-          {canWrite ? (
+          {canSave ? (
             <button type="submit">{isCreate ? 'Create' : 'Save'}</button>
           ) : null}
-          {canWrite && !isCreate ? (
+          {canDeactivate ? (
             <button
               type="button"
               onClick={() => {
@@ -241,4 +260,4 @@ function MemberFormScreen() {
   );
 }
 
-export const MemberForm = withQueryNames(MemberFormScreen);
+export const MemberForm = withTables(MemberFormScreen);

@@ -1,9 +1,112 @@
 [
-  { "schema": "main", "dbName": "members", "graphQlName": "members" },
-  { "schema": "main", "dbName": "membership_plans", "graphQlName": "membership_plans" },
-  { "schema": "main", "dbName": "member_memberships", "graphQlName": "member_memberships" },
-  { "schema": "main", "dbName": "dues_invoices", "graphQlName": "dues_invoices" },
-  { "schema": "main", "dbName": "dues_payments", "graphQlName": "dues_payments" },
-  { "schema": "main", "dbName": "events", "graphQlName": "events" },
-  { "schema": "main", "dbName": "event_attendance", "graphQlName": "event_attendance" }
+  {
+    "schema": "main",
+    "dbName": "members",
+    "graphQlName": "members",
+    "primaryKeys": ["member_id"],
+    "columns": {
+      "member_id": "Int",
+      "tenant_id": "Int",
+      "user_id": "Int",
+      "household_id": "Int",
+      "first_name": "String",
+      "last_name": "String",
+      "email": "String",
+      "phone": "String",
+      "status": "String",
+      "joined_on": "String",
+      "deleted_at": "String"
+    }
+  },
+  {
+    "schema": "main",
+    "dbName": "membership_plans",
+    "graphQlName": "membership_plans",
+    "primaryKeys": ["plan_id"],
+    "columns": {
+      "plan_id": "Int",
+      "tenant_id": "Int",
+      "name": "String",
+      "description": "String",
+      "billing_period": "String",
+      "price_cents": "Int",
+      "is_active": "Int"
+    }
+  },
+  {
+    "schema": "main",
+    "dbName": "member_memberships",
+    "graphQlName": "member_memberships",
+    "primaryKeys": ["member_membership_id"],
+    "columns": {
+      "member_membership_id": "Int",
+      "tenant_id": "Int",
+      "member_id": "Int",
+      "plan_id": "Int",
+      "start_date": "String",
+      "end_date": "String",
+      "status": "String"
+    }
+  },
+  {
+    "schema": "main",
+    "dbName": "dues_invoices",
+    "graphQlName": "dues_invoices",
+    "primaryKeys": ["invoice_id"],
+    "columns": {
+      "invoice_id": "Int",
+      "tenant_id": "Int",
+      "member_id": "Int",
+      "member_membership_id": "Int",
+      "amount_cents": "Int",
+      "issued_on": "String",
+      "due_on": "String",
+      "status": "String"
+    }
+  },
+  {
+    "schema": "main",
+    "dbName": "dues_payments",
+    "graphQlName": "dues_payments",
+    "primaryKeys": ["payment_id"],
+    "columns": {
+      "payment_id": "Int",
+      "tenant_id": "Int",
+      "invoice_id": "Int",
+      "amount_cents": "Int",
+      "paid_on": "String",
+      "method": "String"
+    }
+  },
+  {
+    "schema": "main",
+    "dbName": "events",
+    "graphQlName": "events",
+    "primaryKeys": ["event_id"],
+    "columns": {
+      "event_id": "Int",
+      "tenant_id": "Int",
+      "title": "String",
+      "description": "String",
+      "location": "String",
+      "status": "String",
+      "starts_at": "String",
+      "ends_at": "String",
+      "capacity": "Int",
+      "created_at": "String"
+    }
+  },
+  {
+    "schema": "main",
+    "dbName": "event_attendance",
+    "graphQlName": "event_attendance",
+    "primaryKeys": ["attendance_id"],
+    "columns": {
+      "attendance_id": "Int",
+      "tenant_id": "Int",
+      "event_id": "Int",
+      "member_id": "Int",
+      "checked_in_at": "String"
+    }
+  }
 ]

@@ -100,7 +100,7 @@ public sealed class TreeSyncStateLoader
         if (depth + 1 >= _maxDepth || rows.Count == 0)
             return;
 
-        if (SingleKey(table) is not { } keyCol)
+        if (SingleKey(table) == null)
             return;
 
         foreach (var (linkKey, link) in table.MultiLinks)
@@ -109,24 +109,30 @@ public sealed class TreeSyncStateLoader
                 continue;
 
             var childTable = link.ChildTable;
-            // The children are read by one column of the link, the one that refers to the parent's key if
-            // there is one, and must match on the others too. The key itself is not always part of it: a
-            // foreign key may name another unique column, and rows found by the key would be another parent's.
             var pairs = TreeSyncEngine.LinkColumnPairs(link).ToList();
             if (pairs.Count == 0)
                 continue;
-            var by = pairs.FindIndex(p => string.Equals(p.Parent, keyCol.ColumnName, StringComparison.OrdinalIgnoreCase));
-            var (fkColumn, referencedColumn) = pairs[Math.Max(by, 0)];
-            pairs.RemoveAt(Math.Max(by, 0));
-            var parents = new List<(Dictionary<string, object?> Row, object Pk)>(rows.Count);
+
+            // The parent row's values of the columns the link references, every one of them. They
+            // need not be its key: a foreign key may name another unique column. And
+            // matching a composite key on its first column loads (and then orphan-deletes)
+            // other parents' children. A null value references nothing.
+            var parents = new List<(Dictionary<string, object?> Row, object?[] Key)>(rows.Count);
             foreach (var row in rows)
-                if (row.TryGetValue(referencedColumn, out var referenced) && referenced != null)
-                    parents.Add((row, referenced));
+            {
+                var key = new object?[pairs.Count];
+                for (var i = 0; i < key.Length; i++)
+                    if (!row.TryGetValue(pairs[i].Parent, out key[i]))
+                        throw new BifrostExecutionError(
+                            $"Tree sync cannot reconcile '{linkKey}': a column that keys it is not readable.");
+                if (key.All(value => value is not null))
+                    parents.Add((row, key));
+            }
             if (parents.Count == 0)
                 continue;
 
             var childrenByParent = await LoadChildrenAsync(
-                childTable, fkColumn, parents.Select(p => p.Pk).ToList(), link.TypePredicate, conn, cancellationToken);
+                childTable, pairs.Select(p => p.Child).ToList(), parents.Select(p => p.Key).ToList(), link.TypePredicate, conn, cancellationToken);
 
             // Descend into every one of the child table's own collections (bounded
             // by maxDepth). Freshly loaded child rows carry no nested collections
@@ -140,14 +146,9 @@ public sealed class TreeSyncStateLoader
             // no-op past depth 1, causing both bugs.
             var grandLinks = new HashSet<string>(childTable.MultiLinks.Keys, StringComparer.OrdinalIgnoreCase);
             var level = new List<Dictionary<string, object?>>();
-            foreach (var (row, pk) in parents)
+            foreach (var (row, key) in parents)
             {
-                var children = ChildrenOf(childrenByParent, pk);
-                if (pairs.Count > 0)
-                    children = children.Where(child => pairs.All(p =>
-                        child.TryGetValue(p.Child, out var held) && held != null
-                        && row.TryGetValue(p.Parent, out var expected) && expected != null
-                        && ParentKey.Of(held).Equals(ParentKey.Of(expected)))).ToList();
+                var children = ChildrenOf(childrenByParent, key);
                 row[linkKey] = children;
                 level.AddRange(children);
             }
@@ -157,8 +158,12 @@ public sealed class TreeSyncStateLoader
 
     // The children placed under one parent key (ParentKey.TryGetGroup carries the text-vs-uuid retry).
     private static List<Dictionary<string, object?>> ChildrenOf(
-        Dictionary<ParentKey, List<Dictionary<string, object?>>> childrenByParent, object pk)
-        => ParentKey.TryGetGroup(childrenByParent, pk, out var found) ? found : new List<Dictionary<string, object?>>();
+        Dictionary<ParentKey, List<Dictionary<string, object?>>> childrenByParent, object?[] key)
+        => ParentKey.TryGetGroup(childrenByParent, GroupKey(key), out var found) ? found : new List<Dictionary<string, object?>>();
+
+    // One value groups as itself; a composite key as its values' normalized texts.
+    private static object GroupKey(object?[] key)
+        => key.Length == 1 ? key[0]! : string.Join('\u001f', key.Select(value => ParentKey.Of(value!).Value));
 
     private async Task<Dictionary<string, object?>?> LoadRowAsync(
         IDbTable table, ColumnDto keyCol, object pk, DbConnection conn, CancellationToken cancellationToken)
@@ -170,43 +175,46 @@ public sealed class TreeSyncStateLoader
         return rows.Count > 0 ? rows[0] : null;
     }
 
-    // The children that refer to each value in parentPks, grouped by it, in database order.
+    // The children of every parent in parentKeys, grouped by parent key, in database order.
     private async Task<Dictionary<ParentKey, List<Dictionary<string, object?>>>> LoadChildrenAsync(
-        IDbTable childTable, string fkColumn, IReadOnlyList<object> parentPks,
+        IDbTable childTable, IReadOnlyList<string> fkColumns, IReadOnlyList<object?[]> parentKeys,
         LinkConstantPredicate? predicate, DbConnection conn, CancellationToken cancellationToken)
     {
         var grouped = new Dictionary<ParentKey, List<Dictionary<string, object?>>>();
-        var fkDataType = childTable.ColumnLookup[fkColumn].ParameterDataType;
-        for (var offset = 0; offset < parentPks.Count; offset += ParentKey.MaxKeysPerQuery)
+        var keysPerQuery = ParentKey.MaxKeysPerQuery / fkColumns.Count;
+        for (var offset = 0; offset < parentKeys.Count; offset += keysPerQuery)
         {
-            var chunk = parentPks.Skip(offset).Take(ParentKey.MaxKeysPerQuery).ToList();
+            var chunk = parentKeys.Skip(offset).Take(keysPerQuery).ToList();
             var parameters = new Dictionary<string, object?>();
-            var placeholders = new List<string>(chunk.Count);
-            for (var i = 0; i < chunk.Count; i++)
+            string Placeholder(int parent, int column)
             {
-                var name = $"@fk{i}";
-                parameters[name] = chunk[i];
-                placeholders.Add(DbParameterBinder.ComparisonPlaceholder(_dialect, name, fkDataType, chunk[i]));
+                var name = $"@fk{parent}_{column}";
+                var value = chunk[parent][column];
+                parameters[name] = value;
+                return DbParameterBinder.ComparisonPlaceholder(
+                    _dialect, name, childTable.ColumnLookup[fkColumns[column]].ParameterDataType, value);
             }
-            var where = $"{_dialect.EscapeIdentifier(fkColumn)} IN ({string.Join(", ", placeholders)})";
+            var where = fkColumns.Count == 1
+                ? $"{_dialect.EscapeIdentifier(fkColumns[0])} IN ({string.Join(", ", chunk.Select((_, i) => Placeholder(i, 0)))})"
+                : $"({string.Join(" OR ", chunk.Select((_, i) => $"({string.Join(" AND ", fkColumns.Select((column, c) => $"{_dialect.EscapeIdentifier(column)} = {Placeholder(i, c)}"))})"))})";
             if (predicate != null)
             {
                 where += $" AND {_dialect.EscapeIdentifier(predicate.Column.ColumnName)} = {DbParameterBinder.ComparisonPlaceholder(_dialect, "@disc", predicate.Column.ParameterDataType, predicate.Value)}";
                 parameters["@disc"] = predicate.Value;
             }
 
-            var (rows, fkReadable) = await QueryAsync(childTable, where, parameters, conn, cancellationToken,
-                groupColumn: fkColumn, tableHint: _dialect.ChildSetLockTableHint);
+            var (rows, unreadable) = await QueryAsync(childTable, where, parameters, conn, cancellationToken,
+                groupColumns: fkColumns, tableHint: _dialect.ChildSetLockTableHint);
             foreach (var row in rows)
             {
                 // The FK is read to group the rows. A caller who may not read it never sees
                 // it in the diff either: it is dropped once the row is placed.
-                row.TryGetValue(fkColumn, out var fk);
-                if (!fkReadable)
-                    row.Remove(fkColumn);
-                if (fk is null)
+                var fk = fkColumns.Select(column => row.GetValueOrDefault(column)).ToArray();
+                foreach (var column in unreadable)
+                    row.Remove(column);
+                if (fk.Any(value => value is null))
                     continue;
-                var key = ParentKey.Of(fk);
+                var key = ParentKey.Of(GroupKey(fk));
                 if (!grouped.TryGetValue(key, out var list))
                     grouped[key] = list = new List<Dictionary<string, object?>>();
                 list.Add(row);
@@ -219,13 +227,13 @@ public sealed class TreeSyncStateLoader
         IDbTable table, string whereClause, Dictionary<string, object?> parameters, DbConnection conn,
         CancellationToken cancellationToken)
         => (await QueryAsync(table, whereClause, parameters, conn, cancellationToken,
-            groupColumn: null, tableHint: _dialect.UpdateLockTableHint)).Rows;
+            groupColumns: [], tableHint: _dialect.UpdateLockTableHint)).Rows;
 
-    // groupColumn is selected even when the caller may not read it (Readable reports which), so
-    // the loader can place each child under its parent.
-    private async Task<(List<Dictionary<string, object?>> Rows, bool GroupColumnReadable)> QueryAsync(
+    // groupColumns are selected even when the caller may not read them (Unreadable names which),
+    // so the loader can place each child under its parent.
+    private async Task<(List<Dictionary<string, object?>> Rows, IReadOnlyList<string> Unreadable)> QueryAsync(
         IDbTable table, string whereClause, Dictionary<string, object?> parameters, DbConnection conn,
-        CancellationToken cancellationToken, string? groupColumn, string tableHint)
+        CancellationToken cancellationToken, IReadOnlyList<string> groupColumns, string tableHint)
     {
         // The whole read chain for this table, in one place. InternalDiff because the
         // loaded rows are consumed ONLY by TreeSyncEngine's diff and never returned to
@@ -241,13 +249,12 @@ public sealed class TreeSyncStateLoader
         // SELECT every column regardless of the column read guard.
         var columns = chain.ReadableColumns;
         if (columns.Count == 0)
-            return (new List<Dictionary<string, object?>>(), false);
+            return (new List<Dictionary<string, object?>>(), []);
 
-        var groupColumnReadable = groupColumn is not null
-            && columns.Any(c => string.Equals(c.ColumnName, groupColumn, StringComparison.OrdinalIgnoreCase));
-        var selected = columns.Select(c => c.ColumnName).ToList();
-        if (groupColumn is not null && !groupColumnReadable)
-            selected.Add(groupColumn);
+        var unreadable = groupColumns
+            .Where(group => !columns.Any(c => string.Equals(c.ColumnName, group, StringComparison.OrdinalIgnoreCase)))
+            .ToList();
+        var selected = columns.Select(c => c.ColumnName).Concat(unreadable).ToList();
         var columnSql = string.Join(", ", selected.Select(_dialect.EscapeIdentifier));
         var tableRef = _dialect.TableReference(table.TableSchema, table.DbName);
 
@@ -289,7 +296,7 @@ public sealed class TreeSyncStateLoader
             // lives. A raw reader loop here is what left encrypted columns as stored
             // envelopes, so every submitted plaintext compared unequal to them and an
             // unchanged encrypted field was rewritten on every single sync.
-            return (await chain.ReadRowsAsync(cmd, StringComparer.OrdinalIgnoreCase, cancellationToken), groupColumnReadable);
+            return (await chain.ReadRowsAsync(cmd, StringComparer.OrdinalIgnoreCase, cancellationToken), unreadable);
         }
         catch (Exception ex) when (ex is not BifrostExecutionError and not OperationCanceledException)
         {

@@ -256,8 +256,7 @@ namespace BifrostQL.Core.Schema
 
             var model = _loader.BuildModel(_read, new MetadataLoader(rules), _additionalMetadata);
 
-            // An overlay may only tighten tenant, soft-delete, visibility and policy rules unless
-            // the profile opts in.
+            // Unless the profile opts in, an overlay may make only the changes the guard names.
             if (profile.Metadata is { Count: > 0 } && !profile.AllowWidening)
                 ProfileOverlayGuard.EnsureTightensOnly(profile, BaseModel, model);
 

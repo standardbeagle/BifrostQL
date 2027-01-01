@@ -3,9 +3,13 @@ title: "gRPC API for a SQL Database with Server Reflection"
 description: "Expose SQL tables as typed Get, List, Stream, and write gRPC methods with server reflection and no .proto file. Setup, clients, limits, and errors."
 ---
 
+import DemoVideo from '../../../components/DemoVideo.astro';
+
 Another team's Go or Python service wants orders from your shop's SQL database as typed messages. Usually you'd write a `.proto` file, a gRPC service, and its mapping code, then keep all three in step as tables change. BifrostQL builds that gRPC contract from your live schema, publishes it over server reflection (runtime service discovery for gRPC clients), and applies the same tenant, soft-delete, and read-policy rules as GraphQL.
 
 The adapter serves `Get`, `List`, and `Stream` per table, plus opt-in `Insert`, `Update`, and `Delete`. For browsers or nested queries, use the [GraphQL API](/BifrostQL/getting-started/) instead, or see [Protocol Adapters](/BifrostQL/concepts/protocol-adapters/) for other front doors.
+
+<DemoVideo scene="grpc-reflection" title="gRPC straight from your SQL tables" description="Query BifrostQL's gRPC port 5090 with grpcurl, see east's order 2 return not found, and run a generated Python client that still prints west's orders 1 and 4 after a new column takes field 5." />
 
 ## Set up on the shop database
 

@@ -414,6 +414,37 @@ public sealed class HostedSpaPolicyTests
             return base.CreateHost(builder);
         }
 
+        /// <summary>Every row of every table in the sample's file, one <c>|</c>-joined line per row.</summary>
+        public string Dump()
+        {
+            using var connection = new SqliteConnection($"Data Source={_dbPath};Pooling=False");
+            connection.Open();
+            var tables = new List<string>();
+            using (var names = connection.CreateCommand())
+            {
+                names.CommandText = "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name";
+                using var reader = names.ExecuteReader();
+                while (reader.Read())
+                    tables.Add(reader.GetString(0));
+            }
+
+            var dump = new System.Text.StringBuilder();
+            foreach (var table in tables)
+            {
+                using var rows = connection.CreateCommand();
+                rows.CommandText = $"SELECT * FROM \"{table}\" ORDER BY 1";
+                using var reader = rows.ExecuteReader();
+                while (reader.Read())
+                {
+                    dump.Append(table).Append('|');
+                    for (var i = 0; i < reader.FieldCount; i++)
+                        dump.Append(reader.GetValue(i)).Append('|');
+                    dump.Append('\n');
+                }
+            }
+            return dump.ToString();
+        }
+
         protected override void Dispose(bool disposing)
         {
             base.Dispose(disposing);
@@ -447,12 +478,16 @@ public static class HostedSpaLogins
     public static readonly Login Finance = new(4, "finance@riverside-tennis.example", "Sam Finance", "finance");
     public static readonly Login Member = new(5, "lee@riverside-tennis.example", "Lee Member", "member");
 
+    /// <summary>A login that holds no role: signed in, and nothing more.</summary>
+    public static readonly Login NoRole = new(6, "kim@riverside-tennis.example", "Kim Guest", "");
+
     public static Login ByRole(string role) => role switch
     {
         "admin" => Admin,
         "officer" => Officer,
         "finance" => Finance,
         "member" => Member,
+        "" => NoRole,
         _ => throw new ArgumentOutOfRangeException(nameof(role), role, null),
     };
 
@@ -463,7 +498,7 @@ public static class HostedSpaLogins
         using var connection = new SqliteConnection($"Data Source={dbPath}");
         connection.Open();
         var hasher = new PasswordHasher<string>();
-        foreach (var login in new[] { Officer, Finance, Member })
+        foreach (var login in new[] { Officer, Finance, Member, NoRole })
         {
             using var insert = connection.CreateCommand();
             insert.CommandText =

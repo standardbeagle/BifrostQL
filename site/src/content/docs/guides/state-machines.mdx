@@ -109,7 +109,8 @@ mutation {
       "extensions": {
         "code": "VALIDATION_FAILED",
         "codes": [
-          "VALIDATION_FAILED"
+          "VALIDATION_FAILED",
+          "BIFROST_EXECUTION_ERROR"
         ]
       }
     }
@@ -261,7 +262,8 @@ The `UPDATE` also re-checks the loaded state in its `WHERE` clause (`state = <lo
       "extensions": {
         "code": "CONFLICT",
         "codes": [
-          "CONFLICT"
+          "CONFLICT",
+          "BIFROST_EXECUTION_ERROR"
         ]
       }
     }

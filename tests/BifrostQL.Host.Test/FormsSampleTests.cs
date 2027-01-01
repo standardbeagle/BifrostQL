@@ -121,8 +121,8 @@ public sealed class FormsSampleTests
         await using var sample = Sample();
         using var client = Client(sample);
 
-        using var response = await client.PostAsync("/demo/form/Products/delete/1",
-            new FormUrlEncodedContent(new Dictionary<string, string> { ["Id"] = "1", ["confirm"] = "yes" }));
+        using var body = new FormUrlEncodedContent(new Dictionary<string, string> { ["Id"] = "1", ["confirm"] = "yes" });
+        using var response = await client.PostAsync("/demo/form/Products/delete/1", body);
 
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
         (await client.GetStringAsync("/demo/list/Products")).Should().Contain("Wireless Mouse");
@@ -150,7 +150,7 @@ public sealed class FormsSampleTests
         action.Should().NotBeEmpty();
         var token = Regex.Match(html, "name=\"__RequestVerificationToken\" type=\"hidden\" value=\"([^\"]+)\"").Groups[1].Value;
 
-        var body = new MultipartFormDataContent { { new StringContent(token), "__RequestVerificationToken" } };
+        using var body = new MultipartFormDataContent { { new StringContent(token), "__RequestVerificationToken" } };
         foreach (var (name, value) in fields)
             body.Add(new StringContent(value), name);
         return await client.PostAsync(WebUtility.HtmlDecode(action), body);

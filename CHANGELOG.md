@@ -102,6 +102,12 @@ apply each breaking or behaviour-change step on the way.
   Each reflection request is answered from the schema as loaded at that moment. A caller who may not see a table's
   whole key is shown `List`, `Stream` and `Insert` for it, not the methods that address a row by key. Export the
   descriptor set again for clients generated from one.
+- **RESP, gRPC and the MCP write tools find the table of a write by one rule.** The name stands for a table the caller
+  may read or, when there is none, one its policy lets it write with that operation. With neither, the answer is the
+  one for an unknown table, whatever else the request holds. `policy-actions: update` without `read` is enough to
+  update. A front door of your own can use `SchemaReadVisibility.AddressableTables`.
+- **A read-only caller's write is refused as a permission error on RESP, gRPC and MCP**: `-NOPERM`,
+  `PERMISSION_DENIED` and `access_denied`.
 - **A trail entry shows each recorded column as the row itself does.** Blind-index and `visibility: hidden` columns
   are in neither image nor in `changed_columns`, for older entries too; blind-index columns are no longer recorded.
   `changed_columns` leaves out a column the caller may not read, and the policy applies to the key in `entity_id` and

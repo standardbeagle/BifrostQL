@@ -136,12 +136,8 @@ namespace BifrostQL.Server.Test.Resp
 
         protected override bool AdapterSupportsTableExistenceProbe => true;
 
-        protected override async Task<string> ProbeTableReadAsync(string table, ClaimsPrincipal principal)
-        {
-            await using var fixture = await StartFixtureAsync(principal, EndpointPath);
-            await RespWire.AuthenticateAsync(fixture.Client, LoginUser, LoginSecret);
-
-            var commands = new[]
+        protected override Task<string> ProbeTableReadAsync(string table, ClaimsPrincipal principal)
+            => TranscriptAsync(principal, new[]
             {
                 new[] { RespProtocol.Get, $"{table}:1" },
                 new[] { RespProtocol.HGetAll, $"{table}:1" },
@@ -150,7 +146,26 @@ namespace BifrostQL.Server.Test.Resp
                     RespProtocol.Scan, RespProtocol.ScanStartCursor, RespProtocol.ScanMatchOption,
                     $"{table}{RespProtocol.ScanWildcardSuffix}",
                 },
-            };
+            });
+
+        protected override Task<string> ProbeTableWriteAsync(string table, ClaimsPrincipal principal)
+            => TranscriptAsync(principal, new[]
+            {
+                new[] { RespProtocol.SetCommand, $"{table}:1", "{\"id\":1}" },
+                new[] { RespProtocol.SetCommand, $"{table}:1", "{\"nosuch\":1}" },
+                new[] { RespProtocol.SetCommand, $"{table}:1:2", "{\"nosuch\":1}" },
+                new[] { RespProtocol.HSet, $"{table}:1", "secret", "changed" },
+                new[] { RespProtocol.HSet, $"{table}:1", "nosuch", "1" },
+                new[] { RespProtocol.MSet, $"{table}:1", "{\"nosuch\":1}" },
+                new[] { RespProtocol.Del, $"{table}:1:2" },
+                new[] { RespProtocol.Del, $"{table}:999" },
+            });
+
+        private async Task<string> TranscriptAsync(ClaimsPrincipal principal, string[][] commands)
+        {
+            await using var fixture = await StartFixtureAsync(principal, EndpointPath);
+            await RespWire.AuthenticateAsync(fixture.Client, LoginUser, LoginSecret);
+
             var transcript = new StringBuilder();
             foreach (var command in commands)
             {

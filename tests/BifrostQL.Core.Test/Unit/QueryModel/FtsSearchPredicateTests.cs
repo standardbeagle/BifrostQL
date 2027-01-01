@@ -320,7 +320,10 @@ public class FtsSearchPredicateTests
         const string tsvector =
             "(to_tsvector('english'::regconfig, coalesce(\"Articles\".\"Title\", '') || ' ' || coalesce(\"Articles\".\"Body\", '')))";
         rendered.Where.Should().Be(
-            $"({tsvector} @@ (plainto_tsquery('english'::regconfig, @p0) && phraseto_tsquery('english'::regconfig, @p1)))");
+            $"({tsvector} @@ (plainto_tsquery('english'::regconfig, @p0) && phraseto_tsquery('english'::regconfig, @p1)) AND " +
+            "(numnode(phraseto_tsquery('english'::regconfig, @p1)) = 0" +
+            " OR to_tsvector('english'::regconfig, coalesce(\"Articles\".\"Title\", '')) @@ phraseto_tsquery('english'::regconfig, @p1)" +
+            " OR to_tsvector('english'::regconfig, coalesce(\"Articles\".\"Body\", '')) @@ phraseto_tsquery('english'::regconfig, @p1)))");
         rendered.Parameters.Select(p => p.Value).Should().Equal(new object[] { "lazy", "brown dog" },
             "only the terms are bound; the configuration is not a parameter");
     }

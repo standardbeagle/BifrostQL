@@ -13,8 +13,8 @@ namespace BifrostQL.Integration.Test;
 
 /// <summary>
 /// What <c>_search</c> finds on the two server engines whose full-text index leaves words out:
-/// a stopword beside another term is ignored instead of emptying the result, and a search
-/// of stopwords alone still finds nothing.
+/// a stopword beside another term is ignored instead of emptying the result, a search of
+/// stopwords alone still finds nothing, and a phrase lies within one column.
 /// </summary>
 public sealed class FtsSemanticsTests
 {
@@ -38,6 +38,22 @@ public sealed class FtsSemanticsTests
     [InlineData("the", new int[0])]
     [InlineData("the of", new int[0])]
     public async Task MySql_ignores_a_stopword_beside_another_term(string search, int[] expected) =>
+        (await SearchMySqlAsync(search)).Should().Equal(expected);
+
+    [Theory]
+    [InlineData("\"fox lazy\"", new int[0])] // row 2 ends its title with 'fox' and starts its body with 'lazy'
+    [InlineData("\"lazy dog\"", new[] { 1 })]
+    [InlineData("quick \"lazy bones\"", new[] { 2 })]
+    [InlineData("\"brown fox\" \"lazy dog\"", new[] { 1 })]
+    public async Task Postgres_matches_a_phrase_within_one_column(string search, int[] expected) =>
+        (await SearchPostgresAsync(search)).Should().Equal(expected);
+
+    [Theory]
+    [InlineData("\"fox lazy\"", new int[0])]
+    [InlineData("\"lazy dog\"", new[] { 1 })]
+    [InlineData("quick \"lazy bones\"", new[] { 2 })]
+    [InlineData("\"brown fox\" \"lazy dog\"", new[] { 1 })]
+    public async Task MySql_matches_a_phrase_within_one_column(string search, int[] expected) =>
         (await SearchMySqlAsync(search)).Should().Equal(expected);
 
     private static async Task<int[]> SearchPostgresAsync(string search)

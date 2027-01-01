@@ -151,7 +151,7 @@ public sealed class DeferredOutboxReleaseEngine
                 read++;
                 after = reader.GetValue(0);
                 var names = JsonSerializer.Deserialize<string[]>(reader.GetString(1)) ?? Array.Empty<string>();
-                if (ids.Count < _batchSize && !names.Any(name => ModelTableReference.Find(_model, name) is { } source && Modules.Deferred.DeferredConfig.FromTable(source).EventHold == Modules.Deferred.DeferredEventHold.UntilApproved))
+                if (ids.Count < _batchSize && !Modules.Deferred.DeferredConfig.AwaitsReview(names.Select(name => ModelTableReference.Find(_model, name)).OfType<IDbTable>()))
                     ids.Add(after);
             }
             if (read < _batchSize)

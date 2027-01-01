@@ -59,11 +59,15 @@ test.describe('Filter chips', () => {
     await expect(searchRemove).toBeVisible();
 
     // The chip's text opens that column's filter editor.
-    await page.getByRole('button', { name: new RegExp(`^Edit filter: Author.* is ${author}$`) }).click();
+    const authorEdit = page.getByRole('button', { name: new RegExp(`^Edit filter: Author.* is ${author}$`) });
+    await authorEdit.click();
     const editor = page.getByRole('dialog', { name: /^Filter Author/ });
     await expect(editor.getByRole('combobox')).toHaveText(author);
     await page.keyboard.press('Escape');
     await expect(editor).toHaveCount(0);
+    // Focus goes back to the chip just after the editor is gone. Without this
+    // wait it can leave the remove button again, and Enter reopens the editor.
+    await expect(authorEdit).toBeFocused();
 
     // Removing the first chip by keyboard moves focus to the next chip and
     // reads the new count: the posts the quick search alone matches.

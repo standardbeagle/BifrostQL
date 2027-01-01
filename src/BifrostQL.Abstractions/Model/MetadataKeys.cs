@@ -531,7 +531,8 @@ namespace BifrostQL.Core.Model
             /// (<c>project_id:report_project_ids | insert-only created_by:person_id</c>) admits an
             /// insert and nothing else: reads, updates and deletes use the other alternatives. It
             /// needs a <see cref="Policy.WriteScope"/> on the table, which judges the parent the new row
-            /// names; model load refuses it without one.
+            /// names; model load refuses it without one. A table's <c>&lt;table&gt;History</c> field follows
+            /// the same scope when its history table carries the filter's columns.
             /// <para>Parsed by <c>AutoFilterTransformer.ParseAlternatives</c> (model load, reads,
             /// writes and claim-key collection).</para>
             /// </summary>
@@ -2173,6 +2174,15 @@ namespace BifrostQL.Core.Model
             public const string Writer = "history-writer";
 
             /// <summary>
+            /// Model-level switch: model load refuses a tracked table whose <c>auto-filter</c> cannot
+            /// scope its <c>&lt;table&gt;History</c> field, because the history table has no nullable
+            /// column of a filter column's name and type, and no <c>auto-filter</c> or <c>policy-row-scope</c> of its own. Off
+            /// when absent: such a model loads with a warning in the log. A value that is not a switch
+            /// fails model load.
+            /// </summary>
+            public const string RequireScope = "history-require-scope";
+
+            /// <summary>
             /// The built-in <see cref="Writer"/>: one row per change in the configured
             /// <see cref="Table"/>, carrying the <see cref="HistoryColumns"/> contract.
             /// </summary>
@@ -2236,7 +2246,9 @@ namespace BifrostQL.Core.Model
             /// predicates. The name is per tracked table, so it is not part of this fixed
             /// list — ModelConfigValidator enforces it conditionally, and a shared target
             /// serving tables with different tenant column names must carry all of them
-            /// (nullable) or be split via per-table <see cref="Table"/> overrides.
+            /// (nullable) or be split via per-table <see cref="Table"/> overrides. The columns of
+            /// an <see cref="Security.AutoFilter"/> are carried the same way when the target has
+            /// them; <see cref="RequireScope"/> makes them required.
             /// </summary>
             public static readonly IReadOnlyList<string> HistoryColumns = new[]
             {

@@ -1,6 +1,7 @@
 using System.Globalization;
 using BifrostQL.Core.Utils;
 using BifrostQL.Core.Model;
+using BifrostQL.Core.Modules.Approval;
 using BifrostQL.Core.QueryModel;
 using BifrostQL.Core.Resolvers;
 
@@ -56,6 +57,16 @@ public sealed class ConcurrencyMutationTransformer : MetadataMutationTransformer
     {
         var column = table.ColumnLookup[columnName];
 
+        // The token of a change that was queued without the version its requester read may be the very
+        // number somebody else's edit gave the row since.
+        if (!ApprovalInterceptMutationHook.HoldsTokenAsRead(context.UserContext))
+            return new()
+            {
+                MutationType = mutationType, Data = data,
+                Errors = new[] { ApprovalInterceptMutationHook.ReplayWithoutTokenMessage },
+                ErrorCode = BifrostExecutionError.ConflictCode,
+            };
+
         // The chain rekeys its input to database column names before the first
         // transformer runs, so the token is addressed by its column name here.
         var tokenKey = data.Keys.FirstOrDefault(k =>
@@ -68,6 +79,7 @@ public sealed class ConcurrencyMutationTransformer : MetadataMutationTransformer
                 mutationType, data);
 
         var clientVersion = data[tokenKey]!;
+        ApprovalInterceptMutationHook.KeepRequestedValue(table, context, columnName, clientVersion);
         if (context.Model.TypeMapper.IsRowVersion(column.EffectiveDataType))
             return GuardRowVersion(table, mutationType, data, columnName, column, tokenKey, clientVersion);
 

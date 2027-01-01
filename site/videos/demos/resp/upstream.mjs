@@ -20,13 +20,12 @@
 // Routes: /console and /sql (the console page), /program (Program.cs: the
 // RESP lines, read from the file) and /rule
 // (the tenant rule, read from the host's appsettings.json).
-import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import {execFileSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {REPO, runUpstream} from '../../stage/stage.mjs';
 import {consolePage, rulePage, sourcePage} from '../../stage/console-page.mjs';
+import {loginSecrets, takeCertificate} from '../../stage/doors.mjs';
 import {respConnect} from '../../stage/resp-client.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -55,21 +54,13 @@ await runUpstream('resp', WORK, async (stage) => {
   stage.build({projects: [HOST]});
   const db = stage.database('sqlserver', 'pantry', {name: 'Pantry', schema: [path.join(here, 'db', 'schema.sql')]});
 
-  // This take's certificate: CN and SAN localhost, a day long.
-  const certDir = path.join(WORK, 'cert');
-  fs.mkdirSync(certDir, {recursive: true});
-  const pfxPassword = crypto.randomBytes(16).toString('hex');
-  const key = path.join(certDir, 'resp.key'), crt = path.join(certDir, 'resp.crt'), pfx = path.join(certDir, 'resp.pfx');
-  execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-subj', '/CN=localhost',
-    '-addext', 'subjectAltName=DNS:localhost,IP:127.0.0.1', '-keyout', key, '-out', crt], {stdio: 'ignore'});
-  execFileSync('openssl', ['pkcs12', '-export', '-inkey', key, '-in', crt, '-out', pfx, '-passout', `pass:${pfxPassword}`], {stdio: 'ignore'});
-  const ca = fs.readFileSync(crt);
-
-  const secrets = Object.fromEntries(LOGINS.map((l) => [l.User, crypto.randomBytes(18).toString('base64url')]));
-  const env = {Resp__CertificatePassword: pfxPassword,
+  const cert = takeCertificate(path.join(WORK, 'cert'));
+  const ca = fs.readFileSync(cert.crt);
+  const secrets = loginSecrets(LOGINS.map((l) => l.User));
+  const env = {Resp__CertificatePassword: cert.password,
     ...Object.fromEntries(LOGINS.map((l, i) => [`Resp__Logins__${i}__Secret`, secrets[l.User]]))};
   const host = await stage.startHost('host', {db, port: PORTS.host, provider: 'sqlserver', metadata: METADATA, project: HOST,
-    settings: {Resp: {Port: PORTS.resp, CertificatePath: pfx, Logins: LOGINS}}, env});
+    settings: {Resp: {Port: PORTS.resp, CertificatePath: cert.pfx, Logins: LOGINS}}, env});
   const hostLine = `$ dotnet RespHost.dll  ✓ ready in ${(host.readyMs / 1000).toFixed(1)} s · RESP on 127.0.0.1:${PORTS.resp} (TLS)`;
   const shops = Object.fromEntries(db.sql('SET NOCOUNT ON;\nSELECT ShopId, Name FROM dbo.Shop\nGO\n').split('\n').filter((l) => l.trim()).map((l) => l.split('\t').map((v) => v.trim())));
   stage.state.db = {name: db.name, key: KEY, bench: BENCH, conns: CONNS, port: PORTS.resp, shops,

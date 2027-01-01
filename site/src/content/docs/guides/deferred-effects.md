@@ -71,6 +71,9 @@ CREATE TABLE dbo.change_set_deltas (
 );
 CREATE INDEX IX_change_set_deltas_change_set
     ON dbo.change_set_deltas (change_set_id, id DESC);
+-- Only where retention purges deferrable tables, see "Rows a purge erased":
+CREATE INDEX IX_change_set_deltas_table
+    ON dbo.change_set_deltas ([table]) INCLUDE (inverse_op, op, pk, created_at);
 ```
 
 PostgreSQL:
@@ -105,6 +108,9 @@ CREATE TABLE public.change_set_deltas (
 );
 CREATE INDEX ix_change_set_deltas_change_set
     ON public.change_set_deltas (change_set_id, id DESC);
+-- Only where retention purges deferrable tables, see "Rows a purge erased":
+CREATE INDEX ix_change_set_deltas_table
+    ON public.change_set_deltas ("table");
 ```
 
 ### Outbox columns for held events
@@ -334,6 +340,7 @@ rolled back alone and the rows already undone stay undone. A set with any such r
 | `VALIDATION_FAILED` | A trigger refused it with a code listed in `db-error-passthrough` |
 | `ACCESS_DENIED` | The caller may write the table but not this row: it is outside their `policy-write-scope`, or it is their own row and the inverse writes a `policy-self-deny` field. (A caller who may not write a table in the set at all is refused the whole undo before any row runs, see [Reversal rules and concurrency](#reversal-rules-and-concurrency).) |
 | `INVALID_VALUE` | A captured value no longer reads as its column's type |
+| `ERASED` | A retention purge erased the row, so there is nothing to restore it from (see [Rows a purge erased](#rows-a-purge-erased)) |
 | A code your model declares | The row has closed since, under [`policy-write-when`](/BifrostQL/guides/authorization/#close-a-row-to-further-writes), or a trigger refused it with a [`db-refusal`](/BifrostQL/guides/mutations/#answering-a-triggers-refusal-with-a-code) prefix |
 
 ```json
@@ -377,6 +384,60 @@ error and the set stays `undoing`. Call `undo` again once the five-minute claim 
 passed: it skips the rows already reversed, meets refused rows again and reports them, and
 finishes the rest. List a trigger's refusal code in `db-error-passthrough` so a refusal ends
 the undo as a conflict rather than stopping it.
+
+### Rows a purge erased
+
+A retention purge that removes a row for good (`retain`, or `ttl` on a table without
+`soft-delete`) erases it from the undo store too. In the transaction that deletes the row:
+
+- No change set and no delta is recorded, so the purge itself cannot be undone.
+- Every older delta of the row loses its `before_image` and `after_image`, and its
+  `inverse_op` becomes `erased`. Its table, primary key and `op` stay.
+- On a table with `hold-events`, the purge's own `delete` event is not held. It still waits
+  behind earlier held events of the same row.
+
+If the purge rolls back, all of that rolls back with it. A `ttl` that soft-deletes the row
+erases nothing: it is recorded like any other write and can be undone.
+
+`undo` and `rejectDeferredChangeSet` pass an erased row over, report it in `conflicts` with
+the reason `ERASED`, and reverse the other rows of the set, which ends `partial`. That holds
+when the key has been used again as well: the new row is left alone. The caller still needs
+the grants to write the erased row's table and columns. `writable-values` is not checked for
+it, because the values are gone.
+
+The primary key stays in the delta, as it does in the history's `erase` entry. Don't use a
+personal value, such as an email address, as the key of a table whose rows must be erased.
+
+Each purged row reads the keys of its table's deltas. The index on the `table` column above
+keeps that to the deltas of one table.
+
+#### Clear the store by the history
+
+`bifrost undo-scrub` brings the undo store in line with the history: it reads the `erase`
+entries of your history tables and clears the deltas written before each one. Run it once
+after an upgrade, and after you restore the undo store from a backup:
+
+```bash
+bifrost undo-scrub --config bifrostql.json
+```
+
+The config file must hold the server's metadata rules, because they name the history tables.
+After an upgrade, run it once every server is on the new version. You can run it again at
+any time, for example on a schedule. A key that was used again after the erasure keeps the
+deltas of its new row. From .NET, call `DeferredErasedRows.ClearRecordedErasuresAsync`.
+
+It does not find a row whose erasure left no `erase` entry, which happens with a custom
+history writer that records none. It also does not remove a row that an undo already put
+back in its table. Such a row comes back with its old `ttl` or `soft-delete` date, so the
+next retention pass erases it again, with its deltas. Don't delete it with an ordinary
+mutation: that records its values once more.
+
+#### What the outbox keeps
+
+An erasure does not change the CDC outbox. The payloads of the row's earlier events stay
+there, and so do the `compensate` events of an undo, which copy those payloads. Delete old
+outbox rows on your own schedule if they carry personal data, and remember that consumers
+keep their own copies.
 
 ### Change set states and transitions
 
@@ -579,7 +640,8 @@ to record `update` and `delete` over all columns (no `history-columns` subset). 
 write that leaves a row in place, the hook re-reads the stored row to record a true
 `after_image`, so defaults, triggers, and generated concurrency tokens are part of the
 undo contract. A write whose before-image is missing throws rather than storing a delta it
-cannot reverse.
+cannot reverse. A purge that erases its row records no delta, see
+[Rows a purge erased](#rows-a-purge-erased).
 
 ### Compensating review versus maker-checker approval
 

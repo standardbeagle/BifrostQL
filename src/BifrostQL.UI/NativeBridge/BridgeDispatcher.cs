@@ -179,7 +179,8 @@ namespace BifrostQL.UI.NativeBridge
 
                 SendResult(requestId!, result);
             }
-            catch (JsonException ex)
+            // Only the envelope itself: a handler's JsonException has a request to answer.
+            catch (JsonException ex) when (requestId is null)
             {
                 _logger?.LogWarning(ex, "NativeBridge: dropped malformed inbound JSON");
             }

@@ -72,7 +72,62 @@ apply each breaking or behaviour-change step on the way.
 
 ## Unreleased
 
+- **Charts, slicers and pivot totals say when the server's row limit cut them.** With `max-query-rows` at 100 or
+  lower, a chart drew part of its groups, a slicer listed part of its values and pivot subtotals were left out,
+  all without a word. Each now says so, with the server's number.
+
+- **A KPI card over a date column counts the running period as running on its last day.** On 31 December it
+  showed Q4 as a finished quarter and compared it with Q3.
+
+- **The Charts and Pivot panes show the filter their data is under, and let you remove it.** A chart made with the
+  grid's Visualize, or saved that way, narrowed its numbers without saying so.
+
+- **The pivot no longer offers the Columns field as a row**, and says why when one is dragged onto Rows.
+
+- **"Saved" goes away once you change a chart, pivot, form or metadata profile**, so it no longer stands beside
+  unsaved changes.
+
+- **`bifrostui vault remove` and `vault export` exit 1 for a server that is not in the vault.**
+
+- **`bifrostui vault export` and `vault list --json` warn on stderr that the output holds passwords in plain
+  text.** What they print to stdout is the same.
+
+- **A SQL Server certificate that is not trusted is said so**, with the Trust Server Certificate setting to turn
+  on, where the desktop app showed a "pre-login handshake" error. The certificate is checked as before.
+- **Broken JSON is said, not saved without a word.** In the content panel, Format now says why it cannot format, and
+  Save asks before it stores text that no longer parses in a text column (`Save as is` stores it). The record form keeps
+  Format and notes the reason under the field.
+- **A JSON column gets the text you typed.** A JSON string such as `"123"` was saved as the number 123, other strings
+  were refused, and integers past 2^53 were rounded.
+
+- **Query builder: joining through a junction table now runs.** Taking the offered many-to-many join ended in "Table … is not connected to the query by any join".
+- **Query builder: removing every table lets go of the saved query**, so Save no longer overwrites it with the next design. Removing a table also drops the join offers that name it.
+- **ER diagram: the exported PNG keeps arrowheads, dashed lines and edge labels**, and says "No primary key (read-only)" as the diagram does.
+- **ER diagram: a relationship label no longer covers its whole line.**
+- **ER diagram: "Open in ERD" on a junction table shows the whole diagram**, not the previously chosen table's neighbourhood.
+### Added
+
+- **`bifrost undo-scrub` clears erased rows from the undo store.** It reads the `erase` entries of the history tables
+  and clears the stored values of the deltas written before each one. Run it once after upgrading if retention purges
+  a `deferrable` table, and after restoring the undo store from a backup. From .NET it is `DeferredErasedRows.ClearRecordedErasuresAsync`.
+
 ### Changed
+
+- **A retention purge of a `deferrable` table erases the row from the undo store too.** `retain`, and `ttl` on a table
+  without `soft-delete`, record no change set for the purge, and clear the values in the row's older deltas in the same
+  transaction. `undo` and `rejectDeferredChangeSet` pass such a row over, report it in `conflicts` with the new reason
+  `ERASED`, and reverse the rest of the set. The purge's `delete` event is not held by `hold-events`. A purge reads the
+  keys of the table's deltas, so add the index on `change_set_deltas."table"` shown in the deferred effects guide.
+  A delta now names its row by the key as stored, also where the caller spelled it in another letter case. A dialect of
+  your own can override the new `ISqlDialect.CommittedRowsTableHint`.
+- **Breaking: a profile overlay may set only the keys BifrostQL names; any other key keeps its base value.** An
+  overlay may set labels, descriptions, display formats and refusal wording, declare chat tables and connectors
+  the base does not, add `polymorphic-*` links to a table without a policy, add a `concurrency-token`, and
+  tighten the tenant, soft-delete, visibility and policy rules. `soft-delete` cannot be added to a table with
+  `history` or `emit-events`. A change to any other key (among them audit, history, approval,
+  encryption, raw SQL, row ceilings, mutation forms, storage and `x-*` keys), a stricter value included, stops
+  the endpoint's load. The message names the profile and the key. Remove the change, or set
+  `allowWidening: true` on a profile callers cannot pick for themselves.
 
 - **A declarative MCP tool document that cannot work now stops the host at startup.** A document that loaded before
   may stop it. The message names the tool and the mistake. Refused: an include `detailGate` other than `"full"`
@@ -96,6 +151,10 @@ apply each breaking or behaviour-change step on the way.
 
 - **The index advisor no longer suggests an index in the order a table is already kept in.** It counted a read ordered
   by the clustered key as a sort, and offered a copy of that key to avoid it.
+- **An S3 request for an object's sub-resource answers `501 NotImplemented`.** `?tagging`, `?acl`, `?retention`,
+  `?legal-hold`, `?versionId`, the multipart parameters and any other query parameter that selects an operation the
+  S3 endpoint does not have are refused for every method, and the object stays as it is. Reading `?partNumber=1` still
+  returns the object, which has one part.
 - **A stdio MCP server ends when its client does.** When the client closed stdin, the process kept running. The host
   now stops, with exit code 0. If the session failed, the error is logged and the process ends with a non-zero exit
   code. A host that registers `BifrostMcpAdapter` and also serves HTTP stops too, so do not register it on a server
@@ -146,6 +205,15 @@ apply each breaking or behaviour-change step on the way.
 - **Long plain text opens in the content panel.** A `nvarchar(max)` value the column cut off had no expand button.
 - **The record form shows a binary value's real size.** It could count one or two bytes too many.
 - **The content panel shows that it is loading** while a large value is fetched.
+- **A refused saved object says what is wrong in plain words.** A `PUT /_saved-objects` with a wrong type or a missing
+  property answered 400 with the .NET serializer's message and type names. It now names the property and what it should
+  be, for example `Saved object 'definition' is required.`; the serializer's message goes to the debug log. The desktop
+  app's query builder and profile requests do the same, and a request that fails on JSON in the desktop window is now
+  answered instead of dropped.
+- **A dashboard tile no longer covers another.** Dragging or resizing a tile could put it on top of a neighbour, which
+  hid it, and Save kept it that way. Tiles in the way now move down and the tiles below a gap move up; a new tile takes
+  the first free place, and a saved dashboard with covered tiles opens with each in sight. A tile can also be made
+  smaller, with the new ↖ button, down to a minimum for its kind.
 - **Editing a report and saving it no longer drops parts of it.** The filter, sum totals, footer, page size, column
   labels and lower group levels stay. When a change of table or grouping takes one of them out, the editor says which
   before you save.
@@ -269,6 +337,17 @@ apply each breaking or behaviour-change step on the way.
 
 - **`LEN` in a computed expression counts characters on MySQL.** It counted bytes, so `LEN` of `José` answered 5 where
   the other engines answer 4. `BYTE_LEN` still counts the bytes of a binary value.
+
+- **`_rawQuery(params:)` takes an object.** Every request that sent one failed with `INVALID_OPERATION`. Each member
+  binds under its name as text, a number, a boolean or null; an object or array inside it binds as its JSON text. A
+  value that is not an object is refused with a message that says so.
+
+- **`_table` answers.** Every request failed: `filter` could not be read, and neither could the result's own fields. A
+  filter whose operator is unknown, or is given the wrong kind of value, is refused with a message.
+
+- **Local sign-in works on PostgreSQL when the user table's id is a number or a `uuid`.** MFA enrollment, the second
+  factor, the session check, a password change and the member lookup compared the id as text, which PostgreSQL refuses,
+  so they answered 500.
 
 - **A misspelled `self-approve` is refused on a table with `hold-events: until-approved`.** Without
   `approval: enabled` on the same table, a value such as `flase` loaded and counted as `true`, so a requester could

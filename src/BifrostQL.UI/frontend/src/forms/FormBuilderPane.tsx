@@ -34,6 +34,7 @@ import { tableLabel } from "@bifrostql/react";
 import { useDialogs } from "../lib/dialogs";
 import { chooseSaveSlot } from "../lib/saved-names";
 import { useSchemaGeneration } from "../lib/schema-reload";
+import { useDesignStatus } from "../lib/design-status";
 
 /** A table option: its shared display label, with the schema added only when two tables would read the same. */
 function tableOptionLabel(t: BuilderTable, all: readonly BuilderTable[]): string {
@@ -103,7 +104,8 @@ export function FormBuilderPane({
   // `error` distinguishes a real failure from a confirmation. A failed save
   // used to be indistinguishable from a successful one, so a form lost to a
   // quota error still read as "Saved".
-  const [status, setStatus] = useState<{ text: string; error?: boolean } | null>(null);
+  // A failure stays through edits; a confirmation is about the design it was made on.
+  const [status, setStatus] = useDesignStatus<{ text: string; error?: boolean }>(def, (shown) => shown.error === true);
   // The form currently open in the live runtime overlay, or null when designing.
   const [runningDef, setRunningDef] = useState<FormDefinition | null>(null);
   const [runningMetadata, setRunningMetadata] = useState<Record<string, FieldWidgetHint> | undefined>(undefined);

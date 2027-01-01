@@ -199,6 +199,12 @@ apply each breaking or behaviour-change step on the way.
   roles and tenant, and each of its steps except `audit` follows the policy of the table it writes, as after a write the
   caller made. If you have an `on-mutation` workflow on one of these tables, give its callers the actions its steps need
   in `policy-actions`. A workflow that starts from a re-encrypted row can update another table with `encrypt` columns.
+- **Breaking: an observer of a row BifrostQL wrote itself gets the context of the caller.** An `IMutationObserver` or
+  `IStateTransitionObserver` of your host gets the caller's identity, roles and tenant, and the reason given for a
+  transition, but no longer what BifrostQL notes there about its own write. A write the observer makes through BifrostQL
+  with that context follows the policy of the table it writes, as after a write the caller made. Give the callers the
+  actions it needs in `policy-actions`, or let the observer write with a context your host builds. Hooks inside the
+  transaction (`IBeforeCommitMutationHook`, `IInTransactionMutationHook`) get the same context as before.
 
 - **Breaking: WordPress and Drupal account data is hidden unless you publish it.** In versions after NuGet
   `0.4.1326`, the columns `user_pass` and `user_activation_key` of `wp_users`, `activation_key` of `wp_signups` and

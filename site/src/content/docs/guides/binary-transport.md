@@ -435,7 +435,7 @@ Two server caps apply across sockets and payloads:
 
 If you want TypeScript types for your tables, `@bifrostql/codegen` reads a local `.proto` file and writes one interface per message plus `index.ts`. The server doesn't publish its `.proto` text, so the CLI has no `--endpoint` flag; passing `--endpoint` or `--header` exits with code 2.
 
-Generate `.proto` from your host by adding this to `Program.cs` after `builder.Build()` and checking the file in:
+Generate `.proto` from your host by putting the two `using` lines at the top of `Program.cs`, adding the rest after `builder.Build()`, and checking the file in:
 
 ```csharp
 using BifrostQL.Core.Resolvers;
@@ -447,7 +447,7 @@ Directory.CreateDirectory("schema");
 await File.WriteAllTextAsync("schema/bifrost.proto", ProtoSchemaGenerator.GenerateProto(model));
 ```
 
-Then build and run the CLI from the cloned repository:
+Then build and run the CLI from the cloned repository. `./schema/bifrost.proto` is the file the host just wrote in its own folder, so copy that `schema` folder into the clone first, or pass its path to `--proto-file`:
 
 ```bash
 pnpm --filter @bifrostql/codegen run build

@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { AppShellProvider } from '@bifrostql/app-shell';
 import type { AppMetadata } from '@bifrostql/app-shell';
 import { MemberPlanAssignment } from './member-plan-assignment';
+import { answerSchemaQuery } from '../test-support/server-schema';
 
 const ENDPOINT = 'http://localhost:5000/graphql';
 
@@ -113,6 +114,10 @@ function createFetchMock(
   graphqlRequests = [];
   return vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === 'string' ? input : input.toString();
+    const schema = answerSchemaQuery(init);
+    if (schema) {
+      return schema;
+    }
 
     if (url.includes('/auth/session')) {
       if (identity === null) {
@@ -166,24 +171,24 @@ function createFetchMock(
           status: 200,
           statusText: 'OK',
           json: () =>
-            Promise.resolve({ data: { main_member_memberships: 1 } }),
+            Promise.resolve({ data: { member_memberships: 1 } }),
         } as Response);
       }
-      if (/main_members\b/.test(body.query)) {
+      if (/\bmembers\b/.test(body.query)) {
         return Promise.resolve({
           ok: true,
           status: 200,
           statusText: 'OK',
-          json: () => Promise.resolve({ data: { main_members: paged(members) } }),
+          json: () => Promise.resolve({ data: { members: paged(members) } }),
         } as Response);
       }
-      if (/main_membership_plans\b/.test(body.query)) {
+      if (/\bmembership_plans\b/.test(body.query)) {
         return Promise.resolve({
           ok: true,
           status: 200,
           statusText: 'OK',
           json: () =>
-            Promise.resolve({ data: { main_membership_plans: paged(plans) } }),
+            Promise.resolve({ data: { membership_plans: paged(plans) } }),
         } as Response);
       }
     }
@@ -193,7 +198,7 @@ function createFetchMock(
       status: 200,
       statusText: 'OK',
       json: () =>
-        Promise.resolve({ data: { main_member_memberships: paged(memberships) } }),
+        Promise.resolve({ data: { member_memberships: paged(memberships) } }),
     } as Response);
   });
 }

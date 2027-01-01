@@ -1,7 +1,6 @@
 import { useMemo, useState } from 'react';
 import {
   FieldControl,
-  entityKeyToQueryName,
   useAppMetadata,
   useSession,
 } from '@bifrostql/app-shell';
@@ -13,6 +12,7 @@ import {
   buildDeleteMutation,
 } from '@bifrostql/react';
 import { useWriteFeedback, WriteFeedbackRegion } from '../common/write-feedback';
+import { useQueryNames, withQueryNames } from '../common/query-names';
 
 /** Qualified entity key of the household_members link entity in the overlay. */
 const HOUSEHOLD_MEMBERS_ENTITY_KEY = 'main.household_members';
@@ -63,7 +63,8 @@ export interface HouseholdMembersProps {
  * Must be mounted within an `AppShellProvider`; intended to sit inside
  * `HouseholdForm` in edit mode.
  */
-export function HouseholdMembers({ householdId }: HouseholdMembersProps) {
+function HouseholdMembersScreen({ householdId }: HouseholdMembersProps) {
+  const resolveName = useQueryNames();
   const { entities, isLoading: metadataLoading, isError, error } =
     useAppMetadata();
   const { permissions } = useSession();
@@ -72,12 +73,12 @@ export function HouseholdMembers({ householdId }: HouseholdMembersProps) {
 
   const linkEntity = entities[HOUSEHOLD_MEMBERS_ENTITY_KEY];
   const linkQueryName = useMemo(
-    () => entityKeyToQueryName(HOUSEHOLD_MEMBERS_ENTITY_KEY),
-    [],
+    () => resolveName(HOUSEHOLD_MEMBERS_ENTITY_KEY),
+    [resolveName],
   );
   const membersQueryName = useMemo(
-    () => entityKeyToQueryName(MEMBERS_ENTITY_KEY),
-    [],
+    () => resolveName(MEMBERS_ENTITY_KEY),
+    [resolveName],
   );
 
   // Existing links for this household.
@@ -303,3 +304,5 @@ export function HouseholdMembers({ householdId }: HouseholdMembersProps) {
     </section>
   );
 }
+
+export const HouseholdMembers = withQueryNames(HouseholdMembersScreen);

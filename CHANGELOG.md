@@ -322,6 +322,12 @@ apply each breaking or behaviour-change step on the way.
   changes for that caller, with their values, as it does for a published table. Any other caller still gets that answer
   and sees no more changes than before. The table itself stays out of the schema. Both fields are in the schema also
   when the only table with `approval` is hidden.
+- **The HostedSpa sample's login page signs you in.** The page posted `username` where `/auth/login` reads `login`,
+  so every attempt was refused; after a sign-in it would have stayed on the login screen; and every screen asked
+  for a permission, `main.members.read`, that no login holds. The field is now labelled Email, a sign-in opens the
+  dashboard, and the screens ask for a signed-in session only. The member list is also reachable and shows its
+  rows: the navigation links and the address now move the app, and the screens query `members`, as the server
+  names it, not `main_members`.
 
 - **`_dbSchema` no longer calls a column writable that only the server fills.** `writable` is now `false` on identity,
   computed and `populate` columns, where `isReadOnly` is `true`, for every caller. `BifrostTable`, `useBifrostTable`,

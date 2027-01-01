@@ -6,6 +6,7 @@ import { AppShellProvider } from '@bifrostql/app-shell';
 import type { AppMetadata } from '@bifrostql/app-shell';
 import { MemberList } from './member-list';
 import { buildFilterControls, buildTableFilter } from './member-list-filters';
+import { answerSchemaQuery } from '../test-support/server-schema';
 
 const ENDPOINT = 'http://localhost:5000/graphql';
 
@@ -88,6 +89,10 @@ function createFetchMock(
   graphqlRequests = [];
   return vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === 'string' ? input : input.toString();
+    const schema = answerSchemaQuery(init);
+    if (schema) {
+      return schema;
+    }
 
     if (url.includes('/auth/session')) {
       if (identity === null) {
@@ -140,9 +145,9 @@ function createFetchMock(
       json: () =>
         Promise.resolve({
           data: {
-            // BifrostQL names the non-`dbo` `main` schema's table `main_members`
+            // BifrostQL names the non-`dbo` `main` schema's table `members`
             // (see `entityKeyToQueryName`).
-            main_members: paged([
+            members: paged([
               {
                 id: 7,
                 first_name: 'Ada',

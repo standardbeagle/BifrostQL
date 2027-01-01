@@ -2,7 +2,6 @@ import { useMemo, useState } from 'react';
 import { useNavigate, useParams } from '@standardbeagle/virtual-router';
 import {
   FieldControl,
-  entityKeyToQueryName,
   useAppMetadata,
   useSession,
 } from '@bifrostql/app-shell';
@@ -14,6 +13,7 @@ import {
 } from '@bifrostql/react';
 import { buildPlanFormFields } from './plan-form-fields';
 import { useWriteFeedback, WriteFeedbackRegion } from '../common/write-feedback';
+import { useQueryNames, withQueryNames } from '../common/query-names';
 
 /** Qualified entity key of the membership_plans entity in the overlay. */
 const PLANS_ENTITY_KEY = 'main.membership_plans';
@@ -48,7 +48,8 @@ const CREATE_PARAM = 'new';
  * Mirrors the `MemberForm` screen. Must be mounted within an
  * `AppShellProvider`, inside `AppLayout` / `ProtectedRoute`.
  */
-export function PlanForm() {
+function PlanFormScreen() {
+  const resolveName = useQueryNames();
   const navigate = useNavigate();
   const params = useParams();
   const { entities, isLoading: metadataLoading, isError, error } =
@@ -61,8 +62,8 @@ export function PlanForm() {
 
   const entity = entities[PLANS_ENTITY_KEY];
   const queryName = useMemo(
-    () => entityKeyToQueryName(PLANS_ENTITY_KEY),
-    [],
+    () => resolveName(PLANS_ENTITY_KEY),
+    [resolveName],
   );
 
   const canWrite = permissions.includes(MEMBERS_WRITE);
@@ -233,3 +234,5 @@ export function PlanForm() {
     </section>
   );
 }
+
+export const PlanForm = withQueryNames(PlanFormScreen);

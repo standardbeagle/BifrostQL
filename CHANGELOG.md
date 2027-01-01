@@ -158,6 +158,11 @@ apply each breaking or behaviour-change step on the way.
     UTC those ids change once, so a reader shows the items of such a table again.
   - `LastModified` in S3 listings and copy results, and the S3 date conditions.
   - A PostgreSQL-wire `date` or `timestamp` parameter sent as text with a zone: the zone is ignored, as PostgreSQL does.
+- **gRPC write requests keep their field numbers when a column is added or dropped.** With a checked-in manifest, the
+  fields of `Insert<Table>Request` and `Update<Table>Request` follow the numbers of `<Table>Row`, and a dropped column's
+  number stays unused. A table that never lost a column keeps the numbers it had. A table whose manifest already
+  lists reserved numbers gets new ones once: generate the clients that write to it again. Changing a primary key
+  still renumbers the key fields.
 - **A host that calls `UseBifrostQL()` answers a refused gRPC call in gRPC.** A call with no credential, or with one the host
   does not accept, got an HTTP 401, a 403, or a redirect to the browser login from `UseBifrostQL()`'s login gate. It now
   gets the gRPC status `UNAUTHENTICATED` with `The request could not be authenticated.`, as on a host without

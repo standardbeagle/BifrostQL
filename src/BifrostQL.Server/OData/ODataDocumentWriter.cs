@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Xml;
@@ -228,7 +229,14 @@ namespace BifrostQL.Server.OData
             {
                 writer.WriteStartElement("Property", EdmNs);
                 writer.WriteAttributeString("Name", column.GraphQlName);
-                writer.WriteAttributeString("Type", ODataEdmTypes.ForColumn(column, typeMapper));
+                var type = ODataEdmTypes.ForColumn(column, typeMapper);
+                writer.WriteAttributeString("Type", type);
+                if (type == "Edm.Decimal")
+                    WriteDecimalFacets(writer, column, typeMapper);
+                // CSDL reads a missing Precision as whole seconds. 7 digits is the finest any supported
+                // database stores, and what the values are written with.
+                else if (type == "Edm.DateTimeOffset")
+                    writer.WriteAttributeString("Precision", "7");
                 writer.WriteAttributeString("Nullable", column.IsNullable ? "true" : "false");
                 writer.WriteEndElement(); // Property
             }
@@ -243,6 +251,29 @@ namespace BifrostQL.Server.OData
             }
 
             writer.WriteEndElement(); // EntityType
+        }
+
+        // CSDL reads an Edm.Decimal without Scale as scale 0, so Scale is always written: the declared
+        // one, or "variable" when the column declares none (PostgreSQL's bare numeric), the database does
+        // not keep to it (SQLite), or it is one
+        // CSDL cannot express (negative, or above the precision).
+        private static void WriteDecimalFacets(XmlWriter writer, ColumnDto column, ITypeMapper typeMapper)
+        {
+            // The other source of Edm.Decimal: an unsigned 64-bit integer, which has no fraction.
+            if (typeMapper.GetGraphQlType(column.EffectiveDataType) != "Decimal")
+            {
+                writer.WriteAttributeString("Scale", "0");
+                return;
+            }
+
+            var precision = column.NumericPrecision;
+            var scale = column.NumericScale;
+            if (!typeMapper.RoundsToDeclaredScale || scale is null || scale < 0 || scale > precision)
+                (precision, scale) = (null, null);
+
+            if (precision is { } p)
+                writer.WriteAttributeString("Precision", p.ToString(CultureInfo.InvariantCulture));
+            writer.WriteAttributeString("Scale", scale?.ToString(CultureInfo.InvariantCulture) ?? "variable");
         }
 
         private static void WriteEntityContainer(XmlWriter writer, IReadOnlyList<ODataEntity> entities)

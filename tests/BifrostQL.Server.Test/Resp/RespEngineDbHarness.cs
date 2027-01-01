@@ -31,12 +31,7 @@ namespace BifrostQL.Server.Test.Resp
         private IHost _host = null!;
         // One options instance and one cursor key for the harness's life: each RunAsync is a new
         // session, and a SCAN cursor minted in one session must validate in the next.
-        private readonly RespWireOptions _options = new()
-        {
-            RequireAuthentication = true,
-            Endpoint = EndpointPath,
-            AllowCleartextAuth = true,
-        };
+        private RespWireOptions _options = null!;
         private RespScanCursorKey? _cursorKey;
 
         public TestEngine Engine { get; private init; }
@@ -48,9 +43,21 @@ namespace BifrostQL.Server.Test.Resp
 
         public string ConnectionString => _database.ConnectionString;
 
-        public static async Task<RespEngineDbHarness> StartAsync(TestEngine engine, string purpose, IEnumerable<string> seedSql)
+        public static async Task<RespEngineDbHarness> StartAsync(
+            TestEngine engine, string purpose, IEnumerable<string> seedSql,
+            string[]? metadataRules = null, bool enableWrites = false)
         {
-            var harness = new RespEngineDbHarness { Engine = engine };
+            var harness = new RespEngineDbHarness
+            {
+                Engine = engine,
+                _options = new RespWireOptions
+                {
+                    RequireAuthentication = true,
+                    Endpoint = EndpointPath,
+                    AllowCleartextAuth = true,
+                    EnableWrites = enableWrites,
+                },
+            };
             harness._database = await TestDatabases.CreateAsync(engine, purpose);
             foreach (var sql in seedSql)
                 await harness._database.ExecuteAsync(sql);
@@ -71,7 +78,7 @@ namespace BifrostQL.Server.Test.Resp
                         _ => "sqlserver",
                     };
                     e.Path = EndpointPath;
-                    e.Metadata = Array.Empty<string>();
+                    e.Metadata = metadataRules ?? Array.Empty<string>();
                     e.DisableAuth = true;
                 })));
                 web.Configure(_ => { });

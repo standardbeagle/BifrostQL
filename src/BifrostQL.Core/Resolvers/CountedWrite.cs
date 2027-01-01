@@ -21,6 +21,7 @@ namespace BifrostQL.Core.Resolvers
         public static async Task<int> ExecuteCountedWriteAsync(
             this DbCommand command, ISqlDialect dialect, CancellationToken cancellationToken)
         {
+            using var sqlTime = Observers.EngineWriteMeasurement.TimeSql();
             if (dialect.StatementRowCountExpression is not { } rowCount)
                 return await command.ExecuteNonQueryAsync(cancellationToken);
 

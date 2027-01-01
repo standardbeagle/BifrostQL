@@ -2,6 +2,7 @@ namespace BifrostQL.Core.Model
 {
     public interface ITypeMapper
     {
+        bool RoundsToDeclaredScale { get; }
         string GetFilterInputTypeName(string dataType);
         string GetGraphQlInsertTypeName(string dataType, bool isNullable = false);
         string GetGraphQlType(string dataType);
@@ -272,6 +273,7 @@ namespace BifrostQL.Core.Model
             public const string Columns = "history-columns";
             public const string DefaultWriter = "table";
             public const string Enabled = "history";
+            public const string RequireScope = "history-require-scope";
             public const string Table = "history-table";
             public const string Writer = "history-writer";
             public static readonly System.Collections.Generic.IReadOnlyList<string> HistoryColumns;
@@ -600,6 +602,7 @@ namespace BifrostQL.Core.Resolvers
         public const string ConflictMessage = "A conflicting record already exists.";
         public const string ConnectionFailedCode = "CONNECTION_FAILED";
         public const string DatabaseErrorCode = "DATABASE_ERROR";
+        public const string ErasedCode = "ERASED";
         public const string ExclusionViolationCode = "EXCLUSION_VIOLATION";
         public const string ExclusionViolationMessage = "The change conflicts with an existing record.";
         public const string ExposeDbErrorsEnvVar = "BIFROST_EXPOSE_DB_ERRORS";

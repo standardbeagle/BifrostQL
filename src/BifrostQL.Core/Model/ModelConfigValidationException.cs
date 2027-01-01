@@ -16,5 +16,10 @@ namespace BifrostQL.Core.Model
             : base(message)
         {
         }
+
+        internal ModelConfigValidationException(string message, Exception innerException)
+            : base(message, innerException)
+        {
+        }
     }
 }

@@ -604,6 +604,7 @@ public sealed class DeferredDeltaMutationHookTests : IAsyncLifetime
     [InlineData(BifrostExecutionError.ValidationFailedCode)]
     [InlineData(BifrostExecutionError.AccessDeniedCode)]
     [InlineData(BifrostExecutionError.InvalidValueCode)]
+    [InlineData(BifrostExecutionError.ErasedCode)]
     public async Task Undo_ARefusedStep_IsAConflictWithItsReason_AndTheUndoGoesOn(string code)
     {
         await SeedTwoRowChangeSetAsync();
@@ -997,6 +998,122 @@ public sealed class DeferredDeltaMutationHookTests : IAsyncLifetime
         var queue = new DeferredReviewQueue(model, new SqliteDbConnFactory(ConnString),
             BuildMutationExecutor(model), new PolicyEvaluator());
         var identity = Reviewer(caller, "tenant-1");
+        return approve ? await queue.ApproveAsync(id, identity) : await queue.RejectAsync(id, identity) is not null;
+    }
+
+    private const string WidgetsUntilApproved =
+        "main.widgets { emit-events: insert,update; hold-events: until-approved; approver-role: manager }";
+
+    // One transaction over an until-approved table and a table without that hold. The timed
+    // release leaves the set to a reviewer, so a reviewer must see it: the queue used to list a
+    // set only when every table was until-approved, and nothing could end such a hold.
+    [Theory]
+    [InlineData("")]
+    [InlineData("hold-events: until-window")]
+    public async Task MixedChangeSet_IsLeftToTheReviewer_WhoCanApproveIt(string otherHold)
+    {
+        var model = await LoadModelAsync(WidgetsUntilApproved, $"main.soft_widgets {{ emit-events: update; {otherHold} }}",
+            ":root { outbox-table: main.__outbox; operations: editTwo; operations-tenant: optional }");
+        (await ExecuteMutationAsync("mutation { editTwo }", model, operations: new IBifrostOperation[] { new EditTwoTables() }))
+            .Errors.Should().BeNullOrEmpty();
+        var id = (await DeltasAsync()).Select(d => d.ChangeSetId).Distinct().Should().ContainSingle().Subject;
+        var reviewer = new AppIdentity("reviewer", "test", tenantId: null, roles: ["manager"]);
+        var queue = new DeferredReviewQueue(model, new SqliteDbConnFactory(ConnString), BuildMutationExecutor(model), new PolicyEvaluator());
+
+        (await new DeferredOutboxReleaseEngine(model, new SqliteDbConnFactory(ConnString))
+            .ReleaseOnceAsync(DateTimeOffset.UtcNow.AddDays(1))).Should().Be(0, "an until-approved table waits for a reviewer");
+        (await queue.ListAsync(reviewer)).Select(item => item.ChangeSetId).Should().Equal(new[] { id },
+            "what the timed release leaves held is what the review queue shows");
+
+        (await queue.ApproveAsync(id, reviewer)).Should().BeTrue();
+
+        (await ScalarAsync("SELECT state FROM change_sets")).Should().Be("released");
+        (await CountAsync("__outbox", "state = 'pending_hold'")).Should().Be(0, "no event of the set stays parked");
+        (await CountAsync("__outbox", "1=1")).Should().Be(2);
+    }
+
+    [Fact]
+    public async Task MixedChangeSet_PastItsWindow_CanBeRejected_AndEveryTableIsRestored()
+    {
+        var model = await LoadModelAsync(WidgetsUntilApproved, ":root { outbox-table: main.__outbox }");
+        await SeedMixedHoldAsync(160, "main.widgets", "main.soft_widgets");
+        await Exec("UPDATE change_sets SET undo_window_expires_at='2020-01-01T00:00:00Z' WHERE id=160");
+
+        (await DecideMixedAsync(model, 160, approve: false, "reviewer", "manager")).Should().BeTrue();
+
+        (await ScalarAsync("SELECT state FROM change_sets WHERE id=160")).Should().Be("undone");
+        (await ScalarAsync("SELECT state FROM __outbox WHERE id=160")).Should().Be("suppressed");
+        (await ScalarAsync("SELECT name FROM widgets WHERE id=1")).Should().Be("original");
+        (await ScalarAsync("SELECT name FROM soft_widgets WHERE id=1")).Should().Be("soft-original");
+    }
+
+    // widgets (manager, the requester may decide) and soft_widgets (auditor, the requester may
+    // not) both wait for approval; tenant_widgets has no such hold and adds no condition.
+    [Theory]
+    [InlineData("reviewer", "manager", false)]
+    [InlineData("reviewer", "auditor", false)]
+    [InlineData("reviewer", "", false)]
+    [InlineData("reviewer", "manager,auditor", true)]
+    [InlineData("requester", "manager,auditor", false)]
+    public async Task MixedChangeSet_IsDecidedOnlyByWhoMayApproveEveryUntilApprovedTable(string caller, string roles, bool decides)
+    {
+        foreach (var approve in new[] { false, true })
+        {
+            var model = await LoadModelAsync(
+                "main.widgets { hold-events: until-approved; approver-role: manager }",
+                "main.soft_widgets { hold-events: until-approved; approver-role: auditor; self-approve: false }",
+                ":root { outbox-table: main.__outbox }");
+            var id = approve ? 161 : 162;
+            await SeedMixedHoldAsync(id, "main.tenant_widgets", "main.widgets", "main.soft_widgets");
+
+            (await DecideMixedAsync(model, id, approve, caller, roles)).Should().Be(decides, "approve: {0}", approve);
+
+            (await ScalarAsync($"SELECT state FROM change_sets WHERE id={id}"))
+                .Should().Be(!decides ? "held" : approve ? "released" : "undone");
+        }
+    }
+
+    [Theory]
+    [InlineData("requester", "manager", true)]
+    [InlineData("reviewer", "", false)]
+    public async Task MixedChangeSet_ATableWithoutTheHold_AddsNoApproverCondition(string caller, string roles, bool decides)
+    {
+        // soft_widgets names no approver and lets only an editor update.
+        var model = await LoadModelAsync(WidgetsUntilApproved,
+            "main.soft_widgets { policy-actions: read, update[editor] }", ":root { outbox-table: main.__outbox }");
+        await SeedMixedHoldAsync(163, "main.soft_widgets", "main.widgets");
+
+        (await DecideMixedAsync(model, 163, approve: true, caller, roles)).Should().Be(decides);
+    }
+
+    // The queue names every table of a set, so it shows a set only to who may read them all.
+    [Fact]
+    public async Task MixedChangeSet_IsHiddenFromWhoMayNotReadATableOfIt()
+    {
+        var model = await LoadModelAsync(WidgetsUntilApproved,
+            "main.soft_widgets { policy-actions: read[clerk] }", ":root { outbox-table: main.__outbox }");
+        await SeedMixedHoldAsync(164, "main.widgets", "main.soft_widgets");
+
+        (await DecideMixedAsync(model, 164, approve: true, "reviewer", "manager")).Should().BeFalse();
+        (await DecideMixedAsync(model, 164, approve: true, "reviewer", "manager,clerk")).Should().BeTrue();
+    }
+
+    // A held change set of "requester" over these tables, with one edit in widgets and one in soft_widgets.
+    private async Task SeedMixedHoldAsync(long id, params string[] tables)
+    {
+        await SeedReviewHoldAsync(id, "requester", "tenant-1");
+        await Exec($"INSERT INTO change_set_deltas (id, change_set_id, \"table\", pk, op, inverse_op, before_image, after_image, created_at) VALUES ({id + 1000}, {id}, 'main.soft_widgets', '{{\"id\":1}}', 'update', 'restore', '{{\"id\":1,\"name\":\"soft-original\",\"version\":1}}', '{{\"id\":1,\"name\":\"soft-edited\",\"version\":2}}', '2026-07-20T00:00:00Z')");
+        await Exec("UPDATE widgets SET name='edited', version=2 WHERE id=1");
+        await Exec("UPDATE soft_widgets SET name='soft-edited', version=2 WHERE id=1");
+        await Exec($"UPDATE change_sets SET tables='{JsonSerializer.Serialize(tables)}' WHERE id={id}");
+    }
+
+    private static async Task<bool> DecideMixedAsync(IDbModel model, long id, bool approve, string caller, string roles)
+    {
+        var identity = new AppIdentity(caller, "test", tenantId: "tenant-1",
+            roles: roles.Split(',', StringSplitOptions.RemoveEmptyEntries));
+        var queue = new DeferredReviewQueue(model, new SqliteDbConnFactory(ConnString),
+            BuildPolicedMutationExecutor(model), new PolicyEvaluator());
         return approve ? await queue.ApproveAsync(id, identity) : await queue.RejectAsync(id, identity) is not null;
     }
 

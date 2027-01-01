@@ -197,8 +197,9 @@ namespace BifrostQL.Core.Resolvers
                 // so a scoped-away upsert shares that answer by construction.
                 // A key-only upsert of an existing row is insert-or-nothing: nothing
                 // to SET, so it answers that same 0 instead of reaching the update,
-                // which refuses a key-only update.
-                if (!propertyInfo.standardData.Any())
+                // which refuses a key-only update. Columns only the server sets count as none.
+                if (!propertyInfo.standardData.Any()
+                    || AuditMutationTransformer.SetsOnlyServerColumns(table, propertyInfo.standardData.Keys))
                 {
                     // Same rule as the empty upsert: the update chain answers first.
                     await TableMutationPipeline.ThrowIfChainRefusesNoOpAsync(table, MutationType.Update, propertyInfo.data,

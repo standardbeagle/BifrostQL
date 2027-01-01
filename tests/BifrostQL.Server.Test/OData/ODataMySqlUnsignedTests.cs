@@ -27,6 +27,12 @@ namespace BifrostQL.Server.Test.OData
                 "INSERT INTO big (k, label) VALUES (0, 'zero'), (9223372036854775808, 'past'), (18446744073709551615, 'max')",
             });
 
+            // An unsigned 64-bit integer has no fraction, and no declared decimal facets.
+            var (_, _, metadata) = await Run(harness, "/$metadata");
+            var key = System.Xml.Linq.XDocument.Parse(metadata).Descendants()
+                .Single(e => e.Name.LocalName == "Property" && (string?)e.Attribute("Name") == "k");
+            ((string?)key.Attribute("Scale")).Should().Be("0");
+
             var (status, _, body) = await Run(harness, "/big", "?$filter=k eq 18446744073709551615");
             status.Should().Be(200, body);
             Labels(body).Should().Equal("max");

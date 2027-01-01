@@ -1,3 +1,4 @@
+using BifrostQL.Core.Auth;
 using System.Globalization;
 using BifrostQL.Core.Model;
 using BifrostQL.Core.QueryModel;
@@ -186,7 +187,7 @@ namespace BifrostQL.Server.Resp
             // never "whichever table enumerates first", so SCAN cannot page a different table
             // than GET would address with the same token; and a table the caller may not read
             // answers like a missing one (invariant 9).
-            if (!RespReadEngine.TryResolveReadableTable(model, token, readerContext, out var table, out error))
+            if (!RespReadEngine.TryResolveTable(model, token, readerContext, PolicyAction.Read, out var table, out error))
                 return null;
 
             keyPrefix = token;

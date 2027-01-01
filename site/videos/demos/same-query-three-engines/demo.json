@@ -1,0 +1,82 @@
+{
+  "name": "same-query-three-engines",
+  "posterAt": 51.7,
+  "setup": {
+    "upstream": "./upstream.mjs",
+    "waitFor": "http://127.0.0.1:5391/",
+    "upstreamReadyMs": 180000
+  },
+  "segments": [
+    {
+      "id": "film",
+      "type": "browser",
+      "raw": true,
+      "contentFrame": "app",
+      "url": "http://127.0.0.1:5391/",
+      "script": "./segments/film.mjs",
+      "keep": [
+        [
+          "mark:open",
+          "end"
+        ]
+      ],
+      "endAt": "mark:tagline-0.7"
+    },
+    {
+      "id": "card-outro",
+      "title": "One app across three SQL engines",
+      "sub": "BifrostQL is a .NET library that reads your SQL schema, serves a GraphQL API, and writes the SQL for SQL Server, PostgreSQL, or MySQL."
+    }
+  ],
+  "narration": {
+    "segments": [
+      {
+        "id": "n1",
+        "text": "Priya's team sells a SQL Server order app. <#0.2#> The next customer has only PostgreSQL, and another runs MySQL."
+      },
+      {
+        "id": "n2",
+        "text": "SQL Server uses brackets, PostgreSQL double quotes, and MySQL backticks. Asking for ten rows changes too. By hand, this one query is written and tested three times."
+      },
+      {
+        "id": "n3",
+        "text": "BifrostQL is a .NET library that gives your database a GraphQL API and writes SQL for the engine behind it. Priya starts the same app three times."
+      },
+      {
+        "id": "n4",
+        "text": "Only two settings differ in appsettings.json: <#0.15#> the provider and the connection string."
+      },
+      {
+        "id": "n5",
+        "text": "Here's one GraphQL request: open orders, highest I.D. first, each with its customer and items."
+      },
+      {
+        "id": "n6",
+        "text": "Click Send, and it goes to all three. Three answers come back."
+      },
+      {
+        "id": "n7",
+        "text": "Compare the raw answers as text, <#0.2#> and they match byte for byte.",
+        "minimax": {
+          "emotion": "happy"
+        }
+      },
+      {
+        "id": "n8",
+        "text": "Each log shows the SQL BifrostQL wrote: brackets, double quotes, and backticks, each in place. <#0.2#> Nobody on Priya's team wrote it.",
+        "minimax": {
+          "emotion": "happy"
+        }
+      },
+      {
+        "id": "n9",
+        "text": "With database defaults, an exact match for lowercase \"ada park\" works on SQL Server and on MySQL, but finds nothing on PostgreSQL. It's case-sensitive. i-contains is a \"contains\" search that ignores case, so all three find Ada Park."
+      },
+      {
+        "id": "n10",
+        "at": "card-outro+0.35",
+        "text": "Priya ships one app. Each customer keeps the database they have."
+      }
+    ]
+  }
+}

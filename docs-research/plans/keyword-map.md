@@ -61,7 +61,7 @@ The plan's high-value anchor terms are each owned by exactly one page:
 | Page | Primary keyword | Secondary (2–3) | Title | Desc |
 |---|---|---|---|---|
 | `concepts/schema-generation.md` | automatic GraphQL schema from a database | database introspection to GraphQL types; generated query and mutation fields; schema caching | yes (17 ch) | yes (55 ch) |
-| `concepts/n-plus-one.md` | GraphQL N+1 query problem solution | batched SQL per table; one database round-trip; DataLoader alternative | yes (37 ch) | yes (162 ch — in band) |
+| `concepts/n-plus-one.mdx` | GraphQL N+1 query problem solution | batched SQL per table; one database round-trip; DataLoader alternative | yes (37 ch) | yes (162 ch — in band) |
 | `concepts/computed-columns-and-validation.md` | SQL computed columns in GraphQL | virtual fields; .NET provider-backed computed fields; server-side validation rules | yes (43 ch) | yes (117 ch) |
 | `concepts/lookup-table-enums.md` | lookup table to GraphQL enum | typed enum columns; filterable enum values; enum metadata | yes (20 ch) | yes (156 ch — in band) |
 | `concepts/pivot.md` | server-side pivot and cross-tab queries | GraphQL cross-tab field; SQL PIVOT across dialects; distinct-value cardinality cap | yes (25 ch) | yes (~190 ch) |

@@ -1045,6 +1045,35 @@ namespace BifrostQL.AdapterConformance
                 "a read-denied table must answer exactly like a table that does not exist");
         }
 
+        /// <summary>
+        /// Sends every write verb of the adapter at <paramref name="table"/>, well formed and
+        /// malformed (wrong key shape, a column that does not exist), and returns the COMPLETE wire
+        /// answers as text, like <see cref="ProbeTableReadAsync"/>. Required when both
+        /// <see cref="AdapterSupportsTableExistenceProbe"/> and <see cref="AdapterSupportsMutations"/>
+        /// are true. Must leave <c>orders</c> row 1 readable: it is the control.
+        /// </summary>
+        protected virtual Task<string> ProbeTableWriteAsync(string table, ClaimsPrincipal principal)
+            => throw new NotSupportedException(
+                $"{GetType().Name} sets {nameof(AdapterSupportsTableExistenceProbe)} and {nameof(AdapterSupportsMutations)} but does not override {nameof(ProbeTableWriteAsync)}.");
+
+        [Fact]
+        public async Task Write_UnknownTable_And_DeniedTable_AnswerIdentically()
+        {
+            if (!AdapterSupportsTableExistenceProbe || !AdapterSupportsMutations) return;
+            var principal = TenantPrincipal("probe-user", "tenant-a");
+
+            var denied = (await ProbeTableWriteAsync(ReadDeniedTable, principal)).Replace(ReadDeniedTable, "<table>");
+            var missing = (await ProbeTableWriteAsync(MissingTable, principal)).Replace(MissingTable, "<table>");
+            var writable = (await ProbeTableWriteAsync("orders", principal)).Replace("orders", "<table>");
+
+            (await DbScalarAsync($"SELECT secret FROM {ReadDeniedTable} WHERE id = 1")).Should().Be("classified",
+                "control: the denied table exists and its row is unchanged");
+            (await DbScalarAsync($"SELECT COUNT(*) FROM {ReadDeniedTable}")).Should().Be(1L);
+            writable.Should().NotBe(missing, "control: the probe reaches a table the caller can write");
+            denied.Should().Be(missing,
+                "a table the caller may neither read nor write must answer a write exactly like a table that does not exist");
+        }
+
         // ---- (d) mutation facts (write-capable adapters only) ---------------
         //
         // Each fact returns early for read-only adapters (AdapterSupportsMutations

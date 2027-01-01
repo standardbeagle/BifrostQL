@@ -3,7 +3,11 @@ title: "Prometheus Metrics from SQL Tables"
 description: "Export SQL table counts, sums, and BifrostQL engine metrics at /metrics in Prometheus 0.0.4 format with bearer auth, cardinality caps, and tenant scoping."
 ---
 
+import DemoVideo from '../../../components/DemoVideo.astro';
+
 Suppose your shop wants order counts and sales totals by region on the same Prometheus dashboard as its server metrics, without maintaining another exporter. BifrostQL's opt-in `/metrics` [protocol adapter](/BifrostQL/concepts/protocol-adapters/) runs grouped SQL aggregates through the GraphQL security pipeline and serves Prometheus `0.0.4` text. For ad-hoc filters, individual rows, or per-user dashboards, use [Queries](/BifrostQL/guides/queries/).
+
+<DemoVideo scene="prometheus-metrics" title="Business numbers in Prometheus" description="Add one metadata block on orders so /metrics returns 401 without a token, Prometheus graphs SQL Server's $852 total and regional counts, and the line steps to $952 after a $100 order lands." />
 
 ## Export your first metric
 

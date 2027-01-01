@@ -607,6 +607,10 @@ expresses each one as a metadata line:
 | Own-member rows, with officer exemption | `main.members { policy-row-scope: user_id = {user_id}; policy-row-scope-exempt: members.manage }` |
 | Constrained status and self-protected role | `main.dues_invoices.status { writable-values: open,paid,void }` and `main.app_users { policy-actions: read,update[members.manage]; policy-self-deny: roles }` |
 
+`app_users` is also the table the sample signs users in from, so it is served only because
+`main.app_users { visibility: visible }` names it (see
+[Authentication](/BifrostQL/guides/authentication/)).
+
 The permissions those lines name come from the grant resolver: `Program.cs`
 registers `AddBifrostGrantResolver` with a role-to-permission catalogue (`officer`
 resolves to `members.manage` and `events.manage`, `finance` to `dues.manage`, and

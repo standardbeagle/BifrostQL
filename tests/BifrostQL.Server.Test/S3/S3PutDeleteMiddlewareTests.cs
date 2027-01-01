@@ -66,6 +66,8 @@ namespace BifrostQL.Server.Test.S3
             "main.parts.image { file: json }",
             "main.parts.photo { file: `type:image;maxSize:8;accept:image/png` }",
             "main.parts.contract { file: `type:document;upload:hosted` }",
+            ":root { file-upload-store: main.uploads }",
+            "main.uploads { visibility: hidden }",
         };
 
         private string[] SeedSql() => new[]
@@ -82,6 +84,12 @@ namespace BifrostQL.Server.Test.S3
             }),
             "CREATE TABLE parts (region TEXT, sku TEXT, image TEXT, photo TEXT, contract TEXT, PRIMARY KEY(region, sku))",
             "INSERT INTO parts(region, sku, image) VALUES ('us', 'widget', NULL)", // composite-PK target
+            """
+            CREATE TABLE uploads (
+                token_hash TEXT PRIMARY KEY, tenant TEXT NOT NULL, caller TEXT NOT NULL, table_name TEXT NOT NULL,
+                column_name TEXT NOT NULL, file_key TEXT NOT NULL, size INTEGER NOT NULL, content_type TEXT NOT NULL,
+                original_name TEXT, created_at TEXT NOT NULL, expires_at TEXT NOT NULL, used_at TEXT)
+            """,
         };
 
         // ---- put: happy paths -----------------------------------------------------

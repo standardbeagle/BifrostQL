@@ -260,6 +260,9 @@ apply each breaking or behaviour-change step on the way.
 
 ### Fixed
 
+- **`_dbSchema` no longer calls a column writable that only the server fills.** `writable` is now `false` on identity,
+  computed and `populate` columns, where `isReadOnly` is `true`, for every caller. `BifrostTable`, `useBifrostTable`,
+  `FieldControl` and `usePolicy().writable()` follow it, so they no longer offer an editor whose value is not kept.
 - **PostgreSQL: a `char(n)` value read from a row finds that row again.** A key or filter value on a `character` column is
   compared in the column's type, so the padding PostgreSQL adds to a shorter value no longer matters.
 

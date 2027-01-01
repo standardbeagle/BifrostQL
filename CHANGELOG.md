@@ -118,6 +118,12 @@ apply each breaking or behaviour-change step on the way.
 
 ### Fixed
 
+- **The engine metrics count every write.** Only a write that changed a row was counted, always as a success, so a
+  failing or refused write did not show, and writes had no durations. Each mutation field and each adapter write is
+  now one `write` request with an outcome of `success`, `error` or `denied`, and records its transformer and SQL
+  durations. A batch or a nested save is one request, not one per row. A write that matched no row, or was queued for
+  approval, is a success. A replayed operation id is not counted. The public class `EngineMetricsMutationObserver`
+  is removed; `AddBifrostPrometheus` is all a host needs.
 - **Aggregates over a composite foreign key count only the row's own relations.** A declarative MCP include's
   `aggregate` joined on the first key column alone, so it summed and counted other rows' records. GraphQL `_agg`,
   which refused a composite key, now answers, joining on every column, and both now answer on a table whose primary
@@ -411,6 +417,14 @@ apply each breaking or behaviour-change step on the way.
   accepted ones. `approver-role` and `self-approve` on a table that has neither `approval: enabled` nor an
   `until-approved` hold did nothing; they are now refused too, as `history-table` without `history` is. Remove them, or
   add the key they belong to.
+
+- **A change over two tables can be reviewed when only one of them has `hold-events: until-approved`.** The timed
+  release left such a change set to a reviewer, but `deferredReviewQueue` did not show it and approve and reject
+  refused it. Unless it was undone in its window, its events stayed parked for good. It is now in the queue. To decide
+  it, a reviewer must be allowed to approve every `until-approved` table in it, and the requester only if each of
+  those tables allows `self-approve`; the other tables ask for no approver. Seeing it still takes `read` on every
+  table, and rejecting it the right to write every table it restores. Change sets that are stuck today appear in the
+  queue after the update.
 
 ## 0.4.63 — 2026-12-31 (one SQL statement per table, edit-db on React 19)
 

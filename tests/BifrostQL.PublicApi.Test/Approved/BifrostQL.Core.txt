@@ -3512,11 +3512,6 @@ namespace BifrostQL.Core.Observers
         public void RecordTransformerDuration(BifrostQL.Core.Observers.EngineOperation operation, double seconds) { }
         public BifrostQL.Core.Observers.EngineMetricsSnapshot Snapshot() { }
     }
-    public sealed class EngineMetricsMutationObserver : BifrostQL.Core.Modules.IMutationObserver
-    {
-        public EngineMetricsMutationObserver(BifrostQL.Core.Observers.EngineMetrics metrics) { }
-        public System.Threading.Tasks.ValueTask OnMutationAsync(BifrostQL.Core.Modules.MutationObserverContext context) { }
-    }
     public sealed class EngineMetricsQueryObserver : BifrostQL.Core.Modules.IQueryObserver
     {
         public const string ScrapeInternalContextKey = "_bifrost_engine_metrics_scrape_internal";

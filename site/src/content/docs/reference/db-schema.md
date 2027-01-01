@@ -76,7 +76,7 @@ Per-caller projection of `_dbSchema`, the `allowedActions`, `readable`, and `wri
 | `dbName` | `String!` | Database column name. |
 | `graphQlName` | `String!` | GraphQL field name. |
 | `readable` | `Boolean!` | `true` when the caller may read the column's values; `false` when the column is masked (`deny-mode: null`), meaning selection succeeds with `null`. Refused columns (`deny-mode: refuse`) are omitted from `columns`. |
-| `writable` | `Boolean!` | `false` when the caller may not write the column (`write-requires` grant unmet, or `policy-write-deny` applies). Column-level only; table-level write actions are reported by `allowedActions`. |
+| `writable` | `Boolean!` | `writable` is `false` when the caller may not write the column (`write-requires` grant unmet, or `policy-write-deny` applies), or when only the server fills the column, which is whenever `isReadOnly` is `true` (an identity, computed, or auto-populated column). In that case, `writable` is `false` for every caller, including admins. Column-level only; table-level write actions are reported by `allowedActions`. |
 | `paramType` | `String!` | GraphQL type string for the column's effective data type, including `!` when non-null (for example `Int!`, `String`, `DateTime!`). |
 | `dbType` | `String!` | Raw database column data type name. |
 | `isNullable` | `Boolean!` | `true` when the database column permits `NULL`. |
@@ -161,7 +161,7 @@ Used for both `multiJoins` and `singleJoins` on `dbTableSchema`:
 
 ### Admin vs. restricted caller
 
-Suppose `main.members` has:
+Suppose `main.members` is a SQLite table whose `id` is an `INTEGER PRIMARY KEY`, so the server fills it, and has:
 
 - `:root { policy-admin-role: admin }`
 - `main.members { policy-actions: read, update[members.manage] }`
@@ -199,7 +199,7 @@ A restricted caller holding only the `member` role sees `allowedActions: ["read"
         "allowedActions": ["read"],
         "metadata": [],
         "columns": [
-          { "graphQlName": "id", "readable": true, "writable": true, "metadata": [] },
+          { "graphQlName": "id", "readable": true, "writable": false, "metadata": [] },
           { "graphQlName": "name", "readable": true, "writable": true, "metadata": [] },
           { "graphQlName": "cost_rate", "readable": false, "writable": false, "metadata": [] },
           {
@@ -231,7 +231,7 @@ An admin caller holding the configured `policy-admin-role` (`admin`) sees every 
           { "key": "policy-admin-role", "value": "admin" }
         ],
         "columns": [
-          { "graphQlName": "id", "readable": true, "writable": true, "metadata": [] },
+          { "graphQlName": "id", "readable": true, "writable": false, "metadata": [] },
           { "graphQlName": "name", "readable": true, "writable": true, "metadata": [] },
           {
             "graphQlName": "cost_rate",

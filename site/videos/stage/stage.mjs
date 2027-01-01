@@ -125,7 +125,6 @@ export function runSql(engine, sql, {db} = {}) {
 // `name` gives the database a fixed name the viewer can read (e.g. Hartwell)
 // instead of the test-sweep name: a leftover from a crashed take is dropped
 // first, so only one take at a time may use it (renders hold a lock).
-// SQL Server and PostgreSQL only.
 export function createDatabase(engine, purpose, {name: fixed} = {}) {
   if (engine === 'sqlite') {
     throw new Error('createDatabase: use stage.sqliteDb(file) for SQLite');
@@ -138,7 +137,9 @@ export function createDatabase(engine, purpose, {name: fixed} = {}) {
     runSql(engine, `IF DB_ID('${name}') IS NOT NULL BEGIN ALTER DATABASE [${name}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE [${name}]; END\nGO\n`);
   } else if (fixed && engine === 'postgres') {
     runSql(engine, `DROP DATABASE IF EXISTS "${name}" WITH (FORCE);`);
-  } else if (fixed) throw new Error('createDatabase: a fixed name is SQL Server or PostgreSQL only for now');
+  } else if (fixed) {
+    runSql(engine, `DROP DATABASE IF EXISTS \`${name}\`;`);
+  }
   if (engine === 'sqlserver') {
     runSql(engine, `CREATE DATABASE [${name}];\nGO\nALTER DATABASE [${name}] SET RECOVERY SIMPLE;\nGO\n`);
   } else if (engine === 'postgres') {
@@ -153,11 +154,18 @@ export function createDatabase(engine, purpose, {name: fixed} = {}) {
       : `Server=127.0.0.1;Port=${e.port};Database=${name};User Id=${e.user};Password=${e.password};AllowPublicKeyRetrieval=True;SslMode=Preferred`;
   // Which database this take made: a fixed name may belong to the next take by
   // the time this one's teardown runs, and that one must stay.
+  // MySQL keeps no creation time or id of a database, so the stage notes its own.
+  const note = `${process.pid}-${Date.now()}`;
   const mine = !fixed ? '' : engine === 'sqlserver'
     ? `name = '${name}' AND CONVERT(varchar(23), create_date, 126) = '${/\d{4}-\d\d-\d\dT[\d:.]+/.exec(runSql(engine, `SELECT CONVERT(varchar(23), create_date, 126) FROM sys.databases WHERE name = '${name}';\nGO\n`))[0]}'`
-    : `oid = ${/\b\d+\b/.exec(runSql(engine, `SELECT 'oid ' || oid FROM pg_database WHERE datname = '${name}';`))[0]}`;
-  const stillMine = () => !fixed || /\bstill-mine\b/.test(runSql(engine, engine === 'sqlserver'
-    ? `SELECT 'still-mine' FROM sys.databases WHERE ${mine};\nGO\n` : `SELECT 'still-mine' FROM pg_database WHERE ${mine};`));
+    : engine === 'postgres'
+      ? `oid = ${/\b\d+\b/.exec(runSql(engine, `SELECT 'oid ' || oid FROM pg_database WHERE datname = '${name}';`))[0]}`
+      : `name = '${name}' AND note = '${note}'`;
+  if (fixed && engine === 'mysql') {
+    runSql(engine, `CREATE DATABASE IF NOT EXISTS bifrost_stage; CREATE TABLE IF NOT EXISTS bifrost_stage.made (name VARCHAR(64) PRIMARY KEY, note VARCHAR(64) NOT NULL); REPLACE INTO bifrost_stage.made VALUES ('${name}', '${note}');`);
+  }
+  const catalog = {sqlserver: 'sys.databases', postgres: 'pg_database', mysql: 'bifrost_stage.made'}[engine];
+  const stillMine = () => !fixed || /\bstill-mine\b/.test(runSql(engine, `SELECT 'still-mine' FROM ${catalog} WHERE ${mine};${engine === 'sqlserver' ? '\nGO\n' : ''}`));
   const db = {
     engine, name, conn,
     display: conn.replace(/(Password=)[^;]*/i, '$1•••'),

@@ -1,57 +1,235 @@
 ---
-title: "Automatic GraphQL Schema Generation from SQL Databases"
-description: "How BifrostQL introspects SQL Server, Postgres, MySQL, and SQLite schemas to generate GraphQL types, paged queries, aggregates, pivots, and mutations."
+title: "GraphQL Schema Generation and Reloading"
+description: "How BifrostQL generates GraphQL types, queries, and mutations from SQL Server, PostgreSQL, MySQL, or SQLite, and reloads migrations on demand."
 ---
 
-BifrostQL introspects your database tables, views, columns, keys, and foreign keys to generate a GraphQL schema with no mapping files or code-generation step.
+Suppose your shop's delivery page needs customer phone numbers, so you add a `phone` column to `customers` in SQL Server. BifrostQL builds your GraphQL queries, filters, and mutations directly from your SQL Server, PostgreSQL, MySQL, or SQLite schema and caches them in memory, so that new column won't show up on its own. Nothing watches the database for migrations: when a migration lands, you ask BifrostQL to reload and pick up the change without restarting the server.
 
-## How it works
+To inspect a database without setting up an ASP.NET Core project, use the `bifrost` CLI in [Quickstart](/BifrostQL/getting-started/#cli-tool); `bifrost serve` has no reload endpoint, so you restart it after a migration.
 
-The first time an endpoint path's schema is needed, BifrostQL:
+## Add a column without restarting
 
-1. Connects to your database using the configured provider
-2. Reads tables, views, columns, primary keys, indexes, and foreign key relationships
-3. Applies metadata rules to hide tables and columns, configure modules, and adjust behavior
-4. Maps SQL types to GraphQL types using the dialect's type mapper
-5. Generates paged query, aggregate, pivot, and optional history root fields, relationship fields, mutation and batch fields, and filter, sort, and input types
-6. Caches the built schema per endpoint path in memory
+This walkthrough uses the `shop` database on SQL Server from [Quickstart](/BifrostQL/getting-started/), where `customers` holds Ada Park (`id: 1`), Ben Ortiz (`id: 2`), and Chloe Webb (`id: 3`).
 
-When you add a table or column to the database, [reload the schema](#reloading-the-schema) so the next request sees the new field and nullability. A restart does the same.
+Reloading over HTTP requires three things on your host:
 
-## Type mapping
+- **Sign-in configured**: Your host needs authentication enabled ([Authentication](/BifrostQL/guides/authentication/)). If `BifrostQL:DisableAuth` is `true`, `/_schema-reload` always answers `401`, even when an administrator role is set.
+- **An administrator role**: Your `BifrostQL:Metadata` configuration needs a `:root` (schema-wide) admin role, such as `:root { policy-admin-role: admin }`. Without an admin role, `/_schema-reload` admits nobody.
+- **The `/_schema-reload` endpoint mounted**: `src/BifrostQL.Host` mounts it by default unless `BifrostQL:SchemaReload:Enabled` is `false`. In a host of your own (including a project created with `dotnet new bifrost`), mount it as shown in [HTTP (`POST /_schema-reload`)](#http-post-_schema-reload). The desktop UI has no reload endpoint either, so restart it to pick up migrations.
 
-Each SQL dialect defines its own type mapper:
+:::caution
+Any new column becomes visible to every caller who can read the table unless a metadata rule hides it (see [Hiding tables and columns](#hiding-tables-and-columns)). If the column is sensitive, add the rule that hides it first and restart the host, because rules are read at startup.
+:::
 
-| SQL Type | SQL Server | PostgreSQL | MySQL | SQLite |
-|----------|------------|------------|-------|--------|
-| `int`, `integer`, `int4`, `serial`, `mediumint` | `Int` (`int`) | `Int` (`integer`, `int`, `int4`, `serial`) | `Int` (`int`, `integer`, `mediumint`, `smallint unsigned`, `mediumint unsigned`) | `Int` (`integer`, `int`, `mediumint`) |
-| `smallint`, `int2`, `smallserial` | `Short` (`smallint`) | `Short` (`smallint`, `int2`, `smallserial`) | `Short` (`smallint`) | `Short` (`smallint`) |
-| `tinyint` | `Byte` | — | `Short` (`tinyint`), `Byte` (`tinyint unsigned`); `Boolean` for `tinyint(1)` | `Byte` |
-| `bigint`, `int8`, `bigserial` | `BigInt` (`bigint`) | `BigInt` (`bigint`, `int8`, `bigserial`) | `BigInt` (`bigint`, `int unsigned`, `bigint unsigned`) | `BigInt` (`bigint`) |
-| `decimal`, `numeric` | `Decimal` | `Decimal` | `Decimal` | `Decimal` |
-| `money`, `smallmoney` | `Decimal` | `String` (`money`) | — | — |
-| `float`, `real`, `double` (`float4`, `float8`, `double precision`) | `Float` | `Float` | `Float` | `Float` |
-| `bit`, `boolean`, `bool` | `Boolean` (`bit`) | `Boolean` (`boolean`, `bool`; `bit` → `String`) | `Boolean` (`bit(1)`, `boolean`, `bool`, `tinyint(1)`; `bit(n>1)` → `BigInt`) | `Boolean` (`boolean`, `bit`) |
-| `date` | `String` | `String` | `String` | `String` |
-| `datetime`, `datetime2`, `smalldatetime` | `DateTime` | — | `DateTime` (`datetime`) | `DateTime` (`datetime`) |
-| `timestamp`, `timestamptz`, `rowversion` | `String` (`timestamp` / `rowversion`) | `String` (all temporal types) | `DateTime` (`timestamp`) | `DateTime` (`timestamp`) |
-| `datetimeoffset` | `DateTimeOffset` | — | — | — |
-| `json`, `jsonb` | `JSON` (`json`) | `JSON` (`json`, `jsonb`) | `JSON` (`json`) | `JSON` (`json`) |
-| `uniqueidentifier`, `uuid` | `String` | `String` | `String` | `String` |
-| `varchar`, `nvarchar`, `text`, `char` | `String` | `String` | `String` | `String` |
-| `binary`, `varbinary`, `bytea`, `blob` | `String` | `String` | `String` | `String` |
+1. Add the nullable `phone` column in SQL Server:
 
-Binary columns (`binary`, `varbinary`, `bytea`, `blob`) read as base64 strings on every engine and every JSON door, and a write takes the same base64. PostgreSQL also accepts its `\x` hex literal on a write. A filter or key on a binary column takes the same base64: `_eq`, `_neq`, `_in`, ranges and key lookups compare the bytes it names. A value that is not base64 is compared as text.
+```sql
+ALTER TABLE customers ADD phone NVARCHAR(30) NULL;
+```
 
-A NaN or infinity in a `Float` column (PostgreSQL and SQLite store them) is written as the string `"NaN"`, `"Infinity"` or `"-Infinity"` on every JSON door, because JSON has no number for it. A write takes the same strings: the `Float` input accepts them as a variable or a literal.
+2. The API has already answered a query, so it holds the old schema. Ask it for `phone` before reloading:
 
-`BigInt` and `Decimal` are returned as decimal strings (preserving scale for `Decimal`) and accept either a JSON number or a decimal string on input. In mutation inputs, `datetime`, `datetime2`, and `datetimeoffset` on SQL Server, and `datetime` and `timestamp` on MySQL and SQLite, map to `String`; PostgreSQL maps all temporal types to `String` on both reads and writes. All other unmapped database types default to `String`.
+```graphql
+{ customers(limit: 1) { data { id name phone } } }
+```
 
-Columns that are `NOT NULL` in the database produce non-nullable (`!`) GraphQL output fields, unless column-level read masking (`read-requires`, or `policy-read-deny` with `deny-mode: null`) can replace the value with `null`. Database-computed and generated columns appear on output types and filters, and are excluded from mutation inputs (except a table's `concurrency-token` column, such as a SQL Server `rowversion`, which stays on `Update_<table>`).
+The API answers HTTP `200` with the GraphQL validation error `"Cannot query field 'phone' on type 'customers'."` (code `FIELDS_ON_CORRECT_TYPE`). There's no timer, so it stays that way until you reload.
 
-## Generated query fields
+3. Trigger a reload with an administrator's bearer token:
 
-For a table named `orders`, BifrostQL generates:
+```bash
+curl -X POST https://api.example.com/_schema-reload \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{}'
+```
+
+The host rebuilds the schema off to the side, swaps it in, and answers `200`:
+
+```json
+{
+  "status": "reloaded",
+  "endpoint": "/graphql",
+  "schemaHash": "5d66619b7acec0a0",
+  "changed": true
+}
+```
+
+A second call with no further schema changes returns the same `schemaHash` with `"changed": false`. If the request returns an error status instead, check [Reload endpoint responses](#reload-endpoint-responses).
+
+4. Query `phone` again:
+
+```graphql
+{ customers(limit: 3, sort: [id_asc]) { data { id name phone } } }
+```
+
+`phone` now appears on `customers` and returns `null` for Ada Park, Ben Ortiz, and Chloe Webb.
+
+5. Write Ada Park's phone number with an update mutation:
+
+```graphql
+mutation { customers(update: { id: 1, phone: "555-0101" }) }
+```
+
+When a table has a single integer primary key, mutations return the affected row's key, so this returns `{"data":{"customers":1}}`.
+
+6. Filter for customers who have a phone number:
+
+```graphql
+{ customers(filter: { phone: { _null: false } }) { data { id name phone } } }
+```
+
+Only Ada Park comes back:
+
+```json
+{
+  "data": {
+    "customers": {
+      "data": [
+        {
+          "id": 1,
+          "name": "Ada Park",
+          "phone": "555-0101"
+        }
+      ]
+    }
+  }
+}
+```
+
+That same reload updates the rest of the GraphQL operations on `customers`:
+
+- `insert` and `upsert` accept `phone`, so `mutation { customers(insert: { name: "Dee Fox", email: "dee@example.com", phone: "555-0199" }) }` returns `{"data":{"customers":4}}`.
+- Filters like `{ phone: { _contains: "555" } }`, sorting (`sort: [phone_desc]`), grouping (`customersAggregate(groupBy: [phone])`), nested reads (`orders { data { customers { phone } } }`), and `_dbSchema` all include `phone`.
+
+### Other schema changes
+
+- Adding a `NOT NULL` column with a database default (`ALTER TABLE products ADD sku NVARCHAR(20) NOT NULL DEFAULT 'none';`) keeps `sku` optional on `Insert_products`, so an insert that omits `sku` stores `'none'`.
+- Creating a new table with a foreign key (such as `returns` referencing `orders`) adds both the new root field and the nested `orders { data { returns { data { reason } } } }` field after a reload.
+- Dropping a column before a reload lets queries on other columns keep answering, while selecting the dropped column returns `DATABASE_ERROR` (`"A database error occurred while processing the request."`) until you reload.
+
+## How schema generation and caching work
+
+BifrostQL builds the GraphQL schema (the API's typed contract of fields, filters, and inputs) directly from your database catalog. One host can serve several databases or views of them, each at its own endpoint path (such as `/graphql`). When an endpoint path loads its schema, BifrostQL runs six steps:
+
+1. BifrostQL connects to your database through the configured dialect (the engine-specific SQL and type mapper for SQL Server, PostgreSQL, MySQL, or SQLite).
+2. The dialect reader inspects tables, views, columns, primary keys, indexes, and foreign keys.
+3. The loader applies metadata rules (CSS-like rules in `BifrostQL:Metadata`) to hide tables or columns, enable modules, and adjust behavior.
+4. The type mapper converts SQL column types into GraphQL scalar types.
+5. The schema builder generates paged query, aggregate, and pivot root fields, relationship fields, mutation and batch fields, and filter, sort, and input types.
+6. The host caches the finished schema in memory per endpoint path.
+
+BifrostQL builds the schema once per endpoint path and keeps it cached until you [reload the schema](#reloading-the-schema) or restart the host.
+
+## Reloading the schema
+
+When a reload runs, BifrostQL reads the database catalog again and builds the new schema off to the side, including any active profiles (named schema views with their own metadata rules) and the `_dbSchema` payload. It swaps the new schema in atomically only if every check passes. If a check fails, BifrostQL logs the cause and keeps serving the old schema.
+
+For example, suppose `dbo.orders` has the rule `search: region` and you rename the `region` column. `/_schema-reload` answers `503`, queries touching `region` return `DATABASE_ERROR`, and the server log records `dbo.orders [search]: 'region' - 'search' on 'dbo.orders' names column 'region' which does not exist on the table`. Because the rule lives in `appsettings.json`, which is read at startup, the way out is to correct the rule and restart the host (or rename the column back and reload). If you also configure Model Context Protocol tools for AI clients, see [Validation stages](/BifrostQL/reference/mcp-declarative-tools/#validation-stages).
+
+Reload requests arriving at the same time for one endpoint are combined so bursts don't overload your database. At most one reload runs at a time with at most one queued behind it, and callers arriving during a run receive the queued reload's outcome. Reload starts are spaced at least `BifrostSchemaReloadOptions.MinInterval` apart (2 seconds by default).
+
+Calling `ResetSchema` (for hosts that switch connection strings at runtime) drops the cached schema so the next request loads fresh, and supersedes any reload that's running or queued (`409` on HTTP).
+
+### Requests running during a reload
+
+A GraphQL request already running finishes on the schema it started with, so it never sees half of a reload. That isn't a promise of success: a migration may have already dropped a column that the old schema still queries.
+
+By contrast, a read through another protocol that starts on the old schema and reaches the database after a swap is refused with `"The schema was reloaded while this request ran; send the request again."` Each protocol reports a retryable error for its client:
+
+| Protocol and client | Retryable response |
+|---|---|
+| OData (HTTP feeds for BI tools and spreadsheets) | HTTP `503`, code `SchemaReloaded` |
+| RESP (Redis clients such as `redis-cli`) | `TRYAGAIN` |
+| pgwire (PostgreSQL wire-protocol clients such as `psql`) | SQLSTATE `40001` |
+| LDAP (directory clients such as `ldapsearch`) | `busy` |
+| gRPC (gRPC clients) | `UNAVAILABLE` |
+| MCP (Model Context Protocol tools for AI clients) | Tool error `schema_reloaded` |
+
+### Reload triggers
+
+You can trigger a reload over HTTP, through PostgreSQL `NOTIFY`, or from your own C# host code.
+
+#### HTTP (`POST /_schema-reload`)
+
+In your own ASP.NET Core host, mount the reload endpoint right after `UseBifrostQL()`:
+
+```csharp
+app.UseBifrostQL();
+app.UseBifrostSchemaReload();   // POST /_schema-reload
+```
+
+Send `POST` with `Content-Type: application/json`; the host ignores the request body. Each `200` and `503` response includes `schemaHash`, a fingerprint of the loaded schema.
+
+#### Reload endpoint responses
+
+`POST /_schema-reload` returns one of these HTTP statuses:
+
+| Status and body | What happened |
+|---|---|
+| `200` `{"status":"reloaded","endpoint":"/graphql","schemaHash":"…","changed":true}` | The host loaded the new schema and is serving it. `changed` is `false` when the schema matches the previous `schemaHash`. |
+| `503` `{"status":"failed","endpoint":"/graphql","schemaHash":"…","error":"The schema reload failed; the previous schema is still being served."}` | The reload failed and the host is still serving the schema identified by `schemaHash`. A common cause is a metadata rule naming a missing column; check the server log for the cause. |
+| `409` `{"status":"superseded",…}` | `ResetSchema` ran while this reload was running or queued, so the reload discarded its result and the next request loads under the reset settings. |
+| `401` (empty body, or `{"error":"Authentication is required."}`) | The request has no signed-in caller (empty body), or `DisableAuth: true` disabled authentication (JSON body). |
+| `403` `{"error":"Reloading the schema needs the administrator role."}` | The signed-in caller doesn't hold the `policy-admin-role` named in metadata, or the metadata names no admin role. |
+| `404` | The reload endpoint isn't mounted because `BifrostQL:SchemaReload:Enabled` is `false` or `UseBifrostSchemaReload()` wasn't called. |
+| `405` `{"error":"Use POST."}` | The request used an HTTP method other than `POST`. |
+| `415` `{"error":"Send the request with Content-Type: application/json."}` | The request didn't send `Content-Type: application/json`. |
+
+#### PostgreSQL `NOTIFY`
+
+On PostgreSQL, you can trigger a reload from the migration itself. Set `schema-reload-channel` on `:root` in `appsettings.json`:
+
+```json
+{
+  "BifrostQL": {
+    "Metadata": [
+      ":root { schema-reload-channel: bifrost_schema }"
+    ]
+  }
+}
+```
+
+Then end your migration with:
+
+```sql
+NOTIFY bifrost_schema;
+```
+
+Every BifrostQL host listening on that channel reloads its schema without an HTTP call; without that key, `NOTIFY` does nothing. Every database engine other than PostgreSQL refuses `schema-reload-channel` when loading the schema with `:root [schema-reload-channel]: this database has no notification channels; schema-reload-channel needs PostgreSQL`.
+
+#### Host code (`IBifrostSchemaReloader`)
+
+Your ASP.NET Core host registers `IBifrostSchemaReloader` with BifrostQL. If the host runs its own migrations, your method can take `IBifrostSchemaReloader` from dependency injection and trigger the reload in process:
+
+```csharp
+public async Task ReloadAfterMigrationAsync(
+    IBifrostSchemaReloader reloader,
+    ILogger<MigrationService> logger)
+{
+    var result = await reloader.ReloadAsync(); // or ReloadAsync("/graphql") for a named endpoint
+    if (!result.Succeeded)
+        logger.LogWarning("Schema reload failed: {Error}", result.Error);
+}
+```
+
+`ReloadAsync` returns a result with `Succeeded`, `Error`, `Changed`, and `SchemaHash`.
+
+### What a reload doesn't change
+
+Some host settings stay fixed for the lifetime of the process:
+
+- BifrostQL reads `appsettings.json`, profile definitions, and host options once at startup, so changes to those settings need a restart.
+- gRPC locks its service contract at startup, so new tables or columns appear on gRPC only after a restart.
+- The `/_app-metadata` presentation overlay loads from its own source and isn't refreshed by a schema reload.
+
+## Generated query and mutation fields
+
+For every published table and view, BifrostQL generates query, analytical, and mutation fields on the root types `database` (queries) and `databaseInput` (mutations), and relationship fields on the table types.
+
+### Query, analytical, and utility fields
+
+For `orders` in `shop`, BifrostQL generates a paged query field on `database` and a matching `_paged` wrapper type:
 
 ```graphql
 type database {
@@ -72,34 +250,44 @@ type orders_paged {
 }
 ```
 
-The sort enum contains one entry per column in both ascending and descending variants:
+`_primaryKey` takes the key's values as strings, in key order, and picks that one row.
+
+Each table's sort enum includes ascending and descending entries for every column, plus relationship sorts such as `orders__exists_asc` on `customersSortEnum` and `customers__name_asc` on `ordersSortEnum`. Here's an excerpt of `customersSortEnum` after adding `phone`:
 
 ```graphql
-enum ordersSortEnum {
-  orderId_asc
-  orderId_desc
-  customerId_asc
-  customerId_desc
-  total_asc
-  total_desc
+enum customersSortEnum {
+  id_asc
+  id_desc
+  name_asc
+  name_desc
+  email_asc
+  email_desc
+  phone_asc
+  phone_desc
+  orders__exists_asc
+  # ...other relationship sorts
 }
 ```
 
 Each published table also gets analytical root fields on `database`:
 
-- `<table>Aggregate(limit, offset, filter, groupBy): [<table>_aggregate!]!` for server-side `GROUP BY` queries with `_count` and `_sum`/`_avg`/`_min`/`_max` over visible numeric columns (see [Aggregate Queries](/BifrostQL/guides/aggregate-queries/)).
-- `<table>Pivot(rowKeys, pivotColumn, valueColumn, aggregate, filter): JSON!` for server-side cross-tabulation (see [Pivot](/BifrostQL/concepts/pivot/)).
-- `<table>History(limit, offset, sort, filter): <target>_paged` on tables configured with `history` metadata using the default table writer (see [Change History](/BifrostQL/guides/change-history/)). History target tables are withheld from root query, aggregate, pivot, mutation, and relationship fields.
+- `<table>Aggregate(limit, offset, filter, groupBy, orderBy): [<table>_aggregate!]!` runs server-side `GROUP BY` queries with `_count`, `_sum`, `_avg`, `_min`, and `_max` over visible numeric columns (see [Aggregate Queries](/BifrostQL/guides/aggregate-queries/)).
+- `<table>Pivot(rowKeys, pivotColumn, valueColumn, aggregate, filter): JSON!` runs server-side cross-tabulation (see [Pivot](/BifrostQL/concepts/pivot/)).
 
-Foreign keys (plus name-based matches and `many-to-many` and polymorphic metadata) generate single-object parent fields and paged child or many-to-many collection fields on each table's GraphQL type, as well as single-link fields on `TableFilter<table>Input`. See [Automatic Table Joins](/BifrostQL/guides/joins/).
+Tables configured with audit rules also expose change-history queries (see [Change History](/BifrostQL/guides/change-history/)). Relationships from foreign keys, name matches, `many-to-many` rules, and polymorphic metadata add parent fields, paged child collections, and single-link filter fields on each table type (see [Automatic Table Joins](/BifrostQL/guides/joins/)).
 
-Every schema also exposes utility root fields on `database`: `_dbSchema(graphQlName: String): [dbTableSchema!]!` (see [_dbSchema Reference](/BifrostQL/reference/db-schema/)), `_grants: [String!]!`, `_policyGrants: [String!]!`, `_maxQueryRows: Int!`, and `_canCreate(table: String!, values: JSON): Boolean!` (see [Ask before a create](/BifrostQL/guides/authorization/#ask-before-a-create)). Optional root fields appear when enabled by metadata or host registration: `_rawQuery` (`raw-sql`), `_table` (`generic-table`), file-storage fields, `deferredReviewQueue`, and registered server operations listed in `:root { operations: ... }`.
+Every schema exposes five utility root fields on `database`:
 
-All four dialect schema readers introspect both base tables and views. Views expose the same query, aggregate, and pivot fields as base tables; restrict writes on views with `policy-actions: read` or hide them with `visibility: hidden`.
+- `_dbSchema(graphQlName: String): [dbTableSchema!]!` returns schema metadata for your tables (see [_dbSchema Reference](/BifrostQL/reference/db-schema/)).
+- `_grants: [String!]!` and `_policyGrants: [String!]!` return the current caller's active grants.
+- `_maxQueryRows: Int!` returns the configured row ceiling (`10000` by default).
+- `_canCreate(table: String!, values: JSON): Boolean!` checks whether the caller can insert a row before submitting it (see [Ask before a create](/BifrostQL/guides/authorization/#ask-before-a-create)).
 
-## Generated mutation fields
+BifrostQL reads both base tables and views, and views get query, aggregate, pivot, and mutation fields just like base tables. If a view shouldn't accept writes, hide it with `visibility: hidden` or restrict write access in [Authorization](/BifrostQL/guides/authorization/).
 
-For every published table that is not a history target, BifrostQL generates one mutation field on `databaseInput` and one batch field:
+### Mutation fields
+
+For every published table, BifrostQL generates one mutation field and one batch field on `databaseInput`:
 
 ```graphql
 type databaseInput {
@@ -118,17 +306,23 @@ type databaseInput {
 }
 ```
 
-Tables with `filtered-update: enabled` also receive an `updateWhere: <table>_update_where` argument. To limit which write forms appear in the schema, set `:root { mutation-forms: ... }` to a comma-separated subset of `insert`, `update`, `upsert`, `delete`, `sync`, `save`, `delta`, `_primaryKey`, and `batch`; any unlisted form and its input types are omitted from the schema.
+`sync`, `save`, and `delta` handle nested graph writes and delta updates across related tables (see [Mutations](/BifrostQL/guides/mutations/)). To expose only a subset of write forms, list the ones you want in `:root { mutation-forms: insert,update }`; BifrostQL leaves out the forms you don't list from the schema.
 
-`Insert_<table>` excludes identity and computed columns and requires only `NOT NULL` columns that have no database default (and are not server-populated or tenant-pinned). `Update_<table>` and `Delete_<table>` require the table's primary-key columns and leave all other columns optional. `Upsert_<table>` makes identity columns optional, keeps non-identity primary keys required when non-nullable, and follows the insert rule for other columns.
+Each mutation input type follows your column constraints:
 
-The mutation field's return scalar tracks the table's primary-key type: `Int` (for `Int`, `Short`, or `Byte` single-column keys, composite keys, or tables without a primary key), `BigInt`, `Decimal`, `Float`, or `String` (for `String`, `uuid`/`uniqueidentifier`, and other scalar keys). `<table>_batch` always returns `Int` (the affected row count).
+- `Insert_<table>` leaves out identity, computed, and `rowversion` columns, and requires only `NOT NULL` columns that have no database default.
+- `Update_<table>` requires the table's primary-key columns and leaves every other column optional; for `Delete_<table>`, you pass the key.
+- `Upsert_<table>` makes identity columns optional, keeps non-identity primary keys required when non-nullable, and follows the `Insert_<table>` rule for other columns.
 
-Tables without a primary key still receive a mutation field: `insert` works normally, `delete` filters by the columns supplied in the input, `update` returns `0` without modifying rows, and passing `_primaryKey` returns an error. See [Mutations](/BifrostQL/guides/mutations/) for usage details.
+The mutation field's return scalar matches the table's primary-key type: `Int` for integer keys or tables without a primary key, `BigInt` for `BigInt` keys, and `String` for `uuid` or `uniqueidentifier` keys.
 
-## Metadata overrides
+Tables without a primary key still get a mutation field: `update` returns `0` without changing any rows, and passing `_primaryKey` returns an error such as `"Table 'nokey' has no primary key columns."`
 
-You can control schema generation with metadata rules in your configuration:
+## Controlling visibility and naming
+
+### Hiding tables and columns
+
+Metadata rules in `BifrostQL:Metadata` exclude internal tables and sensitive columns before BifrostQL builds the GraphQL schema:
 
 ```json
 {
@@ -142,120 +336,73 @@ You can control schema generation with metadata rules in your configuration:
 }
 ```
 
-Hidden tables and columns are excluded from the generated schema entirely. See [Configuration](/BifrostQL/reference/configuration/) for the full metadata rule syntax.
+BifrostQL leaves hidden tables and columns out of the generated schema altogether. See [Configuration](/BifrostQL/reference/configuration/) for the full metadata rule syntax.
 
-## Schema caching
+### Identifier sanitization and schema prefixes
 
-The schema is built once per endpoint path and cached in memory. The first registered endpoint's schema is built at host startup, because the CDC outbox dispatcher, deferred-outbox release and retention purge background loops read it; every other endpoint path builds its schema on its first request. A failed or canceled load is not cached, so the next request retries. BifrostQL does not watch the database for changes. After a migration, reload the schema as described below, or restart the host.
+BifrostQL converts SQL table and column names into valid GraphQL identifiers with four rules:
 
-## Reloading the schema
+- The first letter becomes lowercase, so `Orders` becomes `orders` and `UserId` becomes `userId`.
+- Spaces and hyphens turn into underscores (`unit-price` becomes `unit_price`), and punctuation or non-ASCII characters are encoded as `_{hex}` (`Total$` becomes `total_24`).
+- Names starting with `_` or a digit get a prefix so they're valid GraphQL identifiers: `_hidden` becomes `tbl_hidden`, `2024_sales` becomes `tbl_2024_sales`, and a column named `_internal` becomes `col_internal`.
+- When two columns in the same table collide after sanitization, the second gets a numeric suffix, so `a b` and `a_b` become `a_b` and `a_b_1`.
 
-A reload reads the schema again and builds the new model, its metadata, the profiles in use, the GraphQL schema and the `_dbSchema` answer off to the side. BifrostQL swaps them in only when every step succeeds:
+By default, tables keep bare names without their database schema. When two schemas define tables with the same GraphQL name, the first keeps the bare name and later collisions get prefixed as `{schema}_{name}` (such as `sales_users`).
 
-- Requests already running finish on the model they started with. No request sees half of a reload. A protocol-adapter read (pgwire, RESP, LDAP, OData, MCP, gRPC and the rest) that resolved the model just before the swap but reached the database just after is refused with a retryable error, "The schema was reloaded while this request ran; send the request again.", rather than run its old table under the new model. The refusal carries the code `SCHEMA_RELOADED`, and each adapter reports it in its own error form: OData answers 503 with code `SchemaReloaded`, that text and `Retry-After: 1`, RESP answers `-TRYAGAIN`, pgwire answers SQLSTATE `40001`, LDAP answers `busy`, gRPC answers `UNAVAILABLE`, MCP answers the tool error `schema_reloaded`; the other adapters answer with their generic error, which does not say the request can be retried. Sending the request again runs it on the new model. Writes name their table and resolve it and the model together, so they always run on one model.
-- Every front door uses the new model from its next request, including open sessions: the next GraphQL request or binary WebSocket message, the next pgwire statement, RESP command, LDAP search or MCP tool call.
-- A reload that fails keeps the old model. The host keeps serving it, logs the cause as a server error, and reports the failure to whoever asked for the reload.
-- Every profile that has served a request is rebuilt against the new schema before the swap. If the migration breaks one (its metadata names a dropped column, say), the reload fails and nothing changes.
-- Declarative MCP tools (`AddBifrostMcpTools`) are checked against the new model before the swap, with the same checks host start runs. If the migration breaks a tool, the reload fails and nothing changes. See [Validation stages](/BifrostQL/reference/mcp-declarative-tools/#validation-stages).
-- A schema read that collides with DDL still running can fail; on SQL Server it can be chosen as a deadlock victim. That is a failed reload: it is not retried, and the old model stays. Reload again once the migration has finished.
-
-### Triggers
-
-There are three ways to ask for a reload.
-
-**HTTP.** Mount the trigger after `UseBifrostQL()` (the BifrostQL host mounts it unless `BifrostQL:SchemaReload:Enabled` is `false`):
-
-```csharp
-app.UseBifrostQL();
-app.UseBifrostSchemaReload();   // POST /_schema-reload
-```
-
-Only a signed-in caller holding the model's `policy-admin-role` can use it. A model that names no admin role admits nobody. The request must be a `POST` with `Content-Type: application/json` (the body is ignored), so a browser cannot send it from another site without a CORS preflight. A migration step can call it with a service account token:
-
-```bash
-curl -X POST https://api.example.com/_schema-reload \
-  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{}'
-```
-
-| Answer | Meaning |
-|---|---|
-| `200 {"status":"reloaded","endpoint":"/graphql","schemaHash":"…","changed":true}` | The new model is being served. |
-| `503 {"status":"failed","endpoint":"/graphql","schemaHash":"…","error":"…"}` | The reload failed; `schemaHash` is the model still being served. |
-| `409 {"status":"superseded","endpoint":"/graphql","schemaHash":"…","error":"…"}` | A schema reset (`ResetSchema`) landed after the reload was requested (while it ran, or while it waited behind another reload), so nothing it read was swapped in. The next request loads the schema under the reset's settings. Not a server fault: it is logged at Information. `IBifrostSchemaReloader` reports it as `SchemaReloadResult.Superseded`. |
-| `401` | No signed-in caller. |
-| `403` | The caller does not hold the admin role, or presented a credential the deployment cannot accept (an unmapped OIDC issuer, say; the same refusal every HTTP mount gives). |
-| `405` / `415` | Not a `POST`, or not `application/json`. |
-
-`schemaHash` is a fingerprint of the tables, columns and metadata (model, table and column). Hosts that read the same schema and metadata report the same hash, so after a deploy you can check that every instance has the migration, including a change made only to metadata in an `IMetadataSource`. With several endpoints, mount the trigger once per endpoint, each at its own `Path` with `GraphQlEndpoint` naming the endpoint.
-
-**PostgreSQL `NOTIFY`.** Name a channel on `:root`:
-
-```json
-":root { schema-reload-channel: bifrost_schema }"
-```
-
-Each host then listens on `bifrost_schema` over a connection of its own (application name `bifrostql-schema-listener`), and a migration ends with:
-
-```sql
-NOTIFY bifrost_schema;
-```
-
-Every instance reloads, however many are running. The channel name is lowercase letters, digits and underscores, so the unquoted name in `NOTIFY` matches it. A host starts listening once its model has loaded, so a `NOTIFY` sent between the load and the `LISTEN` reaches nobody; each time the `LISTEN` is in place, the first time included, the host reloads once to catch up. If the listening connection drops, the host reconnects with backoff (1 second, doubling up to a minute) and catches up the same way when it is back, because a `NOTIFY` sent while it was away is lost. These catch-up reloads coalesce with every other reload request, as described below. Model load refuses the key on SQL Server, MySQL and SQLite.
-
-**Host code.** A host that runs its own migrations can call the reloader directly:
-
-```csharp
-var reloader = app.Services.GetRequiredService<IBifrostSchemaReloader>();
-var result = await reloader.ReloadAsync();          // or ReloadAsync("/sales") with several endpoints
-if (!result.Succeeded)
-    logger.LogWarning("Schema reload failed: {Error}", result.Error);
-```
-
-### Bursts
-
-Reload requests for one endpoint coalesce. At most one reload runs, with at most one more queued behind it. A request that arrives while a reload runs gets the queued reload's outcome, which reads the schema after the request was made. Reload starts are at least `BifrostSchemaReloadOptions.MinInterval` apart (2 seconds by default), so a storm of notifications costs one reload every interval. Register your own `BifrostSchemaReloadOptions` singleton before `AddBifrostQL` to change it or the listener's reconnect timing.
-
-### Sessions with prepared statements
-
-A pgwire prepared statement keeps its SQL text, not a plan. Each execution is translated against the model current at that moment, so it picks up the new model. A statement that names a dropped column fails when it executes, with `42703 column "…" does not exist`, as PostgreSQL itself answers. Re-prepare it after the migration.
-
-### What a reload does not change
-
-- Host configuration (`appsettings.json`, profile definitions, options) is read once at startup. A reload re-reads metadata from `IMetadataSource` sources, such as a metadata table, but not from configuration.
-- The gRPC contract (its methods and message fields) is fixed when the host maps the gRPC routes, because clients compile against it. After a reload, gRPC reads run on the reloaded model's table: its policy, tenant and soft-delete metadata apply from the next call, a table the reload removed answers like a method that does not exist, and a dropped column is left out of each row. Writes run on the reloaded table too: a reload that removes `grpc-write: enabled` (or the table) closes its Insert, Update and Delete methods from the next call, with the same `UNIMPLEMENTED` answer. A reload cannot open write methods that were not mapped at startup. New tables and columns appear on gRPC after a restart.
-- The app-metadata overlay (`/_app-metadata`) is loaded from its own source and is not reloaded.
-- `BifrostSetupOptions.ResetSchema(IServiceProvider)` still exists for a host that switches connection strings. It drops the cached model so the next request loads one from scratch; a reload that was running or waiting when it was called discards its result (or never starts) and reports `Superseded` (`409 superseded` on the HTTP trigger).
-
-## Naming conventions
-
-Table and column names are sanitized to valid GraphQL identifiers while preserving their word structure:
-
-- The first character is lowercased (`Orders` → `orders`, `UserId` → `userId`).
-- Spaces and hyphens become underscores (`unit-price` → `unit_price`). ASCII letters, digits, and underscores are kept as-is; any other character is encoded as `_{hex}`.
-- A name starting with a digit gets a leading `_`, and any name starting with `_` is prefixed with `tbl` for tables or `col` for columns (for example, column `_internal` becomes `col_internal` and table `2024_sales` becomes `tbl_2024_sales`).
-- If two columns in the same table sanitize to the same GraphQL name, later columns get numeric suffixes (`_1`, `_2`, ...).
-
-By default, tables keep bare names. If two schemas define tables with the same GraphQL name, the first keeps the bare name and subsequent collisions are prefixed as `{schema}_{name}` (with `_2`, `_3`, ... if that also collides).
-
-To prefix all tables outside a default schema consistently, set `schema-prefix`, `schema-prefix-default`, and `schema-prefix-format` on `:root`:
+To prefix tables outside your default schema consistently, enable `schema-prefix` on `:root`:
 
 ```json
 {
   "BifrostQL": {
     "Metadata": [
-      ":root { schema-prefix: enabled; schema-prefix-default: public; schema-prefix-format: underscore; }"
+      ":root { schema-prefix: enabled; schema-prefix-format: camelcase; }"
     ]
   }
 }
 ```
 
-`schema-prefix` turns on only for `enabled` (off when absent). `schema-prefix-default` defaults to `dbo`. `schema-prefix-format` accepts `underscore` (default, e.g. `sales_orders`) or `camelcase` (e.g. `salesOrders`).
+`schema-prefix-format` accepts `underscore` (producing `sales_users`) or `camelcase` (producing `salesUsers`). See [Metadata Key Reference](/BifrostQL/reference/metadata-keys/) for `schema-prefix-default` and all naming keys.
+
+## SQL to GraphQL type mapping
+
+Each SQL dialect defines its own type mapper. The main types on SQL Server, PostgreSQL, and MySQL were checked against live databases; the other names and the SQLite column come from the dialects' code.
+
+| SQL Type | SQL Server | PostgreSQL | MySQL | SQLite |
+|----------|------------|------------|-------|--------|
+| `int`, `integer`, `int4`, `serial`, `mediumint` | `Int` | `Int` | `Int` (also `smallint unsigned`, `mediumint unsigned`) | `Int` |
+| `smallint`, `int2`, `smallserial` | `Short` | `Short` | `Short` | `Short` |
+| `tinyint` | `Byte` | N/A | `Short`; `Byte` (`tinyint unsigned`); `Boolean` (`tinyint(1)`) | `Byte` |
+| `bigint`, `int8`, `bigserial` | `BigInt` | `BigInt` | `BigInt` (also `int unsigned`, `bigint unsigned`) | `BigInt` |
+| `decimal`, `numeric` | `Decimal` | `Decimal` | `Decimal` | `Decimal` |
+| `money`, `smallmoney` | `Decimal` | `String` | N/A | N/A |
+| `float`, `real`, `double` (`float4`, `float8`, `double precision`) | `Float` | `Float` | `Float` | `Float` |
+| `bit`, `boolean`, `bool` | `Boolean` | `Boolean`; `bit` maps to `String` | `Boolean` (also `bit(1)`, `tinyint(1)`); `bit(n>1)` maps to `BigInt` | `Boolean` |
+| `date` | `String` | `String` | `String` | `String` |
+| `time` | `String` | `String` | not tested | not tested |
+| `datetime`, `datetime2`, `smalldatetime` | `DateTime` | N/A | `DateTime` | `DateTime` |
+| `timestamp`, `timestamptz`, `rowversion` | `String` | `String` (all temporal types) | `DateTime` | `DateTime` |
+| `datetimeoffset` | `DateTimeOffset` | N/A | N/A | N/A |
+| `json`, `jsonb` | `JSON` | `JSON` | `JSON` | `JSON` |
+| `xml` | `String` | `String` | N/A | N/A |
+| `uniqueidentifier`, `uuid` | `String` | `String` | `String` | `String` |
+| `varchar`, `nvarchar`, `text`, `char` | `String` | `String` | `String` | `String` |
+| `binary`, `varbinary`, `bytea`, `blob` | `String` | `String` | `String` | `String` |
+
+Any unmapped database type defaults to `String`.
+
+A few type representation details affect how clients read and send values:
+
+- Binary columns (`binary`, `varbinary`, `bytea`, `blob`) return base64 strings such as `"aGVsbG8="`.
+- PostgreSQL `Float` `NaN` values return as the string `"NaN"`.
+- `BigInt` (`"9007199254740993"`) and `Decimal` (`"12.50"`) return as decimal strings so JSON clients don't lose precision or scale.
+- On mutation inputs, SQL Server maps `datetime`, `datetime2`, and `datetimeoffset` to `String` (leaving `smalldatetime` as `DateTime`), and MySQL maps `datetime` and `timestamp` to `String`. PostgreSQL maps all temporal types to `String` on both reads and writes.
+- `NOT NULL` database columns generate non-nullable (`!`) output fields.
 
 ## Related
 
-- [GraphQL API Contract](/BifrostQL/reference/graphql-api/)
-- [Sample Generated Schema](/BifrostQL/reference/graphql-sample-schema/)
-- [Metadata Key Reference](/BifrostQL/reference/metadata-keys/)
-- [SQL Dialects](/BifrostQL/reference/dialects/)
-- [Mutations](/BifrostQL/guides/mutations/)
-- [Automatic Table Joins](/BifrostQL/guides/joins/)
+- [GraphQL API Contract](/BifrostQL/reference/graphql-api/): go here when you need the exact shape of generated queries, filters, and mutations.
+- [Sample Generated Schema](/BifrostQL/reference/graphql-sample-schema/): read a complete generated SDL from a sample database.
+- [Metadata Key Reference](/BifrostQL/reference/metadata-keys/): look up any `:root`, table, or column key that changes schema generation.
+- [SQL Dialects](/BifrostQL/reference/dialects/): compare engine-specific SQL generation, features, and limits.
+- [Mutations](/BifrostQL/guides/mutations/): see examples of `insert`, `update`, `upsert`, `delete`, `sync`, `save`, `delta`, and batches.
+- [Automatic Table Joins](/BifrostQL/guides/joins/): see how foreign keys, name matches, and join tables turn into nested fields.

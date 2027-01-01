@@ -1,0 +1,496 @@
+---
+title: "Data Retention, TTL, and History Erasure in BifrostQL"
+description: "Schedule soft-delete purges with retain, expire live rows with ttl, replace change history with erase markers, and dry-run policies safely."
+---
+
+import DemoVideo from '../../../components/DemoVideo.astro';
+
+Soft-deleted rows and expired sessions pile up in SQL tables alongside their change history. BifrostQL cleans them up on a schedule driven by table metadata: `retain` hard-deletes rows past a soft-delete window, and `ttl` (time to live) deletes live rows past an aging timestamp column. When a purge physically removes a row, it also replaces that row's built-in change history with an **erase marker**. The marker omits old row snapshots and keeps the row's serialized primary key (`entity_id`), which can itself be an email or another personal identifier. That purge is one building block for answering erasure requests, and it doesn't satisfy a legal erasure workflow on its own.
+
+If you only want rows hidden and recoverable, use [soft delete](/BifrostQL/guides/modules/#soft-delete) on its own. To remove one row immediately while keeping its history intact, pass `_hardDelete` in a [mutation](/BifrostQL/guides/mutations/).
+
+<DemoVideo
+  scene="delete-history-too"
+  title="Delete it, and its history too"
+  description="Deleting a product draft that never launched in the shop database, purging it and its price history with retain: 30d, and a product that stays because order lines still point at it."
+/>
+
+## Purge expired rows on the shop database
+
+Retention is opt-in per table with no default window, so the purge loop never sweeps a table directly unless it declares `retain` or `ttl`. If you already have a timestamped table and don't need soft delete or history, one rule such as `"dbo.sessions { ttl: 30d after last_seen }"` is enough. Stop the host first: a running host picks up new rules on its next pass after a metadata reload, and starting it runs its first live pass at once. Then jump to [step 4](#4-dry-run-the-policy-before-restarting) to dry-run it.
+
+This walkthrough uses the SQL Server `shop` database from the [Quickstart](/BifrostQL/getting-started/) (`customers`, `products`, `orders`, and `order_items`).
+
+### 1. Prepare the tables and logging
+
+Add soft-delete columns to `products`, create `sessions` with one 40-day-old row and one current row, and create `dbo.__history` to store built-in change history:
+
+```sql
+ALTER TABLE products ADD deleted_at DATETIME2 NULL, deleted_by NVARCHAR(100) NULL;
+
+CREATE TABLE sessions (
+    id INT IDENTITY PRIMARY KEY,
+    last_seen DATETIME2 NOT NULL
+);
+
+INSERT INTO sessions (last_seen)
+VALUES
+    (DATEADD(day, -40, SYSUTCDATETIME())),
+    (SYSUTCDATETIME());
+
+CREATE TABLE dbo.__history (
+    id BIGINT IDENTITY(1,1) PRIMARY KEY,
+    entity NVARCHAR(256) NOT NULL,
+    entity_id NVARCHAR(256) NOT NULL,
+    op NVARCHAR(16) NOT NULL,
+    actor NVARCHAR(256) NULL,
+    changed_at DATETIME2 NOT NULL,
+    before NVARCHAR(MAX) NULL,
+    after NVARCHAR(MAX) NULL,
+    changed_columns NVARCHAR(MAX) NULL
+);
+
+CREATE INDEX IX___history_entity ON dbo.__history (entity, entity_id, id DESC);
+```
+
+In `appsettings.json`, turn on [soft delete](/BifrostQL/guides/modules/#soft-delete) and change history on `dbo.products` without retention rules yet, and set `RetentionPurgeEngine` logging to `Information` so pass summaries print to the console:
+
+```json
+{
+  "BifrostQL": {
+    "Metadata": [
+      ":root { history-table: dbo.__history; user-audit-key: user_id }",
+      "dbo.products { soft-delete: deleted_at; soft-delete-by: deleted_by; soft-delete-hard-role: purge_admin; history: enabled }"
+    ]
+  },
+  "Logging": {
+    "LogLevel": {
+      "BifrostQL.Core.Modules.Retention.RetentionPurgeEngine": "Information"
+    }
+  }
+}
+```
+
+Here `history-table` names the built-in change-history table, `history: enabled` tracks `dbo.products`, and `user-audit-key: user_id` names the sign-in claim written to `deleted_by` and `dbo.__history.actor`. On deletes, `soft-delete` stamps `deleted_at` instead of removing the row, while `soft-delete-hard-role` names the role allowed to hard-delete rows later.
+
+### 2. Soft-delete two products
+
+Start the host. Because no table declares `retain` or `ttl` yet, the background purge loop stays idle.
+
+Sign in as **Dana** (role `manager`), who works in the shop, with a JWT bearer token carrying a `user_id` claim so BifrostQL records who deleted the rows (see [Authentication](/BifrostQL/guides/authentication/) for issuing tokens; no special role is checked for soft deletes here). Insert the Winter tent, a draft the shop decided not to sell (`id: 4`, since the Quickstart seeds products 1 to 3), update its price, and soft-delete both the Winter tent and the Camp stove (`id: 2`):
+
+```graphql
+mutation { products(insert: { name: "Winter tent", price: 310 }) }
+```
+
+```graphql
+mutation { products(update: { id: 4, price: 289 }) }
+```
+
+```graphql
+mutation {
+  a: products(delete: { id: 4 })
+  b: products(delete: { id: 2 })
+}
+```
+
+Inserts and updates return the row's primary key (`4` for both mutations above), while deletes return the count of affected rows (`{"data":{"a":1,"b":1}}`). Querying `products` through the API now returns two rows, while SQL still holds all four and `dbo.__history` keeps both planned prices, 310.00 and 289.00.
+
+### 3. Age the timestamps and add retention rules
+
+Stop the host before editing `appsettings.json`. There is no pause switch for the purge loop: a running host picks up new rules on its next pass after a metadata reload, and starting the host runs its first live pass immediately. Stopping it first lets you age the timestamps and dry-run before anything deletes.
+
+On a test copy of the database only, move `deleted_at` back 31 days in SQL for products 2 and 4 so both are past 30 days:
+
+```sql
+UPDATE products
+SET deleted_at = DATEADD(day, -31, deleted_at)
+WHERE id IN (2, 4) AND deleted_at IS NOT NULL;
+```
+
+Add `retain` to `dbo.products` and `ttl` to `dbo.sessions` in `"BifrostQL": { "Metadata": [ ... ] }`:
+
+```json
+{
+  "BifrostQL": {
+    "Metadata": [
+      ":root { history-table: dbo.__history; user-audit-key: user_id }",
+      "dbo.products { soft-delete: deleted_at; soft-delete-by: deleted_by; soft-delete-hard-role: purge_admin; history: enabled; retain: 30d }",
+      "dbo.sessions { ttl: 30d after last_seen; history: enabled }"
+    ]
+  }
+}
+```
+
+Each rule checks an **anchor column** (the timestamp column that decides when a row expires) and follows one of two delete paths:
+
+- `retain: 30d` checks the `soft-delete` column and always runs a **physical purge** (a hard delete that removes the row from SQL). It requires `soft-delete` and `soft-delete-hard-role` so the purge can use the table's hard-delete path.
+- `ttl: 30d after last_seen` sends an ordinary delete through the mutation pipeline for live rows past `last_seen`. On a table with `soft-delete`, that delete only marks the row deleted; on a table without `soft-delete` (like `dbo.sessions`), it runs a physical purge.
+
+You can declare both `ttl` and `retain` on the same table (along with `soft-delete` and `soft-delete-hard-role`): `ttl` soft-deletes expired live rows, and `retain` physically purges them after the soft-delete window passes. If a rule is invalid, model load fails; see [Fail-closed behavior](#fail-closed-behavior) and [Metadata keys and validation](#metadata-keys-and-validation).
+
+### 4. Dry-run the policy before restarting
+
+Always dry-run a new or changed policy before deploying it to a live host. A dry-run runs the same expired-key query with zero deletes, listing the rows that are expired right now. Treat it as a point-in-time snapshot: time passes before the live pass, deletes can still be refused by foreign keys, policies, or approval rules, and a dry-run lists at most `maxRowsPerPass` rows per `(table, tenant, mode)`, where `mode` is `Retain` or `Ttl`.
+
+In staging or a one-off program using the same `WebApplicationBuilder` setup (`builder`) as your `Program.cs` (same services and candidate metadata), build the app without calling `app.Run()` and call `PurgeEndpointsOnceAsync`:
+
+```csharp
+using BifrostQL.Core.Modules.Retention;
+
+// Use the same WebApplicationBuilder setup as Program.cs, and skip app.Run()
+// so the background loop never starts a live pass.
+var app = builder.Build();
+var engine = app.Services.GetRequiredService<RetentionPurgeEngine>();
+var ct = CancellationToken.None;
+
+var report = await engine.PurgeEndpointsOnceAsync(ct, dryRun: true);
+
+foreach (var candidate in report.Candidates)
+{
+    Console.WriteLine(
+        $"WOULD purge {candidate.Table} pk=[{string.Join(",", candidate.PrimaryKey)}] " +
+        $"({candidate.Mode}, tenant={candidate.Tenant})");
+}
+
+Console.WriteLine(
+    $"Summary: tables={report.TablesSwept}, candidates={report.Candidates.Count}, " +
+    $"skipped={report.TablesSkipped}, sweepsFailed={report.SweepsFailed}");
+```
+
+With products 2 and 4 aged by 31 days and session 1 aged by 40 days, the program prints:
+
+```text
+WOULD purge products pk=[2] (Retain, tenant=)
+WOULD purge products pk=[4] (Retain, tenant=)
+WOULD purge sessions pk=[1] (Ttl, tenant=)
+Summary: tables=2, candidates=3, skipped=0, sweepsFailed=0
+```
+
+`candidate.Table` prints the bare table name, while pass logs include the schema. Review the counts, modes, and tenants before deploying, spot-check a few listed `Retain` keys in SQL to verify their soft-delete column is populated and past your window, and repeat the dry-run before any policy change.
+
+In tests or standalone tools without an ASP.NET Core host (where DI has no `PathCache<Inputs>` endpoint registry), call `engine.PurgeOnceAsync(model, connFactory, endpoint, ct, dryRun: true)` instead. Both methods return a [`RetentionPurgeOutcome`](#retentionpurgeoutcome-properties).
+
+### 5. Run the live pass and check the erase marker
+
+Start the host. The Winter tent (`id: 4`) and the expired session (`id: 1`) purge cleanly, while the Camp stove (`id: 2`) fails because three order lines still reference it:
+
+```text
+warn: BifrostQL.Core.Modules.Retention.RetentionPurgeEngine[0]
+      Retention Retain purge could not delete a row of 'dbo.products'; skipping it this pass.
+```
+
+Below the warning, SQL Server reports a foreign-key violation (`Error Number:547`), and the pass summary logs (the template uses fixed plural wording even for counts of `1`):
+
+```text
+Retention purge pass finished: 2 tables swept, 2 rows purged, 0 tables skipped, 1 rows failed, 0 sweeps failed.
+```
+
+The current session (`id: 2`) remains in `sessions`, and the Camp stove stays in `products` even though the dry-run listed it, because a dry-run doesn't test foreign keys. If you see `0 rows purged`, verify that `deleted_at` is older than 30 days and that no caller-dependent rule is blocking the sweep (see [Tenant isolation and callerless rules](#tenant-isolation-and-callerless-rules)).
+
+Query the Winter tent's full history by its serialized primary key to verify its earlier entries are gone:
+
+```graphql
+{
+  productsHistory(filter: { entity_id: { _eq: "{\"id\":4}" } }) {
+    data {
+      entity
+      entity_id
+      op
+      actor
+      changed_at
+      before
+      after
+      changed_columns
+    }
+  }
+}
+```
+
+Only one row returns. The earlier `insert` and `update` rows (with both prices) are gone, replaced by one erase marker (abridged below to the fixed fields inside `data.productsHistory.data[0]`; your run also includes `entity` as `dbo.products` and `changed_at`):
+
+```json
+{
+  "entity_id": "{\"id\":4}",
+  "op": "erase",
+  "actor": null,
+  "before": null,
+  "after": null,
+  "changed_columns": "[]"
+}
+```
+
+### 6. Decide about the product that is still referenced
+
+BifrostQL never cascades deletes in application code. Usually you leave the Camp stove in place: it was sold, so its order lines are business records. It stays hidden from the API, and each pass logs the warning again and counts it under `rows failed`.
+
+If the order lines can go too (on this test copy, for example), any caller allowed to delete from `order_items` can remove them:
+
+```graphql
+mutation {
+  l3: order_items(delete: { id: 3 })
+  l5: order_items(delete: { id: 5 })
+  l7: order_items(delete: { id: 7 })
+}
+```
+
+Every alias returns `1`. Restart the host (or wait for the next pass), and the sweep purges the Camp stove (`1 rows purged, 0 rows failed`). Only products 1 and 3 remain in `products`, session 2 remains in `sessions`, and `dbo.__history` now holds three erase markers: `products` id `4`, `products` id `2`, and `sessions` id `1`.
+
+## Other `ttl` patterns
+
+- **Soft-delete first, hard-purge later:** On a `carts` table of your own with `soft-delete` configured, `ttl` turns into a soft delete rather than a physical purge. It marks the row deleted and writes a normal `update` history entry without an erase marker:
+  ```json
+  "dbo.carts { ttl: 1d after created_at; soft-delete: deleted_at; history: enabled }"
+  ```
+  Add `soft-delete-hard-role` and `retain` on the same table to hard-purge those soft-deleted rows later.
+- **Hidden tables:** Setting `visibility: hidden` withholds a table from GraphQL, REST, and protocol adapters while retention still sweeps it, so server-only tables (sessions, tokens, or tables storing operation IDs) still expire:
+  ```json
+  "dbo.sessions { visibility: hidden; ttl: 30d after last_seen }"
+  ```
+
+## What a purge reaches
+
+Each row purge commits in its own transaction.
+
+**Reached in that transaction:**
+
+- The expired row in the table declaring `retain` or `ttl` is deleted.
+- On a physical purge, that row's built-in change-history entries become one erase marker, and stored values in any older undo records for a [`deferrable`](/BifrostQL/guides/deferred-effects/#rows-a-purge-erased) table are cleared.
+- In versions after NuGet `0.4.1326`, child rows the database removes through `ON DELETE CASCADE` also have their built-in change history and undo records erased in the same transaction (see [Rows removed by a cascade](#rows-removed-by-a-cascade)).
+
+**Not reached:**
+
+- Other tables without their own retention rule stay untouched unless a database `ON DELETE CASCADE` removes them, even when they hold the same information (for example, a `price_notes` table with a note about the Winter tent's prices).
+- Foreign-key children without `ON DELETE CASCADE` block the parent purge only when the database refuses the delete; `ON DELETE SET NULL` and `ON DELETE SET DEFAULT` let the parent go and keep the child row. When the database cascades a delete itself, the child table's own policies, soft delete, and change data capture (CDC) delete events don't run.
+- A custom history plugin's external store stays untouched unless its `EraseAsync` clears it; if an append-only plugin refuses, the transaction rolls back and the row stays.
+- Other feature stores keep their copies: CDC outbox and delivered events, pending approval changes, stored operation results, and uploaded files aren't cleared.
+- Infrastructure keeps backups, database transaction logs, read replicas, application logs, and exports.
+- Encryption keys stay untouched, because BifrostQL has no per-person key destruction.
+
+There is no command to erase a person immediately. Data leaves only after each table's window passes and a sweep runs; you can shorten the wait by updating anchor timestamps, shortening windows, restarting the host, or calling `PurgeEndpointsOnceAsync`, which still deletes only expired rows.
+
+## Right-to-erasure and the change-history trail
+
+An ordinary delete on a table that [records change history](/BifrostQL/guides/change-history/) logs a before-image and leaves earlier snapshots behind. When a physical purge removes a tracked row, BifrostQL deletes that entity's built-in history rows with direct SQL and inserts one erase marker in the same transaction. Because direct SQL never re-enters the mutation pipeline, erasing history never records an extra history entry for the erasure itself.
+
+- Background purges have no signed-in caller, so `actor` is `NULL`. The erase marker keeps `entity`, `entity_id` (the serialized primary key), and `changed_at`, and clears `before`, `after`, and `changed_columns`. If the primary key holds an email or other personal identifier, `entity_id` keeps it.
+- On tenant tables, the history `DELETE` also filters by the tenant scope column, leaving other tenants' trails intact.
+- If a [CDC outbox](/BifrostQL/guides/cdc-events/) is enabled on the table, the delete hook writes its delete event in that same transaction, so a rollback leaves no orphan history or outbox row; events already in the outbox or delivered aren't cleared.
+- On a [`deferrable`](/BifrostQL/guides/deferred-effects/#rows-a-purge-erased) table (one that keeps undo records so writes can be reversed), a physical purge clears stored row values from older undo records in the same transaction while keeping the primary key, and records no undo entry for the purge itself. See [Rows a purge erased](/BifrostQL/guides/deferred-effects/#rows-a-purge-erased) for how later undo or rejection handles erased rows, and run `bifrost undo-scrub` (which also covers cascaded rows in versions after NuGet `0.4.1326`) to clear undo records matching existing erase markers after an upgrade or backup restore. Because `undo-scrub` looks up erase markers in `__history`, it won't find rows whose custom history writer left none.
+
+### Immediate hard delete keeps history
+
+Passing `_hardDelete: true` runs as an ordinary delete, so it keeps prior history and writes no erase marker. Because `dbo.products` sets `soft-delete-hard-role: purge_admin`, **Petra** (who holds `purge_admin`) can insert a fresh product (`id: 5`) and hard-delete it:
+
+```graphql
+mutation { products(insert: { name: "Test lamp", price: 10 }) }
+```
+
+```graphql
+mutation { products(delete: { id: 5 }, _hardDelete: true) }
+```
+
+The insert returns `5` and the hard delete returns `1`. Row 5 is gone from `products`, while `dbo.__history` keeps the `insert` row and appends a `delete` row holding the product's name and price.
+
+In versions after NuGet `0.4.1326`, `_hardDelete` is refused on any table with `approval: enabled` (where deletes wait for human approval). For example, if `dbo.orders` has `approval: enabled` (this walkthrough leaves it off), it answers `ACCESS_DENIED` with `"Hard delete on 'dbo.orders' is not available: deletes of this table wait for approval, and an approved delete is a soft delete. Send the delete without '_hardDelete'."` and queues nothing, across plain mutations, `_batch`, `delta`, and mutation intents.
+
+### Rows removed by a cascade
+
+This section describes versions after NuGet `0.4.1326`.
+
+Rows that the database removes alongside a purged row through `ON DELETE CASCADE` are erased like the purged row itself, in the same transaction: a child table with change history gets its trail entries replaced by one `erase` marker per row, and a [`deferrable`](/BifrostQL/guides/deferred-effects/#rows-a-purge-erased) table's undo records lose their stored values. This works across any number of cascade levels, for self-referencing tables, for hidden tables, and even when the purged parent table keeps no history of its own. A custom `IHistoryWriter` receives one `EraseAsync` call per cascaded row.
+
+Before deleting the parent, the purge reads and locks the keys of those cascaded rows in batches; after the delete, it erases them one table at a time. It reads only tables on the path to a table with change history or undo records. Those locks stay held until the parent row's purge commits, so for a parent with very many children, set a shorter window on the child table so its rows purge in their own transactions first.
+
+#### Rights the server's login needs
+
+A purge that follows a cascade locks rows in the purged table and in every table on the way to one with change history or undo records. Locking needs more than `SELECT`, and the database itself needs no permission from the login to cascade, so a login that could purge before may lack the extra grant:
+
+```sql
+-- PostgreSQL: UPDATE on one column is enough, for example the key
+GRANT SELECT, UPDATE (id) ON parent, child TO bifrost_app;
+
+-- MySQL: SELECT with UPDATE or DELETE, one statement per table
+GRANT SELECT, UPDATE (id) ON shop.child TO 'bifrost_app'@'%';
+```
+
+On MySQL, the purged table needs nothing new because the purge already has `DELETE` on it. On every database, the login also needs write permissions wherever erased rows left values: `SELECT`, `INSERT`, and `DELETE` on the history table, and `SELECT` and `UPDATE` on `change_set_deltas`.
+
+Without those permissions, the purge of that row rolls back and the row and its children stay. The server logs a warning with the database's own error, `Retention Ttl purge could not delete a row of 'public.parent'; skipping it this pass.` (or `Retention Retain purge ...`), counts the row under `rows failed` in the pass summary, and tries again on the next pass.
+
+A purge that follows no cascade needs no new permissions: that covers any table without `ON DELETE CASCADE` children, or whose children at any depth have neither change history nor undo records.
+
+#### What is not reached
+
+If a cascading foreign key names a table or column outside the model (for example, a table in another MySQL database), model load logs one warning naming the purged table, the child table, and the key. The purge still runs, and rows behind that key aren't erased from history or the undo store.
+
+These cases are also out of reach, with no warning:
+
+- **Rows deleted by a trigger** aren't reported by the database, so BifrostQL can't erase them. Give that table its own `ttl` or `retain` rule, or use a foreign key with `ON DELETE CASCADE`.
+- **Rows hidden by database row-level security** from the server's login are still deleted by the cascade, while BifrostQL can't see them to erase their history or undo records.
+- **Rules on another endpoint or profile** aren't consulted, because the purge follows only the endpoint it runs under. Mark child tables `history` or `deferrable` on that endpoint too.
+- **Foreign keys hidden from the server's login** are invisible to BifrostQL on engines that only list tables the login can access. Let the login see every table that references a purged table.
+- **Copies elsewhere**, such as CDC events already written, logs, and backups, stay untouched.
+
+## Tenant isolation and callerless rules
+
+Background purges are callerless, meaning they run without a signed-in user or JWT claims.
+
+On a [tenant-filtered](/BifrostQL/guides/org-model/) table, the engine runs one `SELECT DISTINCT` for non-null tenant values (never row data), then sweeps each tenant under a per-tenant system context for both the key read and every delete. Rows with a `NULL` tenant column are never enumerated and never purged.
+
+Caller-dependent rules aren't rejected at model load unless noted below, so watch the logs during sweeps:
+
+- **`auto-filter`:** The expired-key read fails without the claim, increments `SweepsFailed`, and purges nothing.
+- **`policy-actions` without open `delete`:** Omitting `delete` or restricting it to a role (such as `delete[manager]`) refuses every delete, increments `RowsFailed`, and purges nothing.
+
+In versions after NuGet `0.4.1326`, tables with `approval: enabled` follow three rules:
+
+- Combining `retain` with `approval: enabled` fails model load, so remove one of the two.
+- A `ttl` purge queues each expired row for approval once (requester `anonymous`), skips that row on later passes while it stays pending, and re-queues it after a rejection.
+- Approving a pending `ttl` purge re-checks the retention rule at approval time. Without `soft-delete`, it deletes the row and erases built-in history and `deferrable` undo records like an unattended purge. With `soft-delete`, approval is a soft delete: it marks the row deleted and records a normal `update` in history, erasing nothing. If the row is no longer eligible, approval answers `CONFLICT` and leaves the change pending so you can reject it. A host that creates `ApprovalDecisionService` directly must set its `Reader` property to approve purges; without it, approval is refused, the row and pending change stay, and the log names the property.
+
+## Schedule, batching, and multiple hosts
+
+`AddBifrostQL` and `AddBifrostEndpoints` register a detached background service (`DetachedLoopHostedService`), so a slow first pass never delays startup. It waits `pollInterval` between passes, retries failed passes after the interval without crashing the host, and stops on shutdown. See [Purge loop defaults](#purge-loop-defaults) for default limits.
+
+When no endpoint declares `retain` or `ttl`, the loop sleeps without querying the database and picks up rules added by a later schema or metadata reload.
+
+### Bounded, resumable passes
+
+For each `(table, tenant, mode)`, a pass reads expired keys in primary-key order in `batchSize` chunks and commits each delete in its own transaction. Each chunk resumes after the previous last key until fewer than `batchSize` rows return or `maxRowsPerPass` rows are visited, so a mid-pass crash leaves committed deletes intact for the next pass.
+
+Because reads and deletes use separate transactions, every delete re-checks that the anchor column still holds the observed expired value. Refreshed sessions or restored rows match zero rows and stay untouched.
+
+A refused row (foreign key, trigger, or missing cascade permission) is logged, counted in `RowsFailed`, skipped so the rest of the pass continues, and retried next pass. Refused rows count toward `maxRowsPerPass`. Up to NuGet `0.4.1326`, each pass restarts at the lowest key, so that many failing low-key rows block rows behind them until those are cleared. In versions after NuGet `0.4.1326`, a pass that stops at `maxRowsPerPass` continues after its last row on the next pass, and starts at the lowest key again once it reaches the end or on a host restart. Refused rows no longer keep rows behind them from being purged; watch `rows failed` in the pass summary. For parent-child tables, give children a shorter window or use database `ON DELETE CASCADE`. A failed tenant lookup or key read logs an error, increments `SweepsFailed`, and skips that `(table, tenant)`.
+
+### Multiple application instances
+
+`RetentionPurgeEngine` uses no distributed lock, so every host instance runs its own loop. Two instances can read overlapping batches, yet each delete matches on primary key and the observed anchor value inside its own transaction. If another instance already purged or modified a row, the second delete matches zero rows and skips history erasure and CDC events. Lock errors are logged, counted in `RowsFailed`, and retried next pass.
+
+<details>
+<summary>Customize poll interval and batch limits</summary>
+
+Register your own `RetentionPurgeEngine` singleton before calling `AddBifrostQL` (or `AddBifrostEndpoints`) to override `pollInterval`, `batchSize`, or `maxRowsPerPass`:
+
+```csharp
+using BifrostQL.Core.Modules.Retention;
+using BifrostQL.Core.Resolvers;
+using BifrostQL.Core.Schema;
+using GraphQL;
+
+builder.Services.AddSingleton(sp => new RetentionPurgeEngine(
+    sp.GetRequiredService<IQueryIntentExecutor>(),
+    sp.GetRequiredService<IMutationIntentExecutor>(),
+    sp.GetRequiredService<PathCache<Inputs>>(),
+    logger: sp.GetService<ILogger<RetentionPurgeEngine>>(),
+    pollInterval: TimeSpan.FromMinutes(15),
+    batchSize: 200,
+    maxRowsPerPass: 25_000));
+
+builder.Services.AddBifrostQL(o => { /* ... */ });
+```
+
+Values of zero or less fall back to the defaults in [Purge loop defaults](#purge-loop-defaults).
+
+</details>
+
+<details>
+<summary>Several endpoints over one database</summary>
+
+Each pass groups tables across registered endpoints by reported database, schema, and table name. It sweeps each physical table at most once and leaves every endpoint's visibility and API permissions unchanged:
+
+- Endpoints declaring neither `retain` nor `ttl` for a table have no opinion.
+- Every declaring endpoint must agree on windows, anchors, tenant column, soft-delete column, and hard-delete role; the engine sweeps through the first declaring endpoint in path order.
+- If declaring endpoints disagree or any endpoint's config for the table is invalid, the engine skips the table and logs an error every pass until they agree (neither window wins).
+- Different host spellings (`localhost` versus `127.0.0.1`) count as separate databases, sweeping shared tables once per spelling.
+
+</details>
+
+## Fail-closed behavior
+
+Failures stay local to their boundary and err toward keeping rows rather than risking an unscoped delete. Because quiet failures leave expired personal data behind, watch your failure counts.
+
+- **Invalid config at model load** stops that endpoint: the host process stays up, requests to that endpoint fail, and nothing is purged on it while the loop retries after the interval. If a bad per-table config or endpoint disagreement reaches a sweep, the engine skips that table and increments `TablesSkipped`.
+- **Single-row failures** roll back and skip only that row (`RowsFailed`), while every other expired row in the pass still commits in its own transaction.
+- **Anchor checks** evaluate the soft-delete column for `retain`, so live rows holding `NULL` never match while any non-null timestamp is judged by its value.
+- **Scoped-away deletes** for an out-of-tenant key or refreshed row match zero rows, count as zero purged, and write no erase marker or CDC event.
+
+## Monitoring
+
+The purge loop doesn't export Prometheus metrics. Watch the `BifrostQL.Core.Modules.Retention.RetentionPurgeEngine` log category for nonzero `rows failed`, `sweeps failed`, or `tables skipped` counts (structured fields `RowsFailed`, `SweepsFailed`, and `TablesSkipped`), and watch `DetachedLoopHostedService` for fatal loop errors.
+
+BifrostQL's own failure message names only the table and mode, never the primary key, though the attached database exception text can still name a constraint, table, or value.
+
+## Reference
+
+### Metadata keys and validation
+
+See [Metadata Key Reference](/BifrostQL/reference/metadata-keys/#retention) and [Soft delete keys](/BifrostQL/reference/metadata-keys/#soft-delete) for the full allow-lists.
+
+| Key | Syntax | Default | Behavior |
+|-----|--------|---------|----------|
+| `retain` | `<n>d` or `<n>h` | off | BifrostQL hard-purges soft-deleted rows past the window on the soft-delete column; `retain` rejects `after` and requires `soft-delete` and `soft-delete-hard-role`. |
+| `ttl` | `<n>d` or `<n>h` `after <column>` | off | BifrostQL deletes live rows past `<column>` (`after` is case-insensitive); it soft-deletes when `soft-delete` is set, and otherwise hard-deletes. |
+| `soft-delete` | Nullable timestamp column | hard delete | BifrostQL marks rows deleted instead of removing them; the column must exist and be nullable, and `retain` requires it. |
+| `soft-delete-hard-role` | Role name | off | BifrostQL enables hard delete for callers in this role, and `retain` requires it. |
+
+Both `retain` and `ttl` fail model load ([Fail-closed behavior](#fail-closed-behavior)) if the table lacks a primary key, sets `operation-id: required`, names a missing or non-timestamp anchor column, or gives a non-positive, overflowing, or unknown duration (only `d` and `h` work). In versions after NuGet `0.4.1326`, combining `retain` with `approval: enabled` also fails model load.
+
+Accepted anchor types (case-insensitive): `datetime`, `datetime2`, `smalldatetime`, `datetimeoffset`, `date`, `timestamp`, `timestamptz`, `timestamp with time zone`, and `timestamp without time zone`. `time` is rejected, and BifrostQL rejects `timestamp` on SQL Server because SQL Server treats it as a `rowversion` counter rather than a point in time.
+
+<details>
+<summary>Exact model-load error messages</summary>
+
+- **`retain` without `soft-delete-hard-role`:** `dbo.customers [retain]: '30d' - requires 'soft-delete-hard-role': retain hard-deletes soft-deleted rows, and hard delete is refused on a table that names no hard-delete role, so nothing would ever be purged`
+- **`retain` without `soft-delete`:** `'retain' on 'dbo.coupons' requires a 'soft-delete' column`
+- **`retain` with `after`:** `'retain' on 'dbo.customers' must be a bare duration (e.g. '90d', '12h')`
+- **`ttl` without `after <column>`:** `'ttl' on 'dbo.coupons' must be '<duration> after <column>' (e.g. '30d after created_at')`
+- **Bad duration or unit:** `has an invalid duration '0d': the magnitude must be a positive integer. Use a positive integer followed by 'd' (days) or 'h' (hours), e.g. '90d' or '12h'.` / `'w' is not a recognized unit.`
+- **SQL Server `timestamp`:** `which on this database is a row-version counter, not a point in time`
+- **No primary key:** `a retention purge deletes rows by primary key, and this table has none`
+
+</details>
+
+### Purge loop defaults
+
+| Setting | Default value |
+|---------|---------------|
+| Poll interval (`pollInterval`) | 1 hour |
+| Rows per expired-key read (`batchSize`) | 100 |
+| Rows per `(table, tenant, mode)` per pass (`maxRowsPerPass`) | 10,000 |
+
+### `RetentionPurgeOutcome` properties
+
+| Property | Meaning |
+|----------|---------|
+| `TablesSwept` | Count of physical tables swept during the pass. |
+| `RowsPurged` | Count of rows deleted on a live pass (zero-row deletes excluded), or candidates reported on a dry-run. |
+| `TablesSkipped` | Count of physical tables skipped fail-closed for invalid config or endpoint disagreement. |
+| `RowsFailed` | Count of rows whose delete failed or was refused (foreign key, trigger, policy, or missing permission); retried next pass. |
+| `SweepsFailed` | Count of `(table, tenant)` sweeps whose tenant lookup or expired-key read failed. |
+| `Candidates` | List of `RetentionCandidate` (`Table`, `Mode`, `Tenant`, `PrimaryKey`), populated only when `dryRun: true`. |
+
+### Log messages
+
+<details>
+<summary>All RetentionPurgeEngine log messages</summary>
+
+- **Warning** (`RowsFailed`): `Retention {Mode} purge could not delete a row of '{Schema}.{Table}'; skipping it this pass.`
+- **Error** (`SweepsFailed`): `Retention purge could not enumerate the tenants of '{Schema}.{Table}'; skipping it this pass.`
+- **Error** (`SweepsFailed`): `Retention purge of '{Schema}.{Table}' failed for one tenant; continuing with the rest.`
+- **Warning** (`TablesSkipped`): `Retention config for '{Schema}.{Table}' on endpoint '{Endpoint}' is invalid; skipping it this pass.`
+- **Error** (`TablesSkipped`): `Endpoints '{Endpoint}' and '{OtherEndpoint}' declare different retention for '{Schema}.{Table}'; skipping it until every endpoint that declares retention for the table declares the same purge.`
+- **Information** (**Warning** when `RowsFailed` or `SweepsFailed` > 0): `Retention purge pass finished: {TablesSwept} tables swept, {RowsPurged} rows purged, {TablesSkipped} tables skipped, {RowsFailed} rows failed, {SweepsFailed} sweeps failed.`
+- **Error**: `Retention purge pass failed; retrying after the interval.`
+- **Debug**: `Retention purge idle: no table declares 'retain' or 'ttl'.`
+
+</details>
+
+## Related
+
+- [Soft delete (Modules Guide)](/BifrostQL/guides/modules/#soft-delete): configure soft-delete columns and hard-delete roles.
+- [Recording Change History](/BifrostQL/guides/change-history/): set up `__history` and query entity trails.
+- [Deferred Effects (Rows a purge erased)](/BifrostQL/guides/deferred-effects/#rows-a-purge-erased): see how undo and rejection handle erased rows and `bifrost undo-scrub`.
+- [Emitting Change Events (CDC)](/BifrostQL/guides/cdc-events/): deliver delete events from the in-transaction outbox.
+- [Multi-Tenant Org Model](/BifrostQL/guides/org-model/): scope tables and retention sweeps by tenant column.
+- [Metadata Key Reference: Retention](/BifrostQL/reference/metadata-keys/#retention): check the full retention and soft-delete allow-lists.

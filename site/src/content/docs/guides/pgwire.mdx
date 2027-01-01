@@ -3,9 +3,13 @@ title: "Read-Only PostgreSQL Wire Protocol (pgwire)"
 description: "Serve BifrostQL tables over a read-only PostgreSQL port for psql, libpq, Npgsql, and hand-written Grafana SQL panels with per-login tenant rules."
 ---
 
+import DemoVideo from '../../../components/DemoVideo.astro';
+
 BifrostQL's pgwire [protocol adapter](/BifrostQL/concepts/protocol-adapters/) puts a read-only PostgreSQL port in front of the SQL database you already have. Mia runs a shop's `west` region and Leo runs `east`, and both want live order numbers in Grafana. Grafana speaks PostgreSQL, the shop runs on SQL Server, and repeating a region filter in every panel is easy to miss. The port enforces tenant rules, soft-delete rules (so deleted rows don't show up), and read policies that control which tables and columns a login may read.
 
 The port accepts one `SELECT` at a time, with no writes, `GROUP BY`, or SQL functions over table rows; standalone `version()` and `current_schema()` are answered. Put grouping and totals in a SQL view in your database, then query that view from `psql` or Grafana. Use [GraphQL](/BifrostQL/guides/queries/) for writes, nested reads, or dynamic aggregates, or [RESP](/BifrostQL/guides/resp/) for key-addressed row reads.
+
+<DemoVideo scene="grafana-postgres" title="One config behind every panel" description="Connect Grafana over Postgres to BifrostQL in front of SQL Server so one region setting corrects Mia's unfiltered panel from $852 to $409.50, shows Leo $442.50, and updates only Mia after a $90 west order." />
 
 ## Set up the shop endpoint
 
@@ -25,12 +29,12 @@ UPDATE dbo.orders SET placed_at = '2026-12-15 16:20:00', total = 64.50  WHERE id
 UPDATE dbo.orders SET placed_at = '2026-12-22 10:30:00', total = 378.00 WHERE id = 5;
 GO
 CREATE VIEW dbo.sales_by_status AS
-SELECT region, status, COUNT(*) AS order_count, SUM(total) AS total
+SELECT region, status, COUNT(*) AS orders, SUM(total) AS sales
 FROM dbo.orders
 GROUP BY region, status;
 GO
 CREATE VIEW dbo.sales_by_day AS
-SELECT region, CAST(placed_at AS DATE) AS sale_date, COUNT(*) AS order_count, SUM(total) AS total
+SELECT region, CAST(placed_at AS DATE) AS sale_date, COUNT(*) AS orders, SUM(total) AS sales
 FROM dbo.orders
 GROUP BY region, CAST(placed_at AS DATE);
 ```
@@ -224,7 +228,7 @@ Add a PostgreSQL data source in Grafana (host, port `5432`, database `bifrost`, 
 Grafana's visual query builder and macros like `$__time` and `$__timeGroup` fail because they send unsupported queries, so panels need hand-written `SELECT` queries in **Code** mode. In a panel on Mia's `west` data source, switch to **Code** mode and run:
 
 ```sql
-SELECT sale_date, total
+SELECT sale_date, sales
 FROM sales_by_day
 ORDER BY sale_date;
 ```

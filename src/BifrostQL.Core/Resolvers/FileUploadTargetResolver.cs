@@ -87,7 +87,7 @@ namespace BifrostQL.Core.Resolvers
                     throw Refused();
                 PolicyMutationTransformer.Refuse(
                     table, bifrost.Model.TypeMapper, creating ? MutationType.Insert : MutationType.Update, new(),
-                    bifrost.UserContext)?.ThrowIfDenied();
+                    bifrost.UserContext, mutationState: null)?.ThrowIfDenied();
                 await TenantMutationTransformer.CallerScopeAsync(table, new MutationTransformContext
                 {
                     Model = bifrost.Model,

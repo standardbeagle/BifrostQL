@@ -74,22 +74,26 @@ public static class DeferredErasedRows
     }
 
     /// <summary>
-    /// Clears every delta of the row that <paramref name="key"/> names, on the transaction that erases it. The
-    /// row's deltas are all committed by then: whoever wrote one held the row until its own commit.
+    /// Clears every delta of the rows of <paramref name="table"/> that <paramref name="keys"/> name, in one read of
+    /// the store, on the transaction that erases them. The rows' deltas are all committed by then: whoever wrote one
+    /// held its row until its own commit.
     /// </summary>
-    internal static async Task ClearRowAsync(
-        MutationObserverContext context, IReadOnlyDictionary<string, object?> key)
+    internal static async Task ClearRowsAsync(
+        MutationObserverContext context, IDbTable table, IEnumerable<IReadOnlyDictionary<string, object?>> keys)
     {
         var deltaTable = RequireDeltaTable(context.Model!);
-        var tableName = $"{context.Table.TableSchema}.{context.Table.DbName}";
-        RowKey KeyOf(string json) => RowKey.Of(context.Model!, context.Table, tableName, json);
-        var erased = KeyOf(JsonSerializer.Serialize(key));
+        var tableName = $"{table.TableSchema}.{table.DbName}";
+        RowKey KeyOf(string json) => RowKey.Of(context.Model!, table, tableName, json);
+        var erased = keys.Select(key => KeyOf(JsonSerializer.Serialize(key))).ToList();
+        var exact = erased.Select(key => key.Exact).ToHashSet(StringComparer.Ordinal);
+        var folded = erased.Select(key => key.Folded).ToHashSet(StringComparer.Ordinal);
         var ids = new List<long>();
         foreach (var delta in await LoadDeltasAsync(
                      context.Connection!, context.Transaction, context.Dialect!, deltaTable, tableName, stored => stored.Pk, context.CancellationToken))
         {
             var named = KeyOf(delta.Row);
-            if (named.Exact == erased.Exact || (named.Folded == erased.Folded && await StoredKeyAsync(delta.Id) == erased.Exact))
+            if (exact.Contains(named.Exact)
+                || (folded.Contains(named.Folded) && await StoredKeyAsync(delta.Id) is { } stored && exact.Contains(stored)))
                 ids.Add(delta.Id);
         }
         await ClearAsync(context.Connection!, context.Transaction, context.Dialect!, deltaTable, ids, context.CancellationToken);

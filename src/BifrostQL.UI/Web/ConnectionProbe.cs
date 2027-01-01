@@ -61,12 +61,16 @@ namespace BifrostQL.UI.Web
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 // SqlClient's own words for this are a "pre-login handshake ... error: 35".
-                if (target.Connection.Provider == BifrostDbProvider.SqlServer && VaultEndpoints.IsCertificateValidationFailure(ex))
+                if (IsCertificateRefused(target.Connection.Provider, ex))
                     return CertificateRefused;
                 var message = SecretScrubber.Scrub(ex.Message);
                 return string.IsNullOrWhiteSpace(message) ? "the database refused the connection." : message;
             }
         }
+
+        /// <summary>Whether SQL Server was refused because its certificate failed validation.</summary>
+        internal static bool IsCertificateRefused(BifrostDbProvider provider, Exception ex)
+            => provider == BifrostDbProvider.SqlServer && VaultEndpoints.IsCertificateValidationFailure(ex);
 
         private static async Task<string?> DialAsync(string host, int port, TimeSpan timeout, CancellationToken ct)
         {

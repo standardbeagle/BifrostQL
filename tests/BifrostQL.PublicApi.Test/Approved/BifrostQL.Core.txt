@@ -5044,6 +5044,7 @@ namespace BifrostQL.Core.Resolvers
     public static class RawSqlExecutor
     {
         public static System.Threading.Tasks.Task<BifrostQL.Core.Resolvers.RawSqlResult> ExecuteAsync(BifrostQL.Core.Model.IDbConnFactory connFactory, string sql, System.Collections.Generic.IReadOnlyDictionary<string, object?>? parameters, int timeoutSeconds, int maxRows, System.Threading.CancellationToken ct = default, Microsoft.Extensions.Logging.ILogger? logger = null) { }
+        public static System.Threading.Tasks.Task<BifrostQL.Core.Resolvers.RawSqlResult> ExecuteOnConnectionAsync(System.Data.Common.DbConnection connection, BifrostQL.Core.QueryModel.ISqlDialect dialect, string sql, System.Collections.Generic.IReadOnlyDictionary<string, object?>? parameters, int timeoutSeconds, int maxRows, bool cancelAtCap, System.Threading.CancellationToken ct) { }
         public static System.Threading.Tasks.Task<BifrostQL.Core.Resolvers.RawSqlResult> ExecuteReadOnlyAsync(BifrostQL.Core.Model.IDbConnFactory connFactory, string sql, System.Collections.Generic.IReadOnlyDictionary<string, object?>? parameters, int timeoutSeconds, int maxRows, System.Threading.CancellationToken ct, Microsoft.Extensions.Logging.ILogger? logger = null) { }
     }
     public enum RawSqlLexicon

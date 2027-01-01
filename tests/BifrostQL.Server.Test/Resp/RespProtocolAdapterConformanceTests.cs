@@ -197,9 +197,8 @@ namespace BifrostQL.Server.Test.Resp
                 .AddSingleton(Host.Services.GetRequiredService<IMutationIntentExecutor>())
                 .AddSingleton(Host.Services.GetRequiredService<IBifrostAuthContextFactory>())
                 .AddSingleton(options)
-                // SCAN cursors are MAC'd; the key is a singleton of the front door, so a host that
-                // serves SCAN must register one (there is no unsigned fallback).
-                .AddSingleton(RespScanCursorKey.Resolve(options, NullLogger.Instance))
+                // SCAN needs the front door's cursor lifetime.
+                .AddSingleton(new RespScanCursorPolicy(options.ScanCursorTtl))
                 .BuildServiceProvider();
             return RespFixture.StartAsync(store, handlerServices, options, RespDataHandlers.All());
         }
@@ -381,10 +380,10 @@ namespace BifrostQL.Server.Test.Resp
 
         // ---- (g) continuation-token integrity --------------------------------
         //
-        // RespScanCursor MACs every SCAN cursor against a binding re-derived from the LIVE
-        // request (table, MATCH pattern, identity fingerprint); the wire refusal for any invalid
-        // cursor is the single "ERR invalid cursor" line from the SCAN command handler, so all
-        // six tampers surface byte-identically.
+        // RespScanCursors keeps each connection's SCAN positions and matches a continuation against a
+        // binding derived from the LIVE request (table, MATCH pattern, identity fingerprint); the wire
+        // refusal for any unusable cursor is the single "ERR invalid cursor" line from the SCAN command
+        // handler, so all six tampers surface byte-identically.
 
         // ---- kit fact (b): admission before the TLS handshake ----------------
         //
@@ -448,46 +447,36 @@ namespace BifrostQL.Server.Test.Resp
 
         protected override Task<ContinuationReplayOutcome> ReplayContinuationAsync(ContinuationTamper tamper)
         {
-            var secret = new byte[32];
-            for (var i = 0; i < secret.Length; i++) secret[i] = (byte)(i + 1);
-            var wrongSecret = new byte[32]; // a key the server does not hold
             var now = new DateTimeOffset(2026, 9, 5, 0, 0, 0, TimeSpan.Zero);
             var ttl = TimeSpan.FromHours(1);
             var binding = new RespScanBinding("main.orders", "orders:*", "fingerprint-user-a");
             var replayBinding = tamper switch
             {
                 // Cross-context target: documents.id is a single INTEGER key — the SAME arity as
-                // orders.id — so an arity check on the cursor payload cannot pass for the MAC.
+                // orders.id — so an arity check on the position cannot pass for the binding.
                 ContinuationTamper.CrossContext => new RespScanBinding("main.documents", "documents:*", "fingerprint-user-a"),
                 ContinuationTamper.CrossIdentity => binding with { IdentityFingerprint = "fingerprint-user-b" },
                 _ => binding,
             };
-            string Issue(byte[] key, DateTimeOffset at) =>
-                RespScanCursor.Issue(new[] { "1" }, at, binding, key);
+            var cursors = new RespScanCursors();
+            var issued = cursors.Issue(new[] { "1" }, binding, tamper == ContinuationTamper.Expired ? now - ttl - ttl : now);
             var token = tamper switch
             {
-                ContinuationTamper.Forged => Issue(wrongSecret, now),
-                ContinuationTamper.Tampered => TamperToken(Issue(secret, now)),
-                ContinuationTamper.Expired => Issue(secret, now - ttl - ttl),
+                // Forged: a number another connection was given.
+                ContinuationTamper.Forged => new RespScanCursors().Issue(new[] { "1" }, binding, now),
+                ContinuationTamper.Tampered => (long.Parse(issued, System.Globalization.CultureInfo.InvariantCulture) ^ 1)
+                    .ToString(System.Globalization.CultureInfo.InvariantCulture),
                 ContinuationTamper.Unparseable => "not-a-cursor-at-all",
-                _ => Issue(secret, now),
+                _ => issued,
             };
 
-            var accepted = RespScanCursor.TryValidate(token, replayBinding, secret, now, ttl, out var segments);
+            var accepted = cursors.TryResume(token, replayBinding, now, ttl, out var segments);
             return Task.FromResult(new ContinuationReplayOutcome
             {
                 Refused = !accepted,
                 WireText = accepted ? null : $"{RespProtocol.ErrPrefix}invalid cursor",
                 ResumedFromStart = accepted && segments is null,
             });
-        }
-
-        /// <summary>Flips one payload character (before the MAC separator), keeping valid base64url.</summary>
-        private static string TamperToken(string token)
-        {
-            var chars = token.ToCharArray();
-            chars[0] = chars[0] == 'A' ? 'B' : 'A';
-            return new string(chars);
         }
 
         /// <summary>Formats a mutation request's primary key as the RESP key <c>&lt;table&gt;:&lt;pk…&gt;</c>.</summary>

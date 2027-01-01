@@ -114,6 +114,14 @@ export function FormBuilderPane({
   const savedDef = activeId === null ? null : forms.find((f) => f.object.id === activeId)?.definition ?? null;
   const formDirty = def !== null && (savedDef === null || (def !== savedDef && JSON.stringify(def) !== JSON.stringify(savedDef)));
   useReportUnsavedWork("form builder design", formDirty);
+  // Values typed into the running form: the shell asks before leaving the editor.
+  const [entryDirty, setEntryDirty] = useState(false);
+  useReportUnsavedWork("record form entry", entryDirty);
+  // A transport or profile switch leaves no fetcher for a render. A form with
+  // unsaved values stays on the last one until the new one arrives.
+  const [lastFetcher, setLastFetcher] = useState(fetcher);
+  if (fetcher && fetcher !== lastFetcher) setLastFetcher(fetcher);
+  const runnerFetcher = fetcher ?? (entryDirty ? lastFetcher : undefined);
 
   const available = isBuilderBridgeAvailable();
 
@@ -232,7 +240,7 @@ export function FormBuilderPane({
   // While the runner covers the builder, the builder is inert: it stayed in the
   // accessibility tree and the tab order behind the overlay, so a screen
   // reader read both forms and Tab walked into hidden controls (UI-041).
-  const behindRunner = runningDef && fetcher ? { inert: true, "aria-hidden": true } : {};
+  const behindRunner = runningDef && runnerFetcher ? { inert: true, "aria-hidden": true } : {};
   return (
     <div style={styles.root}>
       {dialogs}
@@ -299,13 +307,14 @@ export function FormBuilderPane({
       )}
       </div>
 
-      {runningDef && fetcher && (
+      {runningDef && runnerFetcher && (
         <div style={styles.runnerOverlay}>
           <FormRunnerHost
-            fetcher={fetcher}
+            fetcher={runnerFetcher}
             definition={parseFormDefinition(runningDef) ?? runningDef}
             fieldMetadata={runningMetadata}
             onClose={() => setRunningDef(null)}
+            onUnsavedChange={setEntryDirty}
           />
         </div>
       )}

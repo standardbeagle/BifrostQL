@@ -484,6 +484,7 @@ namespace BifrostQL.Core.Model
             public const string Label = "label";
             public const string ReadOnly = "readonly";
             public const string Visibility = "visibility";
+            public const string Visible = "visible";
         }
         public static class Validation
         {
@@ -634,6 +635,7 @@ namespace BifrostQL.Core.Resolvers
         public System.Collections.Generic.IReadOnlyList<object>? ErrorPath { get; init; }
         public System.Collections.Generic.IDictionary<string, object?>? Extensions { get; set; }
         public bool IsDeclaredRefusal { get; init; }
+        public bool IsValueRefusal { get; init; }
         public System.Collections.Generic.IReadOnlyList<string>? SuggestedActions { get; init; }
         public static BifrostQL.Core.Resolvers.BifrostExecutionError ConnectionFailed(string details, System.Exception? inner = null) { }
         public static BifrostQL.Core.Resolvers.BifrostExecutionError FromDatabaseException(System.Exception ex) { }
@@ -644,6 +646,7 @@ namespace BifrostQL.Core.Resolvers
         public static bool IsPermissionDenied(System.Exception? ex) { }
         public static bool IsStatementTimeout(System.Exception? ex) { }
         public static bool IsUniqueViolation(System.Exception? ex) { }
+        public static bool IsUnstorableValue(System.Exception? ex) { }
         public static BifrostQL.Core.Resolvers.BifrostExecutionError QueryError(string details, string? queryPath = null) { }
         public static BifrostQL.Core.Resolvers.BifrostExecutionError SchemaError(string details, string? tableName = null) { }
     }

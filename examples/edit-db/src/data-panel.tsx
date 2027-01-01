@@ -216,6 +216,7 @@ export function DataPanel() {
             stackingEnabled={stackingEnabled}
             onToggleStacking={handleToggleStacking}
             goToRecord
+            routeGrid
         />
     );
 

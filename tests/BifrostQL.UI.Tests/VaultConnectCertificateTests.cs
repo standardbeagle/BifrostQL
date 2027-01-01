@@ -55,4 +55,29 @@ public sealed class VaultConnectCertificateTests
             directory.Delete(recursive: true);
         }
     }
+
+    [Fact]
+    public async Task Listing_databases_names_an_untrusted_certificate_too()
+    {
+        Assert.SkipUnless(TestDatabases.IsConfigured(TestEngine.SqlServer), TestDatabases.NotConfiguredReason(TestEngine.SqlServer));
+        DbConnFactoryResolver.Register(BifrostDbProvider.SqlServer, cs => new SqlServerDbConnFactory(cs));
+        var strict = new SqlConnectionStringBuilder(Environment.GetEnvironmentVariable("BIFROST_TEST_SQLSERVER"))
+        {
+            TrustServerCertificate = false,
+            Encrypt = SqlConnectionEncryptOption.Mandatory,
+        };
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        await using var app = builder.Build();
+        app.MapConnectionEndpoints(new ConnectionState());
+        await app.StartAsync();
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+
+        using var content = new StringContent(JsonSerializer.Serialize(new { connectionString = strict.ConnectionString, provider = "sqlserver" }), Encoding.UTF8, "application/json");
+        var response = await client.PostAsync("/api/databases", content);
+        var error = JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement.GetProperty("error").GetString();
+
+        error.Should().Contain("certificate was not trusted").And.Contain("Trust Server Certificate")
+            .And.NotContain("pre-login handshake");
+    }
 }

@@ -91,6 +91,13 @@ tier "ui-hook-models" {
   reports "junit"
 }
 
+// The limits on failed LDAP binds, driven through the bind code.
+tier "ldap-bind-limit-model" {
+  named-only
+  run "bash" "tests/statewalk/ldap-bind-limit.sh"
+  reports "none"
+}
+
 // A soft-deleting table's row, live, deleted and purged, driven through BifrostQL's GraphQL on SQLite.
 tier "soft-delete-model" {
   named-only

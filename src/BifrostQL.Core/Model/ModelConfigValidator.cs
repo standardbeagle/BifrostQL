@@ -187,6 +187,7 @@ namespace BifrostQL.Core.Model
                     ValidateColumnRules(table, column, columnRef, errors);
                     ValidateDescription(columnRef, () => MetadataDescriptions.Of(column), errors);
                 }
+                ValidateBlindIndexesAreSeparate(table, errors);
             }
 
             // A hidden table is withheld from every surface, but the retention purge still sweeps
@@ -893,6 +894,15 @@ namespace BifrostQL.Core.Model
                     $"requires '{MetadataKeys.SoftDelete.HardDeleteRole}': retain hard-deletes soft-deleted rows, and " +
                     "hard delete is refused on a table that names no hard-delete role, so nothing would ever be purged"));
             }
+
+            // An approved delete is replayed as a plain one, which finds no live row to soft-delete.
+            bool requiresApproval;
+            try { requiresApproval = ApprovalConfig.FromTable(table).RequiresApproval; }
+            catch (InvalidOperationException) { return; } // Reported by the approval validation.
+            if (requiresApproval && config.PurgesSoftDeleted)
+                errors.Add(Problem(table, MetadataKeys.Retention.Retain, table.GetMetadataValue(MetadataKeys.Retention.Retain),
+                    $"cannot be combined with '{MetadataKeys.Approval.Marker}': an approved delete is a soft delete, and " +
+                    "the rows retain purges are already soft-deleted, so nothing would ever be purged"));
         }
 
         /// <summary>
@@ -2646,6 +2656,24 @@ namespace BifrostQL.Core.Model
                     "token, and the blind-index column is server-derived (excluded from mutation inputs), " +
                     "so the INSERT would fail at the database. Make the blind-index column nullable or the " +
                     "source column NOT NULL."));
+        }
+
+        /// <summary>
+        /// A <c>blind-index</c> column holds the token of one encrypted column. Two sources
+        /// naming the same one would overwrite each other's token on every write.
+        /// </summary>
+        private static void ValidateBlindIndexesAreSeparate(IDbTable table, List<string> errors)
+        {
+            var shared = table.Columns
+                .Where(Modules.Crypto.EncryptOnWriteMutationTransformer.IsEncrypted)
+                .Select(c => (c.ColumnName, Index: c.GetMetadataValue(MetadataKeys.Crypto.BlindIndex)?.Trim()))
+                .Where(c => !string.IsNullOrEmpty(c.Index))
+                .GroupBy(c => c.Index!, StringComparer.OrdinalIgnoreCase)
+                .Where(g => g.Count() > 1);
+            foreach (var group in shared)
+                errors.Add(Problem(table, MetadataKeys.Crypto.BlindIndex, group.Key,
+                    $"columns {string.Join(", ", group.Select(c => $"'{c.ColumnName}'"))} name the same blind-index column; " +
+                    "it holds the token of one encrypted column, so give each its own"));
         }
 
         /// <summary>

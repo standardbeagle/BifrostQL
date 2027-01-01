@@ -1,4 +1,5 @@
 import { useState, useCallback, useEffect, useMemo, useRef } from 'react';
+import { PathProvider } from '@standardbeagle/virtual-router';
 import Editor, { serializeColumnFilters, type SavedObject, type SaveFileRequest, type TableAction, type Table as EditDbTable } from '@standardbeagle/edit-db';
 import '@standardbeagle/edit-db/style.css';
 import {
@@ -67,9 +68,23 @@ function GridEditsReport({ dirty }: { dirty: boolean }) {
 }
 const GRID_EDITS_LABEL = 'staged grid edits';
 
-function initialEditorPath(): string {
+function addressPath(): string {
   const { pathname, search } = window.location;
   return `${pathname || '/'}${search}`;
+}
+
+/**
+ * Whether going from one editor route to another drops unsaved edits: the grid's
+ * staged cells last as long as its table, a record form as long as its route.
+ */
+function leavesEdits(from: string, to: string): boolean {
+  const [fromPath, toPath] = [from, to].map((path) => path.split(/[?#]/)[0]);
+  if (fromPath === toPath) return false;
+  return fromPath.split('/')[1] !== toPath.split('/')[1] || isRecordRoute(fromPath);
+}
+
+function isRecordRoute(path: string): boolean {
+  return /\/edit(\/|$)/.test(path.split(/[?#]/)[0]);
 }
 
 export default function App() {
@@ -218,22 +233,43 @@ export default function App() {
     setCurrentView('editor');
   }, []);
 
-  // Route the embedded editor is mounted at. edit-db does NOT own a
-  // history-backed router: its PathProvider keeps the route in a reducer seeded
-  // once from the `uiPath` prop, and reads neither window.location nor
-  // popstate. Changing the shell's URL therefore moved nothing — a node click
-  // from the diagram left the editor on its empty "Select a Table" start page.
-  // So the shell feeds the route in as a prop and remounts the editor to make
-  // PathProvider re-seed; the token is separate from `editorKey` so a profile
-  // or transport change still remounts independently.
+  // The editor's route. The shell is its host router: the editor joins the
+  // PathProvider around it, so a move inside it is one history entry
+  // (`handleEditorLocation`) and a move from outside (Back, Forward, a diagram
+  // node) is a new `editorPath`, which the editor follows without remounting.
+  // The token remounts it for a move that needs a fresh one.
   //
   // Seeded from the address bar, not '/': the window opens on whatever URL the
-  // user (or a link) asked for, and `onLocate` below keeps that URL on the
-  // editor's route, so a reload or a deep link to `/<table>` must land there
-  // rather than on the start page. The server falls back to index.html for
-  // every unknown path, so any route reaches this.
-  const [editorPath, setEditorPath] = useState(initialEditorPath);
+  // user (or a link) asked for, so a reload or a deep link to `/<table>` must
+  // land there rather than on the start page. The server falls back to
+  // index.html for every unknown path, so any route reaches this.
+  const [editorPath, setEditorPath] = useState(addressPath);
   const [editorRouteToken, setEditorRouteToken] = useState(0);
+  const handleEditorLocation = useCallback((location: string) => {
+    window.history.pushState(null, '', location);
+    setEditorPath(location);
+  }, []);
+
+  useEffect(() => {
+    const onPopState = () => {
+      const to = addressPath();
+      if (to === editorPath) return;
+      const follow = () => {
+        setEditorPane('graphql');
+        setEditorPath(to);
+      };
+      if (!gridEditsDirtyRef.current || !leavesEdits(editorPath, to)) { follow(); return; }
+      const label = isRecordRoute(editorPath) ? 'the open record form' : GRID_EDITS_LABEL;
+      void confirm({ title: 'Discard unsaved work?', description: describeUnsavedWork([label]), confirmLabel: 'Discard and leave', destructive: true })
+        .then((discard) => {
+          if (discard) follow();
+          // The browser has already moved: put the address back.
+          else window.history.pushState(null, '', editorPath);
+        });
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, [editorPath, confirm]);
 
   // The editor reads the schema once per mount. After a schema reload (DDL in
   // the SQL pane, the Metadata pane's reload) it would keep showing the old
@@ -251,8 +287,7 @@ export default function App() {
       ? `?cf=${encodeURIComponent(serializeColumnFilters(filters.map((f) => ({ id: f.column, value: { operator: f.operator, value: f.value } }))))}`
       : '';
     const path = `/${encodeURIComponent(tableName)}${cf}`;
-    // Keep the address bar honest for the user; the editor is moved by the prop
-    // below, not by this URL.
+    // Keep the address bar honest for the user; the editor follows editorPath.
     window.history.pushState(null, '', path);
     setEditorPath(path);
     // Bump unconditionally: re-opening the same table must re-seed the route
@@ -760,28 +795,22 @@ export default function App() {
         // its once-per-mount schema query off the superseded endpoint — and
         // off the old, now-closed transport ("BinaryTransport is closed").
         return editorFetcher && profilesResolved ? (
-          <Editor
-            key={`${editorKey}-${transportMode}-${editorRouteToken}`}
-            uiPath={editorPath}
-            fetcher={editorFetcher}
-            showStats
-            tableActions={editorTableActions}
-            saveFile={editorSaveFile}
-            onUnsavedChange={handleEditorUnsavedChange}
-            // "Copy as SQL INSERT" quotes for the engine this connection talks to.
-            sqlDialect={connectionInfo?.provider}
-            // The shell's SkipToContent is the page's first Tab stop; the
-            // editor's own link would be a second one behind the header.
-            skipLink={false}
-            onLocate={(location) => {
-              window.history.pushState(null, '', location);
-              // Every remount (a transport toggle, a profile switch, a route
-              // request) re-seeds the editor from editorPath: keep it on the
-              // route the user is on, or the remount reopens the window's
-              // first URL and onLocate writes that stale route back.
-              setEditorPath(location);
-            }}
-          />
+          <PathProvider externalPath={editorPath} onChange={handleEditorLocation}>
+            <Editor
+              key={`${editorKey}-${transportMode}-${editorRouteToken}`}
+              uiPath={editorPath}
+              fetcher={editorFetcher}
+              showStats
+              tableActions={editorTableActions}
+              saveFile={editorSaveFile}
+              onUnsavedChange={handleEditorUnsavedChange}
+              // "Copy as SQL INSERT" quotes for the engine this connection talks to.
+              sqlDialect={connectionInfo?.provider}
+              // The shell's SkipToContent is the page's first Tab stop; the
+              // editor's own link would be a second one behind the header.
+              skipLink={false}
+            />
+          </PathProvider>
         ) : connectingPlaceholder;
     }
   };

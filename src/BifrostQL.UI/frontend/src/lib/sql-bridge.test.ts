@@ -3,7 +3,7 @@
  *
  * Like native-bridge.test.ts, these install a fake `window.external` and
  * capture the single receiveMessage dispatch so each test can simulate the
- * host's `exec-sql` reply synchronously. The bridge modules are singletons,
+ * host's `exec-sql-script` reply synchronously. The bridge modules are singletons,
  * so each test re-imports via `vi.resetModules()` for clean isolation.
  */
 
@@ -65,54 +65,58 @@ describe("sql-bridge", () => {
     expect(isSqlBridgeAvailable()).toBe(true);
   });
 
-  it("execSql sends an exec-sql envelope and resolves the result", async () => {
+  it("execSqlScript sends one exec-sql-script envelope and resolves the result", async () => {
     const fake = installFakeExternal();
-    const { execSql } = await loadSqlBridge();
+    const { execSqlScript } = await loadSqlBridge();
 
-    const promise = execSql("SELECT 1", { maxRows: 50, timeout: 5 });
+    const promise = execSqlScript(["BEGIN", "SELECT 1"], { maxRows: 50, timeout: 5 });
 
     const sent = lastSent(fake);
-    expect(sent.kind).toBe("exec-sql");
-    expect(sent.payload).toMatchObject({ sql: "SELECT 1", maxRows: 50, timeout: 5 });
+    expect(sent.kind).toBe("exec-sql-script");
+    expect(sent.payload).toEqual({ statements: ["BEGIN", "SELECT 1"], maxRows: 50, timeout: 5 });
 
     const result = {
-      columns: [{ name: "id", type: "int" }],
-      rows: [[1]],
-      rowsAffected: 0,
-      truncated: false,
+      outcomes: [{ result: { columns: [{ name: "id", type: "int" }], rows: [[1]], rowsAffected: 0, truncated: false }, elapsedMs: 2 }],
+      transaction: "rolledBack",
     };
     fake.dispatch!(JSON.stringify({ id: sent.id, kind: "result", payload: result }));
 
     await expect(promise).resolves.toEqual(result);
   });
 
-  it("execSql forwards named parameters", async () => {
-    const fake = installFakeExternal();
-    const { execSql } = await loadSqlBridge();
-
-    void execSql("SELECT * FROM t WHERE id = @id", { params: { id: 7 } });
-
-    const sent = lastSent(fake);
-    expect(sent.payload).toMatchObject({ params: { id: 7 } });
+  it("execSqlScript waits 60 seconds per statement", async () => {
+    installFakeExternal();
+    const { execSqlScript } = await loadSqlBridge();
+    vi.useFakeTimers();
+    try {
+      const settled = vi.fn();
+      execSqlScript(["SELECT 1", "SELECT 2"]).catch(settled);
+      await vi.advanceTimersByTimeAsync(119_000);
+      expect(settled).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(settled).toHaveBeenCalledWith(expect.objectContaining({ kind: "timeout" }));
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
-  it("execSql rejects with a BridgeError on host error", async () => {
+  it("execSqlScript rejects with a BridgeError on host error", async () => {
     const fake = installFakeExternal();
-    const { execSql } = await loadSqlBridge();
+    const { execSqlScript } = await loadSqlBridge();
     const { BridgeError } = await import("./native-bridge");
 
-    const promise = execSql("DROP TABLE bad");
+    const promise = execSqlScript(["SELECT 1"]);
     const sent = lastSent(fake);
     fake.dispatch!(
-      JSON.stringify({ id: sent.id, kind: "error", payload: { message: "no such table" } })
+      JSON.stringify({ id: sent.id, kind: "error", payload: { message: "no active connection" } })
     );
 
     await expect(promise).rejects.toBeInstanceOf(BridgeError);
-    await expect(promise).rejects.toThrow("no such table");
+    await expect(promise).rejects.toThrow("no active connection");
   });
 
-  it("execSql rejects when the bridge is unavailable", async () => {
-    const { execSql } = await loadSqlBridge();
-    await expect(execSql("SELECT 1")).rejects.toThrow(/not available/i);
+  it("execSqlScript rejects when the bridge is unavailable", async () => {
+    const { execSqlScript } = await loadSqlBridge();
+    await expect(execSqlScript(["SELECT 1"])).rejects.toThrow(/not available/i);
   });
 });

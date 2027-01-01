@@ -72,9 +72,22 @@ apply each breaking or behaviour-change step on the way.
 
 ## Unreleased
 
+- **A server-rendered insert form checks a key the user types.** `BifrostFormValidator` skipped every primary key, so a blank key, or text in a number key, passed validation on a table whose key the database doesn't generate, although `BifrostFormBuilder` marks that field required. A posted key is now checked like any other field; a key that isn't posted is still left to the database.
+- **A table shows rows written elsewhere in the desktop app.** A record saved in a form, or changed by a statement in
+  the SQL editor, was missing from the Data tab for up to five minutes. The table now reads its rows again. A page
+  that embeds the editor can ask for the same after its own writes with `notifyRowsChanged()`.
+
+- **Several SQL results no longer run into each other.** They shared the pane by shrinking: the "Stopped at the
+  error" line lay over the error, and a result of three rows showed one. The list of results scrolls instead.
+- **A pivot over too many columns says "more than 100 distinct values".** It gave 101 as the count, which is only
+  where the server stops counting.
+- **A Sankey chart in a narrow dashboard tile no longer runs backwards.** The chart kept 130 pixels free on each side, so in a tile narrower than that its width went below zero and the flow was drawn mirrored, with the target column on the left. The labels sit inside the bars, so the chart now uses the whole width. The flow diagrams in the Performance pane had the same fault.
+- **The record form asks before it drops what you typed.** Moving to another record, New, Go, Close and Delete, in
+  the form or a child form, showed the next thing and lost unsaved values without a word. They now ask first.
+
 - **Charts, slicers and pivot totals say when the server's row limit cut them.** With `max-query-rows` at 100 or
   lower, a chart drew part of its groups, a slicer listed part of its values and pivot subtotals were left out,
-  all without a word. Each now says so, with the server's number.
+  all without a word. Each now says so, with the server's number, and a running total no longer blames Top N for it.
 
 - **A KPI card over a date column counts the running period as running on its last day.** On 31 December it
   showed Q4 as a finished quarter and compared it with Q3.
@@ -93,7 +106,8 @@ apply each breaking or behaviour-change step on the way.
   text.** What they print to stdout is the same.
 
 - **A SQL Server certificate that is not trusted is said so**, with the Trust Server Certificate setting to turn
-  on, where the desktop app showed a "pre-login handshake" error. The certificate is checked as before.
+  on, where the desktop app showed a "pre-login handshake" error: for a saved server and when it lists databases. The
+  certificate is checked as before.
 - **Broken JSON is said, not saved without a word.** In the content panel, Format now says why it cannot format, and
   Save asks before it stores text that no longer parses in a text column (`Save as is` stores it). The record form keeps
   Format and notes the reason under the field.
@@ -122,6 +136,28 @@ apply each breaking or behaviour-change step on the way.
 
 ### Changed
 
+- **Breaking: a `blind-index` column belongs to one encrypted column.** Model load refuses two encrypted columns of a
+  table that name the same `blind-index` column, and names both: give each its own index column. A
+  `Connectors:ConnectionsTable` with a `blind-index` on `access_token`, `refresh_token` or `token_expires_at` is refused
+  when a connector call opens it: remove the index from those columns.
+- **Undo on a `deferrable` table restores encrypted columns.** Stored ciphertext goes back unchanged, a value stored as
+  plain text is encrypted, and the blind index is derived from the plaintext. Ciphertext that does not decrypt is refused.
+- **Breaking: pgwire: `PgWireOptions.ScramIterations` and `ScramSaltLength` declare the SCRAM settings of the credential store.**
+  The defaults, 4096 iterations and a 16-byte salt, are those of `PgScramVerifier.Derive`. A login whose verifier has
+  other settings is refused with `invalid_password`, and the log names it. If your store derives with its own values, set
+  the two options to them before you update.
+- **LDAP: the bind limits count failed binds.** A successful bind no longer counts. `MaxBindAttemptsPerAccount` (10) now
+  counts per address and bind DN. The new `MaxBindAttemptsPerAccountAcrossSources` (100) counts per bind DN over all
+  addresses; an address that signed in to that DN in the last 24 hours is not refused by it. `MaxBindAttemptsPerSource`
+  (100) still counts per address over all accounts.
+- **Breaking: the table `AddBifrostLocalAuth` signs users in from is served only when a rule names it.** No endpoint
+  and no profile serves a table named as `LocalAuthOptions.UserTable` until the endpoint's base metadata names it without
+  a wildcard and sets it visible: `dbo.app_users { visibility: visible; policy-actions: read }`, with the actions your
+  app needs. Opened, its `PasswordHashColumn` is never served, and its `RolesColumn` is written only by callers a
+  `write-requires` rule on that column names and by the `policy-admin-role`. A computed column over the hash, `search`
+  on it, or `deferrable` on the table is a load error. Set the rule where an app, an adapter or the API tokens' people
+  lookup (`ApiTokens:People:Table`, or `person_id`'s foreign key) reads the table through BifrostQL. The host logs a warning at start with the rule to set;
+  `visibility: hidden` on the table ends it. Signing in and changing a password are unaffected.
 - **gRPC server reflection and the data calls share one contract.** Reflection describes the methods and fields the
   caller's own calls serve, from the same model, with the field numbers the server decodes, in write requests too.
   Each reflection request is answered from the schema as loaded at that moment. A caller who may not see a table's
@@ -182,17 +218,31 @@ apply each breaking or behaviour-change step on the way.
   '_hardDelete'.", and nothing is queued. This holds for `_batch`, `delta` and mutation intents too. A change that is
   already queued is still approved as a soft delete.
 
+- **`retain` on a table with `approval: enabled` is refused at startup.** Each purge pass queued the expired rows for
+  approval once more, and approving one answered `CONFLICT`, so no row was ever purged. Remove `approval` or `retain`.
+  Reject the changes that the purge already queued.
+
 ### Fixed
 
-- **The desktop app's index advisor reads only your database's statements.** The server's statement statistics hold
-  every database's queries, so a staging copy with the same table names could add indexes to the list. The advisor now
-  skips those statements and says how many.
+- **The Assistant keeps a question asked the moment the chat opens.** The pane could clear it and stay on the welcome
+  screen.
+- **A `ttl` purge queues a row for approval once.** On a table with `approval: enabled`, each pass queued every expired
+  row again while the first delete was still pending. A pass now passes over a row whose purge is pending. Approving
+  the change deletes the row. After a rejection, the next pass queues the row again. Purges queued before the upgrade
+  are not recognised, so their rows are queued one more time.
+- **What an approved change sets off follows the usual rules.** A workflow started by an approved change now runs its
+  writes like any other write: `encrypt` columns are encrypted, their `blind-index` is filled in and their validation
+  rules are checked. The `audit_log` row of a state transition is written the same way, and when `audit_log` itself
+  needs approval, the row is queued; before, it was refused. A value that such a write stored in an `encrypt` column
+  before this version is stored as it was sent: write it again to have it encrypted.
 
-- **The index advisor no longer suggests an index in the order a table is already kept in.** It counted a read ordered
-  by the clustered key as a sort, and offered a copy of that key to avoid it.
 - **`bifrostql_engine_active_connections` moves.** Nothing updated it. It now counts the admitted connections of
   pgwire, RESP, LDAP (with LDAPS), gRPC and the binary WebSocket, by `adapter` label; `ldap` and `binary` are new
   values. A door with nobody connected reads 0. Plain HTTP requests are not counted.
+- **`_table` reads tables on PostgreSQL and MySQL.** The table name was quoted for SQL Server on every database, so each
+  call failed there.
+- **A workflow's `query` step reads a table that has a hidden column.** The step returns the columns the endpoint
+  serves; before, any `visibility: hidden` column made it fail.
 - **`bifrostql_prometheus_last_success_timestamp_seconds` is the time the served series was collected.** It was the
   time of the scrape, so a cached series looked newer than its data. A stale series now reports it too.
 - **OData `$metadata` declares `Precision` and `Scale` on decimal properties.** With no `Scale`, CSDL reads
@@ -214,6 +264,22 @@ apply each breaking or behaviour-change step on the way.
   number stays unused. A table that never lost a column keeps the numbers it had. A table whose manifest already
   lists reserved numbers gets new ones once: generate the clients that write to it again. Changing a primary key
   still renumbers the key fields.
+- **A gRPC write its caller caused to be refused no longer answers `INTERNAL`.** A foreign key, a check or exclusion
+  constraint, a refused state transition and a refusal the model declares (`policy-write-when-code`, for example) answer `FAILED_PRECONDITION`,
+  `The write breaks a rule the stored data must meet.` A column that is read-only (an identity column) answers
+  `INVALID_ARGUMENT`, `The request sets a column that is read-only.`, and an incomplete primary key
+  `INVALID_ARGUMENT`, `The request does not carry the whole primary key.` A value a model rule refuses, a required
+  column without one and text too long for its column answer `INVALID_ARGUMENT`, `A value in the request is not valid.`
+  The texts name no table, column, constraint or
+  value. These refusals are logged at Debug, not as unhandled errors.
+
+- **A refused state transition carries a code.** `State transition is not permitted.` had no `extensions.code` of its own
+  (`BIFROST_EXECUTION_ERROR`), and the gRPC, RESP and MCP front doors took it for a server fault. It is now
+  `VALIDATION_FAILED`; the message is the same. An update that writes only a `transition-actors` column is
+  `COLUMN_READ_ONLY`, and a transition reason that is missing or too long is `INVALID_VALUE`. So is a concurrency token that
+  is missing, unreadable or too large to advance, and a name outside an `enum:` table's names. A deferred undo that meets
+  such a refusal records that row as a conflict and goes on. A concurrency token that is not a number is now refused with
+  a sentence; it ended in an unhandled error on the front doors that carry it as text.
 - **A host that calls `UseBifrostQL()` answers a refused gRPC call in gRPC.** A call with no credential, or with one the host
   does not accept, got an HTTP 401, a 403, or a redirect to the browser login from `UseBifrostQL()`'s login gate. It now
   gets the gRPC status `UNAUTHENTICATED` with `The request could not be authenticated.`, as on a host without
@@ -276,6 +342,30 @@ apply each breaking or behaviour-change step on the way.
   uniqueidentifier belongs, or a number out of range, answered `DATABASE_ERROR` on SQL Server, and some bad dates did on
   MySQL. Both now answer `INVALID_VALUE`, as PostgreSQL did: SQLSTATE `22000` over pgwire, where it was `HV000`. The
   database's own text stays in the server log.
+- **The Redis port serves `HMGET` and `HMSET`.** StackExchange.Redis sends them for `HashGet` and `HashSet` with several
+  fields, and got `ERR unknown command`. `HMGET` answers each field as `HGET` does, in one read. `HMSET` writes as `HSET`
+  does and answers `OK`, or nil when it reached no row, which that client throws on.
+- **`MGET` and `EXISTS` on text, date and GUID keys read each table in one statement.** Every key not found cost a
+  statement of its own, and a date key in `yyyy-MM-dd` form cost one even when found. A key is now read alone only when
+  it could be another spelling of a row the batch returned, such as a different case under a case-insensitive collation.
+- **A write the Redis port refuses says why instead of `ERR internal error`.** A value its column cannot hold, a null
+  for a required column or a value a model rule refuses reads `ERR a value in the command is not valid for its column`.
+  A duplicate key, a foreign-key or check failure or a trigger refusal reads `ERR the write conflicts with a constraint
+  or with the stored data`, a deadlock `TRYAGAIN`, a statement timeout and a missing database privilege their own
+  replies. No reply carries the database's message or a table, column or constraint name.
+- **A cleartext Redis client over `MaxConnections` reads `ERR max number of clients reached`.** It got a connection
+  reset, which destroyed the reply. The server now sends the reply, then waits up to 1 second for the client to close,
+  for at most 16 refused clients at once; further ones are closed unanswered. A TLS client is still closed before the
+  handshake and sees a failed handshake.
+- **The Redis port reports version `2.8.0`, so StackExchange.Redis lists keys with `SCAN`.** At `1.0.0`,
+  `IServer.Keys()` sent `KEYS`, which the port does not serve. The version stays below `4.0`, where that client would
+  delete with `UNLINK`.
+- **The Redis port's `SCAN` cursor is an unsigned integer, so `redis-cli --scan` and client libraries reach every
+  key.** `redis-cli --scan` stopped after the first page and reported no error. The server now keeps each position and
+  returns a number that names it. A cursor works only on the connection that was given it, for the same table, pattern
+  and identity, until `ScanCursorTtl`; a connection holds 64 positions and drops the oldest. `ScanCursorSecret` is
+  obsolete and ignored, so a cursor no longer works after a restart or on another instance.
+
 - **An S3 request for an object's sub-resource answers `501 NotImplemented`.** `?tagging`, `?acl`, `?retention`,
   `?legal-hold`, `?versionId`, the multipart parameters and any other query parameter that selects an operation the
   S3 endpoint does not have are refused for every method, and the object stays as it is. Reading `?partNumber=1` still
@@ -353,6 +443,18 @@ apply each breaking or behaviour-change step on the way.
   hid it, and Save kept it that way. Tiles in the way now move down and the tiles below a gap move up; a new tile takes
   the first free place, and a saved dashboard with covered tiles opens with each in sight. A tile can also be made
   smaller, with the new ↖ button, down to a minimum for its kind.
+- The embedded editor paints its own background and text colour from the theme tokens. `class="dark"` on a
+  page with no colours of its own gave near-white text on white.
+- The embedded editor calls `onLocate` for location changes only. A callback with a new identity, as one
+  using react-router's `navigate` has, was called again and undid browser Back.
+- The embedded editor's `tables` list also applies to related data: no child column, link or read for a
+  table that is not listed. The delete confirmation still counts what the delete reaches.
+
+- **`UseBifrostSpa` with no web root folder stops startup.** It started, and every page of the app answered 404.
+  It now throws `InvalidOperationException` naming the folder.
+- **`UseBifrostSpa` warns when the playground sits on `/`.** `/` serves GraphiQL instead of the app; the warning
+  names the setting to change (`BifrostQL:Playground`, for example `/playground`).
+
 - **Editing a report and saving it no longer drops parts of it.** The filter, sum totals, footer, page size, column
   labels and lower group levels stay. When a change of table or grouping takes one of them out, the editor says which
   before you save.
@@ -363,6 +465,18 @@ apply each breaking or behaviour-change step on the way.
 - **A stored report that is not valid says what is wrong** when you click it, instead of showing nothing.
 - **Opening and saving a chart or a form keeps fields the editor does not use.**
 
+- Desktop UI: browser Back and Forward bring back the grid's table, sort, filters and grouping, and each change makes one history entry. Leaving a table or a record form that way asks first if it holds unsaved edits.
+- Data editor: a grid that opened grouped (`?gb=...`) loads its rows when you choose **No grouping**.
+- Data editor: every date and date-time column, on all four databases, filters with date operators and a date picker, and typed text such as `2026-12` no longer reads as a day in another month.
+
+- **The desktop app's index advisor reads only your database's statements.** The server's statement statistics hold
+  every database's queries, so a staging copy with the same table names could add indexes to the list. The advisor now
+  skips those statements and says how many.
+
+- **Index health's Maintenance column covers the text that scrolls under it.** On a row that wraps to two lines, bits
+  of that text showed below its buttons.
+- **The index advisor no longer suggests an index in the order a table is already kept in.** It counted a read ordered
+  by the clustered key as a sort, and offered a copy of that key to avoid it.
 - **`save` writes a nested row only under the parent it is nested in.** `orders(save: { id: 1, order_items: [{ id: 3,
   quantity: 42 }] })` changed line 3 although it belonged to order 2, and a line that does not exist was skipped while
   the save answered success. An update or a `_op: delete` of such a row, at any depth, now refuses the whole save with
@@ -406,9 +520,27 @@ apply each breaking or behaviour-change step on the way.
 - **A delete that names a SQL Server `rowversion` works.** It failed with `DATABASE_ERROR`, and so did the undo of an
   insert into a table whose concurrency token is one.
 
+- **A transaction in the desktop SQL editor is one transaction.** Each statement ran on a connection of its own, so
+  `BEGIN; UPDATE …; ROLLBACK;` kept the update. One Run is now one database session: `ROLLBACK` undoes, `COMMIT` saves,
+  and a transaction still open when the run ends or fails is rolled back, with a message that says so. Temp tables and
+  `SET` options also last from one statement to the next, and end with the run. MySQL's `@variables` work too.
+
+- **Explain (run) refuses a T-SQL batch with its own `COMMIT` or `ROLLBACK`.** SQL Server needs no `;` between
+  statements, so `UPDATE … COMMIT` ran as one, and the update stayed though the dialog said it is rolled back.
+
 - **A system-versioned SQL Server table takes inserts.** Its period columns were required in the insert input, though
   the database lets nobody write them. They are now read-only.
 
+- **The quick search narrows a drill-down, link or by-key grid.** It changed the address and nothing else. It now
+  filters the rows of that grid, never beyond the parent row or key it was opened for. Export and Visualize on such
+  a grid keep the same rows; Visualize is no longer offered on a drill-down that a chart filter cannot express
+  (a composite or polymorphic link).
+
+- **The foreign-key column filter reaches every linked row.** It listed the first 100 with no search and no note.
+  It now has the edit form's search box, and says when the list is cut. The edit form and form runner say so too.
+
+- **Every CSV file from the desktop UI starts with a UTF-8 BOM,** so Excel reads non-ASCII names. Report, chart,
+  pivot, space map and flow files did not; grid, sidebar and SQL result files already did.
 - **A `policy-row-scope` with more than one term is refused when the model loads.** `a = {x} OR b = {y}` loaded and
   then refused every read of the table. The rule takes one term, `column = {context-key}`.
 - **A caller without the context value a `policy-row-scope` needs gets `ACCESS_DENIED`**, as for a tenant filter or a

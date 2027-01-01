@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Linq;
 using BifrostQL.Core.Model;
 using BifrostQL.Core.QueryModel;
 
@@ -77,12 +78,23 @@ namespace BifrostQL.Core.Modules.History
         /// </summary>
         public static string BuildTrailPurgeSql(
             ISqlDialect dialect, IDbTable historyTable, string historyTableRef, string entity, string entityId)
+            => BuildTrailPurgeSql(dialect, historyTable, historyTableRef, entity, new[] { entityId });
+
+        /// <summary>
+        /// The same DELETE for the trails of several rows of one <paramref name="entity"/>. The n-th id
+        /// binds to <see cref="EntityIdParameter"/>, the first one being <c>entity_id</c>.
+        /// </summary>
+        internal static string BuildTrailPurgeSql(
+            ISqlDialect dialect, IDbTable historyTable, string historyTableRef, string entity, IReadOnlyList<string> entityIds)
         {
             var entityTest = Resolvers.DbParameterBinder.KeyComparison(
                 dialect, historyTable, MetadataKeys.History.Column.Entity, entity);
-            var entityIdTest = Resolvers.DbParameterBinder.KeyComparison(
-                dialect, historyTable, MetadataKeys.History.Column.EntityId, entityId);
-            return $"DELETE FROM {historyTableRef} WHERE {entityTest} AND {entityIdTest};";
+            var entityIdTests = string.Join(" OR ", entityIds.Select((entityId, i) => Resolvers.DbParameterBinder.KeyComparison(
+                dialect, historyTable, MetadataKeys.History.Column.EntityId, entityId, EntityIdParameter(i))));
+            return $"DELETE FROM {historyTableRef} WHERE {entityTest} AND {(entityIds.Count == 1 ? entityIdTests : $"({entityIdTests})")};";
         }
+
+        internal static string EntityIdParameter(int index)
+            => index == 0 ? MetadataKeys.History.Column.EntityId : $"{MetadataKeys.History.Column.EntityId}_{index}";
     }
 }

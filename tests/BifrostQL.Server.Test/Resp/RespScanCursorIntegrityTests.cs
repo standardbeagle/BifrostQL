@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using BifrostQL.Core.Model;
 using BifrostQL.Core.Resolvers;
@@ -10,17 +11,14 @@ using static BifrostQL.Server.Test.Resp.RespFakes;
 namespace BifrostQL.Server.Test.Resp
 {
     /// <summary>
-    /// The SCAN cursor must be integrity-protected. It was plain Base64 of a JSON array, so any
-    /// caller could mint one: hand a table a position of its choosing, or resume another principal's
-    /// iteration. Containment of the ROWS never depended on it — the transformer pipeline ANDs
-    /// tenant, soft-delete and policy predicates onto every page regardless — but an unauthenticated
-    /// token still lets a client page one table and swap in another mid-sequence, and it is the one
-    /// continuation surface in the adapter set without a MAC (LDAP's paged-results cookie, OData's
-    /// $skiptoken and the gRPC page token all carry one).
+    /// A SCAN cursor resumes only the iteration it was issued for. It is a number naming a position
+    /// the server holds for ONE connection, so a client cannot write a position of its own, page one
+    /// table and swap in another, or use another connection's or principal's cursor. Containment of
+    /// the ROWS never depends on it — the transformer pipeline ANDs tenant, soft-delete and policy
+    /// predicates onto every page regardless.
     ///
-    /// <para>Forgery, tampering, cross-context replay and expiry must all produce ONE outcome, and
-    /// an unusable cursor must be refused EXPLICITLY — treating it as "start from the top" would
-    /// turn a tampered cursor into a silent full re-scan.</para>
+    /// <para>An unknown, foreign, mismatched or expired cursor produces ONE outcome, refused
+    /// EXPLICITLY — treating it as "start from the top" would turn it into a silent full re-scan.</para>
     /// </summary>
     public sealed class RespScanCursorIntegrityTests
     {
@@ -42,19 +40,77 @@ namespace BifrostQL.Server.Test.Resp
         }
 
         [Fact]
-        public async Task A_tampered_cursor_is_refused_and_executes_nothing()
+        public async Task A_number_the_connection_was_never_given_is_refused_and_executes_nothing()
         {
             var (executor, services) = Arrange();
 
             var page = await ScanOnceAsync(services, RespProtocol.ScanStartCursor, count: "2");
-            page.Cursor.Should().NotBe(RespProtocol.ScanStartCursor);
-            var tampered = Tamper(page.Cursor);
+            var other = (long.Parse(page.Cursor, CultureInfo.InvariantCulture) ^ 1).ToString(CultureInfo.InvariantCulture);
             executor.Intents.Clear();
 
-            var reply = await Handle(services, "SCAN", tampered, "MATCH", "widgets:*");
+            var reply = await Handle(services, "SCAN", other, "MATCH", "widgets:*");
 
             reply.Should().BeOfType<RespError>().Which.Message.Should().Contain("cursor");
             executor.Intents.Should().BeEmpty();
+        }
+
+        [Fact]
+        public async Task A_cursor_from_another_connection_is_refused_even_for_the_same_identity()
+        {
+            var (executor, services) = Arrange();
+            var page = await ScanOnceAsync(services, RespProtocol.ScanStartCursor, count: "2");
+            executor.Intents.Clear();
+
+            var second = new RespSession(2);
+            second.Authenticate(new Dictionary<string, object?> { ["tenantId"] = 1 });
+            Session = second;
+
+            var reply = await Handle(services, "SCAN", page.Cursor, "MATCH", "widgets:*");
+
+            reply.Should().BeOfType<RespError>().Which.Message.Should().Contain("cursor");
+            executor.Intents.Should().BeEmpty();
+        }
+
+        [Fact]
+        public async Task RESET_drops_the_connections_cursors()
+        {
+            var (_, services) = Arrange();
+            var page = await ScanOnceAsync(services, RespProtocol.ScanStartCursor, count: "2");
+
+            Session.Reset();
+            Session.Authenticate(new Dictionary<string, object?> { ["tenantId"] = 1 });
+
+            (await Handle(services, "SCAN", page.Cursor, "MATCH", "widgets:*")).Should().BeOfType<RespError>();
+            Session.ScanCursors.Count.Should().Be(0);
+        }
+
+        [Fact]
+        public async Task A_page_can_be_sent_again()
+        {
+            var (_, services) = Arrange();
+            var first = await ScanOnceAsync(services, RespProtocol.ScanStartCursor, count: "1");
+
+            var second = await ScanOnceAsync(services, first.Cursor, count: "1");
+            var again = await ScanOnceAsync(services, first.Cursor, count: "1");
+
+            again.Keys.Should().Equal(second.Keys);
+        }
+
+        [Fact]
+        public void A_connection_holds_a_bounded_number_of_positions_and_drops_the_oldest()
+        {
+            var cursors = new RespScanCursors();
+            var binding = new RespScanBinding("main.widgets", "widgets:*", "who");
+            var now = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
+
+            var issued = Enumerable.Range(0, RespScanCursors.MaxCursors + 1)
+                .Select(i => cursors.Issue(new[] { i.ToString(CultureInfo.InvariantCulture) }, binding, now))
+                .ToList();
+
+            cursors.Count.Should().Be(RespScanCursors.MaxCursors);
+            cursors.TryResume(issued[0], binding, now, TimeSpan.FromMinutes(1), out _).Should().BeFalse();
+            cursors.TryResume(issued[1], binding, now, TimeSpan.FromMinutes(1), out _).Should().BeTrue();
+            cursors.TryResume(issued[^1], binding, now, TimeSpan.FromMinutes(1), out _).Should().BeTrue();
         }
 
         [Fact]
@@ -67,7 +123,7 @@ namespace BifrostQL.Server.Test.Resp
 
             // Same caller, same cursor, different table — and deliberately a table with the SAME
             // primary-key shape, so the segment-arity check cannot refuse it first and stand in for
-            // the guard under test. Only the binding folded into the MAC can catch this.
+            // the guard under test. Only the binding kept with the position can catch this.
             var reply = await Handle(services, "SCAN", page.Cursor, "MATCH", "gadgets:*");
 
             reply.Should().BeOfType<RespError>().Which.Message.Should().Contain("cursor");
@@ -80,11 +136,9 @@ namespace BifrostQL.Server.Test.Resp
             var (_, services) = Arrange();
             var page = await ScanOnceAsync(services, RespProtocol.ScanStartCursor, count: "2");
 
-            // A different principal, sharing the front door's key, presents the first caller's
-            // cursor. The identity fingerprint is folded into the MAC, so it does not validate.
-            var other = new RespSession(2);
-            other.Authenticate(new Dictionary<string, object?> { ["tenantId"] = 2 });
-            Session = other;
+            // The same connection, re-authenticated as a different principal, presents the first
+            // caller's cursor. The identity fingerprint is part of what the cursor was issued for.
+            Session.Authenticate(new Dictionary<string, object?> { ["tenantId"] = 2 });
 
             var reply = await Handle(services, "SCAN", page.Cursor, "MATCH", "widgets:*");
 
@@ -127,19 +181,6 @@ namespace BifrostQL.Server.Test.Resp
             keys.Should().Equal("widgets:1", "widgets:2", "widgets:4");
         }
 
-        /// <summary>
-        /// Flips one character of the SIGNATURE, leaving a perfectly well-formed payload behind. The
-        /// integrity check is then the only thing that can refuse this cursor — tampering the payload
-        /// instead would also break its parse, and the test would pass without proving the MAC runs.
-        /// </summary>
-        private static string Tamper(string cursor)
-        {
-            var dot = cursor.IndexOf('.');
-            var mac = cursor[(dot + 1)..].ToCharArray();
-            mac[0] = mac[0] == 'A' ? 'B' : 'A';
-            return cursor[..(dot + 1)] + new string(mac);
-        }
-
         // ---- fixtures --------------------------------------------------------
 
         private static (FakeReadExecutor Executor, IServiceProvider Services) Arrange(
@@ -148,10 +189,7 @@ namespace BifrostQL.Server.Test.Resp
             var executor = new FakeReadExecutor(BuildModel());
             var services = new ServiceCollection()
                 .AddSingleton<IQueryIntentExecutor>(executor)
-                .AddSingleton(new RespScanCursorKey(
-                    Encoding.UTF8.GetBytes("resp-scan-cursor-test-secret"),
-                    ttl ?? TimeSpan.FromMinutes(10),
-                    clock))
+                .AddSingleton(new RespScanCursorPolicy(ttl ?? TimeSpan.FromMinutes(10), clock))
                 .BuildServiceProvider();
             Session = new RespSession(1);
             Session.Authenticate(new Dictionary<string, object?> { ["tenantId"] = 1 });

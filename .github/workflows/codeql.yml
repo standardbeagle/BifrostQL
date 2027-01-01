@@ -9,6 +9,7 @@ on:
     # Weekly full scan, Monday 06:17 UTC, to catch advisories published
     # against code that hasn't changed.
     - cron: "17 6 * * 1"
+  workflow_call: # by merge-batch.yml
 
 jobs:
   analyze:

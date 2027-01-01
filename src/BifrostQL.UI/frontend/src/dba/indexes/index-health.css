@@ -183,7 +183,8 @@
   color: var(--status-danger-text);
 }
 
-.dba-indexes__actions {
+/* Inside the cell, not the cell: a flex td no longer fills the height of its row. */
+.dba-indexes__action-row {
   display: flex;
   gap: 6px;
   align-items: center;

@@ -187,7 +187,7 @@ namespace BifrostQL.Mcp
         /// advisory to clients; this check is the enforcement. The message names only
         /// the parameter — never the offending value.
         /// </summary>
-        private static void ValidateArgument(
+        internal static void ValidateArgument(
             string toolName, string parameterName, JsonElement argument, DeclarativeToolParameter? parameter)
         {
             if (parameter is null)

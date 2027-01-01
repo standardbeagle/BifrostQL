@@ -1,0 +1,119 @@
+WEBVTT
+
+00:00:00.001 --> 00:00:01.476
+On Devon's delivery list,
+
+00:00:01.476 --> 00:00:03.835
+three open orders say 'no phone number',
+
+00:00:03.835 --> 00:00:05.369
+so Devon can't call ahead.
+
+00:00:05.369 --> 00:00:07.610
+Nora needs that field in a running API
+
+00:00:07.910 --> 00:00:09.842
+without the usual code and deploy.
+
+00:00:11.617 --> 00:00:14.035
+Here's SQL Server's customers table beside
+
+00:00:14.035 --> 00:00:16.741
+a query. BifrostQL is a .NET library that reads
+
+00:00:16.741 --> 00:00:19.101
+your database and builds the GraphQL API,
+
+00:00:19.101 --> 00:00:20.828
+so nobody wrote this endpoint.
+
+00:00:21.333 --> 00:00:23.300
+Nora gives customers a phone column.
+
+00:00:23.600 --> 00:00:25.868
+Yes, it's one statement of SQL.
+
+00:00:26.367 --> 00:00:29.798
+Ask for phone, and the API refuses: no such field.
+
+00:00:29.798 --> 00:00:32.269
+It read the tables once, at startup.
+
+00:00:33.973 --> 00:00:37.000
+The terminal shows the running API's process I.D.
+
+00:00:37.000 --> 00:00:38.359
+Nora requests a reload
+
+00:00:38.359 --> 00:00:40.212
+with an administrator's token.
+
+00:00:40.512 --> 00:00:42.482
+The API has the new column,
+
+00:00:42.482 --> 00:00:44.452
+still the same process I.D.
+
+00:00:44.946 --> 00:00:46.544
+Run that query unchanged,
+
+00:00:46.544 --> 00:00:49.036
+and phone is there, null for all three.
+
+00:00:49.036 --> 00:00:51.336
+That's right; nobody's filled it in.
+
+00:00:51.860 --> 00:00:55.077
+So Nora writes Ada Park's number,
+
+00:00:55.077 --> 00:00:57.611
+555-0101, through the API.
+
+00:00:58.124 --> 00:00:59.951
+Filtering for customers with a phone
+
+00:01:00.251 --> 00:01:02.988
+finds Ada. Nobody wrote code for that filter;
+
+00:01:02.988 --> 00:01:04.447
+it came with the column.
+
+00:01:05.650 --> 00:01:07.237
+What if a migration goes wrong?
+
+00:01:07.237 --> 00:01:08.517
+This one misspells email,
+
+00:01:08.517 --> 00:01:11.076
+while a rule in app settings still searches by it.
+
+00:01:11.376 --> 00:01:12.862
+The reload answers 503,
+
+00:01:12.862 --> 00:01:14.736
+the API keeps its old schema,
+
+00:01:14.736 --> 00:01:16.803
+and the phone query still works.
+
+00:01:18.008 --> 00:01:19.424
+Nora puts the name right,
+
+00:01:19.424 --> 00:01:21.577
+and this time the reload goes through.
+
+00:01:22.967 --> 00:01:24.295
+Back on Devon's list,
+
+00:01:24.295 --> 00:01:26.129
+one field added to its query,
+
+00:01:26.429 --> 00:01:27.618
+and there's Ada's number.
+
+00:01:28.683 --> 00:01:29.904
+Devon can call ahead,
+
+00:01:29.904 --> 00:01:31.880
+and nobody had to restart the API.
+

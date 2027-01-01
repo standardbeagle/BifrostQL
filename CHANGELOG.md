@@ -312,6 +312,13 @@ apply each breaking or behaviour-change step on the way.
   needs approval, the row is queued; before, it was refused. A value that such a write stored in an `encrypt` column
   before this version is stored as it was sent: write it again to have it encrypted.
 
+- **`POST /auth/api-tokens` answers when the token table is not set up.** A missing table, column or metadata rule ended
+  in an unhandled error. The answer is now status 500 with "Not set up on this installation.", no token is stored, and
+  the log names what is missing. An `ApiTokens:Endpoint` or `Connectors:Endpoint` that is not registered is the same
+  kind of fault.
+- **A host built with `AddBifrostEndpoints` warns about root sections it does not read.** `ApiTokens`, `OData` (when
+  enabled) and `Encryption` had no effect there, without a word. One warning at startup now names them. The host starts
+  as before.
 - **`bifrostql_engine_active_connections` moves.** Nothing updated it. It now counts the admitted connections of
   pgwire, RESP, LDAP (with LDAPS), gRPC and the binary WebSocket, by `adapter` label; `ldap` and `binary` are new
   values. A door with nobody connected reads 0. Plain HTTP requests are not counted.

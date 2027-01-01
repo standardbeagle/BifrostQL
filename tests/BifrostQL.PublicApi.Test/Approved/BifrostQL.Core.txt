@@ -3479,12 +3479,15 @@ namespace BifrostQL.Core.Observers
         Mcp = 6,
         S3 = 7,
         Other = 8,
+        Ldap = 9,
+        Binary = 10,
     }
     public sealed class EngineConnectionReading : System.IEquatable<BifrostQL.Core.Observers.EngineConnectionReading>
     {
         public EngineConnectionReading(BifrostQL.Core.Observers.EngineAdapter Adapter, long Active) { }
         public long Active { get; init; }
         public BifrostQL.Core.Observers.EngineAdapter Adapter { get; init; }
+        public bool Reported { get; init; }
     }
     public sealed class EngineHistogramBucket : System.IEquatable<BifrostQL.Core.Observers.EngineHistogramBucket>
     {
@@ -3510,6 +3513,7 @@ namespace BifrostQL.Core.Observers
         public void RecordRequest(BifrostQL.Core.Observers.EngineOperation operation, BifrostQL.Core.Observers.EngineRequestOutcome outcome) { }
         public void RecordSqlDuration(BifrostQL.Core.Observers.EngineOperation operation, double seconds) { }
         public void RecordTransformerDuration(BifrostQL.Core.Observers.EngineOperation operation, double seconds) { }
+        public void ReportsConnections(BifrostQL.Core.Observers.EngineAdapter adapter) { }
         public BifrostQL.Core.Observers.EngineMetricsSnapshot Snapshot() { }
     }
     public sealed class EngineMetricsQueryObserver : BifrostQL.Core.Modules.IQueryObserver

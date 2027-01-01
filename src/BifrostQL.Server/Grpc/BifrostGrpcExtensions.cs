@@ -1,3 +1,4 @@
+using BifrostQL.Core.Observers;
 using Grpc.AspNetCore.Server.Model;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -84,6 +85,7 @@ namespace BifrostQL.Server.Grpc
             // now explicit in the host's own startup code.
             services.PostConfigure<KestrelServerOptions>(kestrel =>
             {
+                connectionLimiter.ReportTo(kestrel.ApplicationServices.GetService<EngineMetrics>());
                 kestrel.Listen(options.BindAddress, options.Port, listen =>
                 {
                     listen.Protocols = HttpProtocols.Http2;

@@ -59,6 +59,9 @@ public abstract class EnumCaseInsensitiveSpellingTests : FullIntegrationTestBase
     private async Task CreateAsync(DbConnection connection)
     {
         await RunAsync(connection, Preamble);
+        // The driver read its type list before the extension added citext.
+        if (connection is Npgsql.NpgsqlConnection npgsql)
+            await npgsql.ReloadTypesAsync();
         await RunAsync(connection,
             $"CREATE TABLE status (code {TextType} NOT NULL PRIMARY KEY)",
             "INSERT INTO status (code) VALUES ('open'), ('on-hold')",

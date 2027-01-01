@@ -303,14 +303,14 @@ describe('MemberForm', () => {
     // Act
     renderForm('/members/7');
 
-    // Assert: the admin-only audit field is present and not editable. It is an
-    // fk-lookup widget, so "not editable" surfaces as a disabled <select>.
+    // Assert: the admin-only audit field shows its value and is not editable. The
+    // form has no rows to choose from, so the fk-lookup is a read-only input.
     await waitFor(() =>
       expect(screen.getByDisplayValue('Ada')).toBeInTheDocument(),
     );
     const tenantField = screen.getByLabelText('tenant_id');
-    expect(tenantField).toBeInTheDocument();
-    expect(tenantField).toBeDisabled();
+    expect(tenantField).toHaveValue('1');
+    expect(tenantField).toHaveAttribute('readonly');
   });
 
   it('issues an update mutation with edited values on Save', async () => {

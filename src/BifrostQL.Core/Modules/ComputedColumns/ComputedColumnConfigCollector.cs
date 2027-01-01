@@ -228,7 +228,17 @@ public static class ComputedColumnConfigCollector
             var name = parts[0];
             var type = parts[1];
             var exprText = parts[2];
-            var (expression, dependencies) = ComputedExpressionParser.Parse(exprText);
+            SqlExpr expression;
+            IReadOnlyList<string> dependencies;
+            try
+            {
+                (expression, dependencies) = ComputedExpressionParser.Parse(exprText);
+            }
+            catch (SqlExprBuildException ex)
+            {
+                // A wrong argument count, refused by the builder's own check.
+                throw new BifrostExecutionError($"Computed column entry '{entry}': {ex.Message}");
+            }
             yield return new ComputedColumnDefinition(
                 name,
                 type,
@@ -420,6 +430,7 @@ public static class ComputedColumnConfigCollector
                             }
                         }
                         Expect(tokens, ref position, TokenKind.RParen);
+                        SqlExprFunctions.ValidateCall(function, args.Count);
                         return new SqlExpr.Fn(function, args);
                     }
 

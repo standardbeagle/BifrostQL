@@ -374,8 +374,8 @@ namespace BifrostQL.Core.Model
             /// (<c>UPPER(x)</c>, <c>COALESCE(a, b)</c>, …), and <c>||</c> concatenation.
             /// Lowered to parameterized, dialect-specific SQL — no verbatim-SQL path, no
             /// lexical blocklist. <c>;</c> separates entries, except inside a string literal, where a
-            /// quote is written <c>''</c>. An entry of another shape, or a literal that never closes,
-            /// fails model load.
+            /// quote is written <c>''</c>. An entry of another shape, a literal that never closes, or a
+            /// function called with the wrong number of arguments fails model load.
             /// </summary>
             public const string Expression = "computed-expr";
         }

@@ -58,13 +58,16 @@ public sealed class StateTransitionObservers
 
     // Observers fire after the state-changing SQL has committed, so a throw
     // here cannot undo the transition — surfacing it would just mask the
-    // committed change. Log per-observer failures and continue.
+    // committed change. Log per-observer failures and continue. They act for the
+    // caller, so they get the context without the engine's marks; taking those out
+    // stays inside the try, because it can throw too.
     public async ValueTask NotifyAsync(StateTransitionInfo transition, IDictionary<string, object?> userContext)
     {
         foreach (var observer in _observers)
         {
             try
             {
+                userContext = EngineWriteMarks.Without(userContext);
                 await observer.OnTransitionAsync(transition, userContext);
             }
             catch (Exception ex)

@@ -22,8 +22,8 @@ namespace BifrostQL.Core.Model
         /// the existence check exists to catch. A bare reference matches by name alone
         /// (there is no schema to honor).
         ///
-        /// Only served tables match, except for the model's own <c>outbox-table</c> reference: the
-        /// outbox is hidden by default, and this is how its writer and its dispatcher find it.
+        /// Only served tables match, except for the model's own <c>outbox-table</c> reference and the
+        /// undo store: <see cref="EngineTables"/> hides them, and this is how their engines find them.
         /// </summary>
         public static IDbTable? Find(IDbModel model, string qualified)
         {
@@ -32,7 +32,10 @@ namespace BifrostQL.Core.Model
             if (model is DbModel { Outbox: { } outbox }
                 && string.Equals(qualified?.Trim(), model.GetMetadataValue(MetadataKeys.Cdc.OutboxTable)?.Trim(), StringComparison.OrdinalIgnoreCase))
                 return outbox;
-            return Find(model.Tables, qualified!);
+            return Find(model.Tables, qualified!)
+                ?? (model is DbModel { EngineTables: { Count: > 0 } engineTables }
+                    ? Find(engineTables.Where(t => EngineTable.UndoStore.Any(r => r.Kind == t.Value)).Select(t => t.Key), qualified!)
+                    : null);
         }
 
         /// <summary>
@@ -45,15 +48,10 @@ namespace BifrostQL.Core.Model
                 return null;
 
             var trimmed = qualified.Trim();
-            var dot = trimmed.LastIndexOf('.');
-            if (dot > 0)
-            {
-                var schema = trimmed[..dot];
-                var name = trimmed[(dot + 1)..];
+            // Compared whole: a table's own name may have a dot.
+            if (trimmed.Contains('.'))
                 return tables.FirstOrDefault(t =>
-                    string.Equals(t.TableSchema, schema, StringComparison.OrdinalIgnoreCase)
-                    && string.Equals(t.DbName, name, StringComparison.OrdinalIgnoreCase));
-            }
+                    string.Equals($"{t.TableSchema}.{t.DbName}", trimmed, StringComparison.OrdinalIgnoreCase));
 
             return tables.FirstOrDefault(t =>
                 string.Equals(t.DbName, trimmed, StringComparison.OrdinalIgnoreCase));

@@ -13,6 +13,7 @@
  * parsed incrementally, so a fragment boundary may fall anywhere, including
  * inside a tag or length varint.
  */
+import { joinErrors } from "./join-errors.js";
 import { BifrostMessageType } from "./index.js";
 
 const EMPTY = new Uint8Array(0);
@@ -93,7 +94,7 @@ export class StreamPayloadExtractor {
 
   private throwIfServerError(): void {
     if (this.errors.length > 0) {
-      throw new Error(this.errors.join("; "));
+      throw new Error(joinErrors(this.errors));
     }
     if (this.type === BifrostMessageType.Error) {
       throw new Error("Server returned an Error message without error text");

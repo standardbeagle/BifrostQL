@@ -1,4 +1,5 @@
 using BifrostQL.Core.Model;
+using BifrostQL.Core.Resolvers;
 using FluentAssertions;
 
 namespace BifrostQL.Core.Test.Model;
@@ -126,6 +127,38 @@ public sealed class EngineTablesTests
         else
             advisories.Should().ContainSingle().Which.Should().Contain(reported).And.Contain("dbo.events");
     }
+
+    /// <summary>The release pass of an endpoint without undo ends the holds another endpoint's writes began.</summary>
+    [Theory]
+    [InlineData(null)]
+    [InlineData("visible")]
+    public void TheUndoStore_IsFoundByItsEngines_AndNoPurgeWritesIt(string? visibility)
+    {
+        string[] rules = visibility is null ? [] : [$"dbo.change_sets {{ visibility: {visibility} }}"];
+        var model = Model(rules, [], Table("dbo", "orders", "id"), UndoTable("change_sets"), UndoTable("change_set_deltas"));
+
+        model.Tables.Select(t => t.DbName).Should().Equal(visibility is null ? ["orders"] : ["orders", "change_sets"]);
+        foreach (var name in new[] { "change_sets", "change_set_deltas" })
+        {
+            var store = ModelTableReference.Find(model, name);
+            store.Should().NotBeNull(name);
+            FluentActions.Invoking(() => TableMutationPipeline.GuardNotHistoryTarget(store!, model, enginePurge: true))
+                .Should().Throw<BifrostExecutionError>().Which.ErrorCode.Should().Be(BifrostExecutionError.AccessDeniedCode);
+        }
+    }
+
+    [Fact]
+    public void AModelWithADeferrableTable_ServesTheUndoStoreAsBefore()
+    {
+        var model = Model(["dbo.orders { deferrable: enabled; undo-window: 1h }"], [],
+            Table("dbo", "orders", "id"), UndoTable("change_sets"), UndoTable("change_set_deltas"));
+
+        model.Tables.Should().HaveCount(3);
+        model.EngineTables.Should().BeEmpty();
+    }
+
+    private static DbTable UndoTable(string name) => Table("dbo", name, (name == "change_sets"
+        ? MetadataKeys.Deferred.ChangeSet.Columns : MetadataKeys.Deferred.ChangeSetDelta.Columns).ToArray());
 
     private static DbModel Model(string[] rules, string[] hostReferences, params DbTable[] tables)
     {

@@ -6,6 +6,7 @@ using System.Text;
 using System.Threading.Tasks;
 using BifrostQL.Core.Auth;
 using BifrostQL.Core.Model;
+using BifrostQL.Core.Modules;
 using GraphQL;
 using System.Data.Common;
 using BifrostQL.Core.Schema;
@@ -86,6 +87,9 @@ namespace BifrostQL.Core.Resolvers
                             // SELECT-only login gets a read-only table. Presentation only;
                             // the database still refuses the write.
                             .Where(a => t.LoginGrants.Allows(a.Item1))
+                            // An update addresses its row by key: without one it changes nothing
+                            // (every view), unless a filtered update names the rows instead.
+                            .Where(a => a.Item1 != PolicyAction.Update || t.KeyColumns.Any() || FilteredUpdateConfig.IsEnabled(t))
                             .Select(a => a.Item2)
                             .ToArray();
                         var labelColumnName = t.GetMetadataValue(MetadataKeys.Ui.Label);

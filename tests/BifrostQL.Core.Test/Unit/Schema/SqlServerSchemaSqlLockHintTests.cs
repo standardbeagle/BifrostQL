@@ -51,7 +51,7 @@ public sealed class SqlServerSchemaSqlLockHintTests
         // Runs on the same connection right after the schema read, against the same churn.
         var reads = CatalogReadsOf(SqlServerSchemaReader.TableGrantsSql);
 
-        reads.Select(r => r.Name).Should().Equal("objects", "schemas");
+        reads.Select(r => r.Name).Distinct().Should().BeEquivalentTo("objects", "schemas", "triggers", "trigger_events");
         reads.Where(r => r.NoLock).Select(r => r.Name).Should().BeEmpty();
         KeepsPlanFixed(SqlServerSchemaReader.TableGrantsSql).Should().Equal(true);
     }

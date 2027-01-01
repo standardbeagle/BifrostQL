@@ -185,6 +185,42 @@ namespace BifrostQL.Server.Test.Resp
         }
 
         [Theory]
+        [InlineData(2, 100, "10.0.0.1", "10.0.0.1")]
+        [InlineData(100, 2, "10.0.0.2", "10.0.0.3")]
+        public async Task Account_names_that_differ_only_in_case_share_one_count(
+            int perAccount, int perAccountAcrossSources, string second, string third)
+        {
+            var handler = Handler(AliceStore(), new RespWireOptions
+            {
+                MaxAuthAttemptsPerAccount = perAccount,
+                MaxAuthAttemptsPerAccountAcrossSources = perAccountAcrossSources,
+            });
+
+            (await AuthOnceAsync(handler, "10.0.0.1", "wrong")).Should().Contain(RespProtocol.WrongPassError);
+            (await AuthOnceAsync(handler, second, "wrong", user: "ALICE")).Should().Contain(RespProtocol.WrongPassError);
+
+            (await AuthOnceAsync(handler, third, "wrong", user: "Alice")).Should().Contain(RespProtocol.AuthRateLimitedError);
+            (await AuthOnceAsync(handler, third, "wrong", user: "bob")).Should().Contain(RespProtocol.WrongPassError,
+                "another account has its own count");
+        }
+
+        [Fact]
+        public async Task A_sign_in_is_remembered_for_the_exact_account_name()
+        {
+            var store = AliceStore().Add("Alice", "other", new ClaimsPrincipal(new ClaimsIdentity(
+                new[] { new Claim(ClaimTypes.NameIdentifier, "user-other-alice") }, "resp")));
+            var handler = Handler(store, new RespWireOptions { MaxAuthAttemptsPerAccountAcrossSources = 2 });
+            (await AuthOnceAsync(handler, "10.0.0.1", "other", user: "Alice")).Should().Be("+OK\r\n");
+
+            await AuthOnceAsync(handler, "10.1.0.1", "wrong");
+            await AuthOnceAsync(handler, "10.1.0.2", "wrong");
+
+            (await AuthOnceAsync(handler, "10.0.0.1", "s3cret")).Should().Contain(RespProtocol.AuthRateLimitedError,
+                "the address has signed in to Alice, which is another account than alice");
+            (await AuthOnceAsync(handler, "10.0.0.1", "other", user: "Alice")).Should().Be("+OK\r\n");
+        }
+
+        [Theory]
         [InlineData(typeof(TimeoutException))]
         [InlineData(typeof(OperationCanceledException))]
         public async Task An_unreachable_credential_store_uses_up_no_window(Type fault)
@@ -247,15 +283,16 @@ namespace BifrostQL.Server.Test.Resp
                 store, BifrostAuthContextFactory.Instance, RespFixture.EmptyServices(), options);
         }
 
-        /// <summary>One connection from <paramref name="source"/> that sends one AUTH as alice; returns the raw
+        /// <summary>One connection from <paramref name="source"/> that sends one AUTH; returns the raw
         /// reply, or throws what ended the connection.</summary>
-        private static async Task<string> AuthOnceAsync(RespConnectionHandler handler, string source, string password)
+        private static async Task<string> AuthOnceAsync(
+            RespConnectionHandler handler, string source, string password, string user = "alice")
         {
             var transport = new StalledReaderTransport();
             using var stop = new CancellationTokenSource();
             var session = handler.HandleConnectionAsync(transport.ServerStream, stop.Token, source: source);
             await transport.SendAsync(System.Text.Encoding.ASCII.GetBytes(
-                $"*3\r\n$4\r\nAUTH\r\n$5\r\nalice\r\n${password.Length}\r\n{password}\r\n"));
+                $"*3\r\n$4\r\nAUTH\r\n${user.Length}\r\n{user}\r\n${password.Length}\r\n{password}\r\n"));
             var reply = transport.ReadAvailableAsync();
             await (await Task.WhenAny(reply, session)).WaitAsync(TimeSpan.FromSeconds(10));
             var answer = System.Text.Encoding.ASCII.GetString(await reply.WaitAsync(TimeSpan.FromSeconds(10)));

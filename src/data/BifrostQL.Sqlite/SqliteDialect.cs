@@ -103,6 +103,12 @@ public sealed class SqliteDialect : StandardConcatDialectBase
     {
     }
 
+    // An object with no key has no identity worth reading, and a view has no rowid at all:
+    // "RETURNING rowid" refused the insert an INSTEAD OF trigger takes.
+    /// <inheritdoc />
+    public override string? ReturningIdentityClauseFor(IReadOnlyList<string> keyColumns)
+        => keyColumns.Count == 0 ? null : base.ReturningIdentityClauseFor(keyColumns);
+
     private const string Digit4 = "[0-9][0-9][0-9][0-9]";
     private const string Digit2 = "[0-9][0-9]";
     private const string DatePattern = Digit4 + "-" + Digit2 + "-" + Digit2;

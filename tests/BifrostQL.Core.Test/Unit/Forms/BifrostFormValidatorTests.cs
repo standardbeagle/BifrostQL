@@ -170,6 +170,36 @@ public class BifrostFormValidatorTests
         Assert.Equal(shouldBeValid, result.IsValid);
     }
 
+    // A browser posts nothing for a cleared checkbox, and the form builder does not mark one
+    // required: its absence from a submission is "false", not a missing value.
+    [Theory]
+    [InlineData(FormMode.Insert)]
+    [InlineData(FormMode.Update)]
+    public void Validate_NotNullBitColumn_LeftUnchecked_IsValid(FormMode mode)
+    {
+        var table = DbModelTestFixture.Create()
+            .WithTable("Settings", t => t
+                .WithColumn("Id", "int", isPrimaryKey: true)
+                .WithColumn("IsActive", "bit"))
+            .Build()
+            .GetTableFromDbName("Settings");
+
+        var result = new BifrostFormValidator().Validate(new Dictionary<string, string?>(), table, mode);
+
+        Assert.True(result.IsValid);
+    }
+
+    [Fact]
+    public void Validate_BitColumnConfiguredRequired_LeftUnchecked_IsRefused()
+    {
+        var table = CreateTableWithBoolColumn();
+        var metadata = new FormsMetadataConfiguration().ConfigureColumn("Settings", "IsActive", c => c.Required = true);
+
+        var result = new BifrostFormValidator().Validate(new Dictionary<string, string?>(), table, FormMode.Insert, metadata);
+
+        Assert.False(result.IsValid);
+    }
+
     #endregion
 
     #region Type Validation - DateTime

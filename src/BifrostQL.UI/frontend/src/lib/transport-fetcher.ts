@@ -21,6 +21,7 @@
  * editor queries instead of only driving a health probe.
  */
 
+import { validationMessage } from "@bifrostql/react";
 import type { GraphQLFetcher } from "@standardbeagle/edit-db";
 import type { QueryTransport, QueryTransportOptions } from "./transport";
 
@@ -47,7 +48,7 @@ export class GraphQLRequestError extends Error {
   readonly data?: unknown;
 
   constructor(errors: string[], data?: unknown, codes: string[] = []) {
-    super(errors.join("; "));
+    super(validationMessage(errors.map((message) => ({ message }))));
     this.name = "GraphQLRequestError";
     this.errors = errors.map((message, i) =>
       codes[i] ? { message, extensions: { code: codes[i] } } : { message }
@@ -77,7 +78,7 @@ export class TransportGraphQLFetcher implements GraphQLFetcher {
       // A non-2xx status is no GraphQL answer: reject with a plain Error, so the
       // editor's data layer treats the write as possibly applied and repeats its
       // Idempotency-Key on the retry instead of minting a new one.
-      throw new Error((errors ?? []).join("; ") || `HTTP ${status}`);
+      throw new Error(validationMessage((errors ?? []).map((message) => ({ message }))) || `HTTP ${status}`);
     }
     if ((errors ?? []).length > 0) {
       // The Editor's hooks rely on the fetcher rejecting so react-query can

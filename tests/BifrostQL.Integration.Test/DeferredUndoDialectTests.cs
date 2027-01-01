@@ -985,15 +985,25 @@ public sealed class MySqlDeferredUndoDialectTests : DeferredUndoDialectTestBase
         (await CountAsync("posts", Draft)).Should().Be(1);
     }
 
-    /// <summary>Under MySQL's default sql_mode no insert stores a zero date, not even as the column's default.</summary>
+    /// <summary>
+    /// In strict mode MySQL stores the column's zero default only while its binary log is on (its own
+    /// default, and CI's server); with the log off (docker-compose.test.yml) the row can't come back.
+    /// </summary>
     [Fact]
-    public async Task UndoDelete_OfARowWithAZeroDate_IsAConflictInStrictMode()
+    public async Task UndoDelete_OfARowWithAZeroDate_InStrictModeRestoresItOrReportsAConflict()
     {
         Assert.SkipUnless(Available, "test database environment variable not set");
         var changeSet = await WriteAsync(DeleteOf("posts", 1));
 
-        ShouldBe(await UndoAsync(changeSet), changeSet, 0, Conflict("posts", 1, BifrostExecutionError.InvalidValueCode));
+        var result = await UndoAsync(changeSet);
 
+        if (Convert.ToInt64(await ScalarAsync("SELECT @@log_bin")) == 1)
+        {
+            result.Should().Be(new DeferredUndoResult(changeSet, 1, 0, false));
+            (await CountAsync("posts", Draft)).Should().Be(1);
+            return;
+        }
+        ShouldBe(result, changeSet, 0, Conflict("posts", 1, BifrostExecutionError.InvalidValueCode));
         (await CountAsync("posts", "1 = 1")).Should().Be(0);
     }
 

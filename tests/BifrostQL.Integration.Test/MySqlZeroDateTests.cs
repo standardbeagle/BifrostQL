@@ -199,18 +199,30 @@ public sealed class MySqlZeroDateTests : IAsyncLifetime
         (await ScalarAsync("SELECT CONCAT(title, '|', CAST(posted AS CHAR)) FROM posts WHERE id = 1")).Should().Be($"draft|{Zero}");
     }
 
-    /// <summary>MySQL's own refusal under its default sql_mode (error 1292), which also takes no zero date as a column's default.</summary>
+    /// <summary>
+    /// In strict mode the server decides: with its binary log on (MySQL's own default, and CI's
+    /// server) it stores the column's zero default, and with the log off (docker-compose.test.yml)
+    /// it refuses the row with error 1292.
+    /// </summary>
     [Fact]
-    public async Task An_insert_that_leaves_the_column_out_is_the_servers_to_refuse_in_strict_mode()
+    public async Task An_insert_that_leaves_the_column_out_is_the_servers_to_take_or_refuse_in_strict_mode()
     {
         Assert.SkipWhen(_host is null, SkipReason);
 
-        var refused = await PostAsync("""mutation { posts(insert: { id: 9, title: "new" }) }""");
+        var answer = await PostAsync("""mutation { posts(insert: { id: 9, title: "new" }) }""");
 
-        refused.RootElement.GetProperty("errors")[0].GetProperty("extensions").GetProperty("code").GetString().Should().Be("INVALID_VALUE");
-        (await ScalarAsync("SELECT COUNT(*) FROM posts WHERE id = 9")).Should().Be("0");
+        if ((await ScalarAsync("SELECT CAST(@@log_bin AS CHAR)")) == "1")
+        {
+            NoErrors(answer);
+            (await ScalarAsync("SELECT CAST(posted AS CHAR) FROM posts WHERE id = 9")).Should().Be(Zero);
+        }
+        else
+        {
+            answer.RootElement.GetProperty("errors")[0].GetProperty("extensions").GetProperty("code").GetString().Should().Be("INVALID_VALUE");
+            (await ScalarAsync("SELECT COUNT(*) FROM posts WHERE id = 9")).Should().Be("0");
+        }
         NoErrors(await PostAsync("""
-            mutation { posts(insert: { id: 9, title: "new", posted: "2026-01-02T00:00:00", day: "2026-01-02T00:00:00", stamped: "2026-01-02T00:00:00" }) }
+            mutation { posts(insert: { id: 10, title: "new", posted: "2026-01-02T00:00:00", day: "2026-01-02T00:00:00", stamped: "2026-01-02T00:00:00" }) }
             """));
     }
 

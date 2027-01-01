@@ -81,7 +81,7 @@ apply each breaking or behaviour-change step on the way.
   and not the page. In a column with the zero default, filters, groups, pivots and `ttl` treat the zero date as no date:
   `_eq: null` finds it and `_lt` does not. An update that leaves the column out keeps the stored value, and writing `null`
   to the `NOT NULL` column is refused. Where an `undo` would have to store a value the column refuses, such as a zero
-  date under MySQL's default `sql_mode`, it lists the row as a conflict with `INVALID_VALUE` and goes on with the other rows.
+  date in MySQL's strict mode with the binary log off, it lists the row as a conflict with `INVALID_VALUE` and goes on with the other rows.
   Remove `ConvertZeroDateTime=True` from the connection string if you set it, because it reads these dates as `0001-01-01`.
 - **An enum field reads a value stored in another spelling.** Where the column's collation ignores case (or the
   engine ignores trailing spaces), the foreign key accepts `OPEN` for the lookup value `open`, and the field read

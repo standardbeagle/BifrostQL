@@ -74,11 +74,32 @@ apply each breaking or behaviour-change step on the way.
 
 ### Added
 
+- **`<table>History` follows the table's `auto-filter`.** Give the history table a nullable column with the name, type
+  and size of each column the filter scopes reads on, and every entry records the row's value there (the old value for
+  a delete; a filter only a profile sets is recorded by writes through that profile). The trail then applies the
+  table's own filter: the same alternatives, the same bypass role, and `ACCESS_DENIED` for a missing claim. Entries
+  without a value in those columns, such as older ones, are read only by the bypass role until you fill the columns
+  in. A history table with an `auto-filter` or `policy-row-scope` of its own keeps that one. When the columns are not
+  there, model load logs a warning and the trail reads as before; `:root { history-require-scope: enabled }` makes it
+  a load error. A profile that stops the trail from following the filter needs `allowWidening`.
+
 - **`bifrost undo-scrub` clears erased rows from the undo store.** It reads the `erase` entries of the history tables
   and clears the stored values of the deltas written before each one. Run it once after upgrading if retention purges
   a `deferrable` table, and after restoring the undo store from a backup. From .NET it is `DeferredErasedRows.ClearRecordedErasuresAsync`.
 
 ### Changed
+
+- **gRPC server reflection and the data calls share one contract.** Reflection describes the methods and fields the
+  caller's own calls serve, from the same model, with the field numbers the server decodes, in write requests too.
+  Each reflection request is answered from the schema as loaded at that moment. A caller who may not see a table's
+  whole key is shown `List`, `Stream` and `Insert` for it, not the methods that address a row by key. Export the
+  descriptor set again for clients generated from one.
+- **A trail entry shows each recorded column as the row itself does.** Blind-index and `visibility: hidden` columns
+  are in neither image nor in `changed_columns`, for older entries too; blind-index columns are no longer recorded.
+  `changed_columns` leaves out a column the caller may not read, and the policy applies to the key in `entity_id` and
+  to the scope columns, whose fields are nullable when some caller may not read them. `before`, `after` and
+  `changed_columns` cannot be used in `filter` or `sort` when the table has a column that is encrypted, hidden or
+  withheld from the caller: that answers `ACCESS_DENIED`.
 
 - **A retention purge of a `deferrable` table erases the row from the undo store too.** `retain`, and `ttl` on a table
   without `soft-delete`, record no change set for the purge, and clear the values in the row's older deltas in the same
@@ -126,6 +147,16 @@ apply each breaking or behaviour-change step on the way.
   row again while the first delete was still pending. A pass now passes over a row whose purge is pending. Approving
   the change deletes the row. After a rejection, the next pass queues the row again. Purges queued before the upgrade
   are not recognised, so their rows are queued one more time.
+- **`_hardDelete` on a table with `approval: enabled` is refused.** The change was queued as a plain delete, so an
+  approved one only marked the row deleted. The request now answers `ACCESS_DENIED`, "Hard delete on 'dbo.orders' is not
+  available: deletes of this table wait for approval, and an approved delete is a soft delete. Send the delete without
+  '_hardDelete'.", and nothing is queued. This holds for `_batch`, `delta` and mutation intents too. A change that is
+  already queued is still approved as a soft delete.
+
+### Fixed
+
+- **A SQLite table whose column names differ only in characters GraphQL does not allow loads.** `first-name` and
+  `first_name` become `first_name` and `first_name_1`, as on the other engines.
 - **The engine metrics count every write.** Only a write that changed a row was counted, always as a success, so a
   failing or refused write did not show, and writes had no durations. Each mutation field and each adapter write is
   now one `write` request with an outcome of `success`, `error` or `denied`, and records its transformer and SQL

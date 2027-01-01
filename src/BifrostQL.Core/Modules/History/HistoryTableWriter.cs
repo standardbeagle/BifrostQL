@@ -55,6 +55,9 @@ namespace BifrostQL.Core.Modules.History
             // are authorized by plain column predicates against the trail itself.
             if (record.TenantScopeColumn is not null)
                 historyRow[record.TenantScopeColumn] = record.TenantScopeValue;
+            // The auto-filter columns the history table carries, for the same reason.
+            foreach (var (column, value) in record.AutoFilterValues)
+                historyRow[column] = value;
             return historyRow;
         }
 

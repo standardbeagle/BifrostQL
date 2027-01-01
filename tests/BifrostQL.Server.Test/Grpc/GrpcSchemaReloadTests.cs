@@ -1,6 +1,7 @@
 using BifrostQL.Server.Grpc;
 using BifrostQL.Core.Model;
 using BifrostQL.Server.SchemaReload;
+using BifrostQL.Server.Test.SchemaReload;
 using FluentAssertions;
 using Grpc.Core;
 using Microsoft.Extensions.DependencyInjection;
@@ -132,18 +133,6 @@ namespace BifrostQL.Server.Test.Grpc
 
             var rows = await client.ListAsync("documents", User(), orderBy: "id asc");
             rows.Select(r => r["title"]).Should().Equal("renamed", "second");
-        }
-
-        /// <summary>Database-sourced metadata the test changes between loads, as a migration would.</summary>
-        private sealed class SwitchableMetadataSource : IMetadataSource
-        {
-            public IDictionary<string, IDictionary<string, object?>> Tables { get; set; } =
-                new Dictionary<string, IDictionary<string, object?>>(StringComparer.OrdinalIgnoreCase);
-
-            public int Priority => 100;
-
-            public Task<IDictionary<string, IDictionary<string, object?>>> LoadTableMetadataAsync()
-                => Task.FromResult(Tables);
         }
     }
 }

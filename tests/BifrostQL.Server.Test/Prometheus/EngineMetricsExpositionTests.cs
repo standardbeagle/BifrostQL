@@ -107,7 +107,7 @@ namespace BifrostQL.Server.Test.Prometheus
                 .Matches(text, "adapter=\"([^\"]+)\"")
                 .Select(m => m.Groups[1].Value).Distinct();
             adapterValues.Should().BeSubsetOf(new[]
-                { "graphql", "odata", "grpc", "prometheus", "pgwire", "resp", "mcp", "s3", "other" });
+                { "graphql", "odata", "grpc", "prometheus", "pgwire", "resp", "mcp", "s3", "ldap", "binary", "other" });
 
             var outcomeValues = System.Text.RegularExpressions.Regex
                 .Matches(text, "outcome=\"([^\"]+)\"")

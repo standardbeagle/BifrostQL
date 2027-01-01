@@ -151,6 +151,12 @@ apply each breaking or behaviour-change step on the way.
 
 ### Changed
 
+- **WordPress and Drupal account data is hidden unless you publish it.** In versions after NuGet 0.4.1326, the
+  columns `user_pass` and `user_activation_key` of `wp_users`, `activation_key` of `wp_signups` and `pass` of Drupal's
+  `users_field_data`, and the tables `wp_usermeta` and Drupal's `sessions`, have `visibility: hidden` by default.
+  `wp_users` has no `_meta` field then. A rule of your own wins: `"*.wp_usermeta { visibility: visible; }"` publishes
+  the table and brings `_meta` back. With `auto-detect-app: disabled` nothing is hidden.
+
 - **Breaking: a `blind-index` column belongs to one encrypted column.** Model load refuses two encrypted columns of a
   table that name the same `blind-index` column, and names both: give each its own index column. A
   `Connectors:ConnectionsTable` with a `blind-index` on `access_token`, `refresh_token` or `token_expires_at` is refused

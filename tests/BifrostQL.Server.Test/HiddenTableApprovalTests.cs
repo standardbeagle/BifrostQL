@@ -23,7 +23,7 @@ namespace BifrostQL.Server.Test;
 
 /// <summary>
 /// A <c>ttl</c> purge of a hidden table that requires approval queues its deletes like any other. Its
-/// approver decides them over HTTP, and nobody else learns that the table is there.
+/// approver finds and decides them over HTTP, and nobody else learns that the table is there.
 /// </summary>
 public sealed class HiddenTableApprovalTests : IAsyncDisposable
 {
@@ -138,10 +138,38 @@ public sealed class HiddenTableApprovalTests : IAsyncDisposable
         (await ScalarAsync("SELECT COUNT(*) FROM sessions")).Should().Be(1L);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ItsApprover_FindsTheChangeInTheList(bool exposedGate)
+    {
+        await StartAsync(exposedGate);
+        var change = (await ListedAsync("manager")).Should().ContainSingle().Subject;
+        change.Should().Be("main.sessions|delete|pending");
+    }
+
+    // The queue also holds a change to the table whose approver is "editor", and one that the caller requested.
+    [Theory]
+    [InlineData("manager", "main.sessions|delete|pending", "main.sessions|update|pending")]
+    [InlineData("editor", "main.notes|insert|pending", "main.sessions|update|pending")]
+    [InlineData("clerk", "main.sessions|update|pending")]
+    public async Task EachCaller_SeesOnlyTheChangesTheyMayDecideOrRequested(string role, params string[] listed)
+    {
+        await StartAsync(exposedGate: true);
+        await ExecAsync(
+            "INSERT INTO pending_changes (\"table\", op, intended_payload, requester, \"state\") VALUES " +
+            "('main.notes', 'insert', '{}', 'carl', 'pending'), ('main.sessions', 'update', '{}', 'dana', 'pending')");
+
+        (await ListedAsync(role)).Should().BeEquivalentTo(listed);
+    }
+
     [Fact]
     public async Task TheTable_StaysOutOfTheSchema()
     {
         await StartAsync(exposedGate: true);
+        (await SendAsync("{ sessions { data { id } } }", "manager")).TryGetProperty("errors", out _).Should().BeTrue();
+        (await SendAsync("{ __schema { types { name } } }", "manager")).GetProperty("data").ToString()
+            .Should().Contain("\"notes\"").And.NotContain("sessions");
         (await MutateAsync("sessions(delete: { id: 1 })", "manager")).Should().Contain("sessions");
         (await ScalarAsync("SELECT COUNT(*) FROM sessions")).Should().Be(1L);
     }
@@ -149,11 +177,22 @@ public sealed class HiddenTableApprovalTests : IAsyncDisposable
     /// <summary>Sends one mutation field; returns the error message, or null.</summary>
     private async Task<string?> MutateAsync(string field, string role)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Post, "/graphql") { Content = JsonContent.Create(new { query = $"mutation {{ {field} }}" }) };
+        var reply = await SendAsync($"mutation {{ {field} }}", role);
+        return reply.TryGetProperty("errors", out var errors) ? errors[0].GetProperty("message").GetString() : null;
+    }
+
+    /// <summary>The changes <c>pending_changes</c> lists, each as table, operation and state.</summary>
+    private async Task<IReadOnlyList<string>> ListedAsync(string role)
+        => (await SendAsync("{ pending_changes { data { table op state } } }", role))
+            .GetProperty("data").GetProperty("pending_changes").GetProperty("data").EnumerateArray()
+            .Select(row => $"{row.GetProperty("table")}|{row.GetProperty("op")}|{row.GetProperty("state")}").ToArray();
+
+    private async Task<JsonElement> SendAsync(string query, string role)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/graphql") { Content = JsonContent.Create(new { query }) };
         request.Headers.Add("X-Test-Role", role);
         var response = await _client.SendAsync(request);
-        var reply = JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement;
-        return reply.TryGetProperty("errors", out var errors) ? errors[0].GetProperty("message").GetString() : null;
+        return JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement;
     }
 
     private async Task ExecAsync(string sql)

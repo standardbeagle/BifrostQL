@@ -14,6 +14,7 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Xunit;
@@ -26,8 +27,6 @@ namespace BifrostQL.Server.Test;
 /// </summary>
 public sealed class HiddenTableApprovalTests : IAsyncDisposable
 {
-    // The row expires only for the engine under test: the host's own purge loop runs on the real clock.
-    private static readonly DateTime Now = new(2200, 1, 1, 0, 0, 0, DateTimeKind.Utc);
     private const string Unavailable = "The approval target table is unavailable.";
 
     private readonly LogLines _log = new();
@@ -43,7 +42,7 @@ public sealed class HiddenTableApprovalTests : IAsyncDisposable
         await ExecAsync(
             "CREATE TABLE notes (id INTEGER PRIMARY KEY, title TEXT NOT NULL);" +
             "CREATE TABLE sessions (id INTEGER PRIMARY KEY, seen DATETIME NULL);" +
-            "INSERT INTO sessions (id, seen) VALUES (1, '2100-01-01 00:00:00');" +
+            "INSERT INTO sessions (id, seen) VALUES (1, '2000-01-01 00:00:00');" +
             "CREATE TABLE pending_changes (id INTEGER PRIMARY KEY, \"table\" TEXT NOT NULL, op TEXT NOT NULL, " +
             "intended_payload TEXT NOT NULL, requester TEXT NULL, tenant TEXT NULL, requester_context TEXT NULL, " +
             "\"state\" TEXT NOT NULL, approver TEXT NULL, decided_at TEXT NULL, reason TEXT NULL);");
@@ -71,6 +70,8 @@ public sealed class HiddenTableApprovalTests : IAsyncDisposable
                         .BindConfiguration(config.GetSection("Bifrost"))
                         .BindConnectionString($"Data Source={_dbPath}")
                         .BindProvider("sqlite"));
+                    // The host's own purge loop would race the sweeps of the test.
+                    services.RemoveAll<IHostedService>();
                 });
                 web.Configure(app =>
                 {
@@ -91,8 +92,7 @@ public sealed class HiddenTableApprovalTests : IAsyncDisposable
         await new RetentionPurgeEngine(
             _host.Services.GetRequiredService<IQueryIntentExecutor>(),
             _host.Services.GetRequiredService<IMutationIntentExecutor>(),
-            _host.Services.GetRequiredService<PathCache<Inputs>>(),
-            clock: () => Now).PurgeEndpointsOnceAsync(CancellationToken.None);
+            _host.Services.GetRequiredService<PathCache<Inputs>>()).PurgeEndpointsOnceAsync(CancellationToken.None);
         (await ScalarAsync("SELECT COUNT(*) FROM pending_changes WHERE state = 'pending'")).Should().Be(1L);
     }
 

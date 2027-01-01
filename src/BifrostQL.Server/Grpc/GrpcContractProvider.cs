@@ -119,11 +119,15 @@ namespace BifrostQL.Server.Grpc
                 : null;
 
         /// <summary>
-        /// Whether the endpoint's own live model still opts a <paramref name="mapped"/> table into
-        /// the write RPCs.
+        /// Whether a <paramref name="mapped"/> table takes writes from the caller now: both the
+        /// endpoint's own live model and the caller's model opt it in. A profile can therefore
+        /// close the write RPCs for its callers and never open them.
         /// </summary>
-        public static bool IsWritable(IDbModel endpointModel, IDbTable mapped)
-            => endpointModel.TryGetTableFromDbName(mapped.TableSchema, mapped.DbName, out var live)
+        public static bool IsWritable(IDbModel endpointModel, IDbModel callerModel, IDbTable mapped)
+            => OptsIn(endpointModel, mapped) && OptsIn(callerModel, mapped);
+
+        private static bool OptsIn(IDbModel model, IDbTable mapped)
+            => model.TryGetTableFromDbName(mapped.TableSchema, mapped.DbName, out var live)
                 && GrpcSchemaGenerator.GrpcWriteEnabled(live);
 
         /// <summary>
@@ -155,7 +159,7 @@ namespace BifrostQL.Server.Grpc
 
             return GrpcSchemaGenerator.BuildContract(visible, built.FullManifest,
                 writable: mapped => _options.EnableWrites && GrpcSchemaGenerator.GrpcWriteEnabled(mapped)
-                    && IsWritable(endpointModel, mapped),
+                    && IsWritable(endpointModel, callerModel, mapped),
                 addressable: addressable.Contains);
         }
 

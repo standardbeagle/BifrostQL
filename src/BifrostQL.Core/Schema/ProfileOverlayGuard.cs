@@ -37,7 +37,8 @@ namespace BifrostQL.Core.Schema;
 /// update), <c>policy-actions</c> on a table the base leaves without any policy, the
 /// <c>polymorphic-*</c> keys on such a table over columns the base neither hides nor encrypts, and
 /// the chat connector keys on a table the base gives no <c>chat-connector</c>;</item>
-/// <item>set <c>policy-default: deny</c>, over <c>allow</c> too.</item>
+/// <item>set <c>policy-default: deny</c>, over <c>allow</c> too;</item>
+/// <item>give <c>grpc-write</c> any value but <c>enabled</c>, which closes the gRPC write methods.</item>
 /// </list>
 /// A profile whose metadata stops a trail from following its table's <c>auto-filter</c>, such as a
 /// row filter added to the history table, is refused too.
@@ -124,7 +125,7 @@ public static class ProfileOverlayGuard
         throw new ProfileOverlayWideningException(
             $"Profile '{profile.Name}' metadata widens the base rules: {string.Join("; ", widened)}. " +
             "A profile overlay may set labels, descriptions and other presentation keys, add links and chat tables, " +
-            "and tighten tenant, soft-delete, visibility and policy rules; every other key must keep its base value. " +
+            "tighten tenant, soft-delete, visibility and policy rules, and close gRPC writes; every other key must keep its base value. " +
             "Remove the change, or set 'allowWidening: true' on the profile to allow it.");
     }
 
@@ -219,7 +220,7 @@ public static class ProfileOverlayGuard
                    && Value(baseMetadata, MetadataKeys.Cdc.EmitEvents) is null;
         if (string.Equals(key, MetadataKeys.Policy.Actions, StringComparison.OrdinalIgnoreCase))
             return !baseRestricted;
-        return DeniesByDefault(key, profileValue);
+        return DeniesByDefault(key, profileValue) || KeepsGrpcWritesClosed(key, profileValue);
     }
 
     private static bool DeniesByDefault(string key, string value)
@@ -238,7 +239,14 @@ public static class ProfileOverlayGuard
            || (SubsetKeys.Contains(key) && Tokens(profileValue) is { Count: > 0 } kept && kept.IsSubsetOf(Tokens(baseValue)))
            || (string.Equals(key, MetadataKeys.Policy.Actions, StringComparison.OrdinalIgnoreCase)
                && KeepsSomeActions(baseValue, profileValue))
+           || KeepsGrpcWritesClosed(key, profileValue)
            || DeniesByDefault(key, profileValue);
+
+    // 'enabled' is the one value that opens the gRPC write methods; any other closes them, over an
+    // unset base too, so a base that withdraws its opt-in does not turn such a profile into an error.
+    private static bool KeepsGrpcWritesClosed(string key, string profileValue)
+        => string.Equals(key, MetadataKeys.Grpc.WriteEnabled, StringComparison.OrdinalIgnoreCase)
+           && !string.Equals(profileValue, MetadataKeys.Grpc.Enabled, StringComparison.OrdinalIgnoreCase);
 
     // policy-actions as the policy itself reads it: every action the profile keeps is the base's,
     // with the same grants. With none left the key would say nothing, and the table would have no policy.

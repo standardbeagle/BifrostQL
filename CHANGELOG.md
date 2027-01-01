@@ -310,8 +310,8 @@ apply each breaking or behaviour-change step on the way.
 - **`ROUND(price)` works on SQL Server.** `ROUND` takes one or two arguments, in `computed-expr` and in
   `SqlExprBuilder`; SQL Server, which has no one-argument form, gets `ROUND(price, 0)`.
 
-- **`ROUND(amount, 2)` works on a PostgreSQL `numeric` column.** The digit count was bound as a type `round` does not
-  take, so selecting the column failed with a database error. A whole number written in a `computed-expr` is also
+- **`ROUND(x, 2)` works on PostgreSQL,** over `numeric` and float columns. The digit count was bound as a type
+  `round` does not take, and `round` takes no float with a count, so selecting the column failed with a database error. A whole number written in a `computed-expr` is also
   bound as an integer on every database, where it was a decimal, which the SQLite driver binds as text.
 - **`_dbSchema` no longer calls a column writable that only the server fills.** `writable` is now `false` on identity,
   computed and `populate` columns, where `isReadOnly` is `true`, for every caller. `BifrostTable`, `useBifrostTable`,

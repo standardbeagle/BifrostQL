@@ -526,7 +526,7 @@ Don't force multi-step workflows into a custom `IMutationTransformer`. A transfo
 
 ## The audit log
 
-The audit trail is an ordinary tenant-scoped BifrostQL table (`audit_log`). It's append-only by convention: workflow endpoints insert rows, and nothing updates or deletes them.
+The audit trail is a tenant-scoped BifrostQL table (`audit_log`). It's append-only by convention: workflow endpoints insert rows, and nothing updates or deletes them.
 
 | Column | Purpose |
 |--------|---------|
@@ -554,7 +554,13 @@ Plain single-row CRUD edits don't need an `audit_log` row when table audit colum
 
 The `dbo.audit_log` rule in the renewal set-up above combines tenant scoping with append-only permissions (swap `dbo` for `public` on PostgreSQL or `main` on SQLite).
 
-Because `audit_log` is a regular BifrostQL table carrying `tenant-filter: tenant_id` and `auto-filter: tenant_id:tenant_ids`:
+In versions after NuGet `0.4.1326`, `audit_log` on a host where any table has a `state-column`, and every table that `state-audit-table` names, is closed to API callers until a base rule names it without a wildcard and lists the action:
+
+- `read` opens reading and `create` opens inserts, each on its own, and a bracketed grant such as `create[workflow.audit]` opens the action for its holders.
+- `update` and `delete` stay refused with `ACCESS_DENIED` whatever the rule lists.
+- A profile can narrow the rule and never widens it, and each endpoint of the host needs its own rule.
+
+The `dbo.audit_log` rule on this page already opens what the page uses. Once `audit_log` is opened for reading, with `tenant-filter: tenant_id` and `auto-filter: tenant_id:tenant_ids`, these hold:
 
 - **Clients can query it through `/graphql`:** Queries such as `{ audit_log { data { action summary created_at } } }` support filtering, sorting, and joins with no custom resolver code. This page creates no users table, though when your database has one (such as `app_users`) with a foreign key from `audit_log`, GraphQL queries can join `actor_user_id` to it directly.
 - **Tenant scoping runs automatically:** `tenant-filter` pins every read to the caller's active `tenant_id`, and `auto-filter` AND-composes an `IN` clause against the caller's `tenant_ids` membership set. A missing tenant context fails closed, so a caller can never read another tenant's audit rows.
@@ -564,8 +570,10 @@ Every write on `IBifrostWorkflowExecutor` runs through the mutation policy check
 Adding `create[workflow.audit]` to `policy-actions` keeps `audit_log` append-only and blocks direct client inserts while letting sidecar endpoints write:
 
 - **Reads (`read`):** Any authenticated tenant member can read `audit_log`, scoped by `tenant-filter` and `auto-filter`.
-- **Updates and deletes:** Both actions are unlisted, so `PolicyEvaluator` refuses them for everyone, including holders of `:root { policy-admin-role }`.
+- **Updates and deletes:** Both actions are unlisted, so they're refused for everyone, including holders of `:root { policy-admin-role }`.
 - **Creates (`create[workflow.audit]`):** Direct client mutations lack `workflow.audit` and are refused. Inside the sidecar endpoint, `UserContexts.Copy(userContext)` copies the context and adds `"workflow.audit"` to `permissions`, keeping `tenant_id` and `user_id` intact. Callers holding `:root { policy-admin-role }` also satisfy a bracketed grant, so assign `policy-admin-role` only to trusted administrators.
+
+Whoever may `create` can write any row into the audit table, with any `action` and `entity_id`. State transitions need no `create`; see [Commit the audit row with the transition](/BifrostQL/guides/state-machines/#commit-the-audit-row-with-the-transition).
 
 ## Transaction behavior and limits
 

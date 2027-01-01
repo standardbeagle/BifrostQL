@@ -394,7 +394,7 @@ mutation {
 }
 ```
 
-After the transition commits, BifrostQL writes the row into `audit_log` itself, past that table's policies. Callers need no access on `audit_log` for the move to be recorded; give `read` only to people who should query the log. For Ana's move of invoice 3, `audit_log` records `dbo.invoices.sent->paid`, `dbo.invoices`, `{"id":3}`, `ana`, and `invoice.paid`, plus the UTC timestamp.
+After the transition commits, BifrostQL writes the row into `audit_log` itself, whether or not callers may read or insert into it. In versions after NuGet `0.4.1326`, `audit_log` is closed to API callers on a host where any table has a `state-column`, until a base rule names it without a wildcard, such as `dbo.audit_log { policy-actions: read }`. Give `read` only to people who should query the log, using a grant in brackets such as `read[auditor]`. For Ana's move of invoice 3, `audit_log` records `dbo.invoices.sent->paid`, `dbo.invoices`, `{"id":3}`, `ana`, and `invoice.paid`, plus the UTC timestamp.
 
 The table below lists every audit field, the default `audit_log` column it fills, and the value BifrostQL writes. Both audit modes use the first seven columns by default; the last three fields (`from`, `to`, and `reason`) are available when you map custom columns under [Commit the audit row with the transition](#commit-the-audit-row-with-the-transition).
 
@@ -403,7 +403,7 @@ The table below lists every audit field, the default `audit_log` column it fills
 | `action` | `action` | The transition label formatted as `<schema>.<table>.<from>-><to>` (for example `dbo.invoices.sent->paid`). |
 | `entity` | `entity_type` | The schema-qualified table name (for example `dbo.invoices`). |
 | `entity-id` | `entity_id` | The row's full primary key serialized as a JSON object (for example `{"id":3}`), matching change history so composite keys include every key column. |
-| `actor` | `actor_user_id` | The caller's user ID (`"anonymous"` when absent), stored as a number when numeric. `:root { user-audit-key }` doesn't change this value. |
+| `actor` | `actor_user_id` | The caller's user ID (`"anonymous"` when absent), stored as a number when numeric. `:root { user-audit-key }` doesn't change this value. Use a text column when a user ID can be text. A numeric column refuses a text value, so in `after-commit` mode that audit row isn't written and the failure is logged. |
 | `tenant` | `tenant_id` | The request's tenant value (stored as a number when numeric). In `after-commit` mode it is written only when `tenant-context-key` resolves a non-null tenant; in `in-transaction` mode it is `null` when absent. |
 | `event` | `summary` | The transition's `@event` suffix, or `"StateTransitioned"` when `@event` is omitted. |
 | `at` | `created_at` | The UTC time of the write: formatted as `yyyy-MM-dd HH:mm:ss` in `after-commit` mode, and accepted by columns with or without a time zone in `in-transaction` mode. |
@@ -455,7 +455,7 @@ Reasons follow these rules:
 
 **Triggers and audit-table protection:** A trigger on the audit table that drops the inserted row counts as a failure, except SQL Server `INSTEAD OF` triggers, which report the row as inserted regardless. Error codes listed in `db-error-passthrough` (database error codes configured to pass through to callers) pass through from the audit table as well.
 
-Protect the audit table with `policy-actions: read` or `visibility: hidden` so callers can't insert or modify rows directly. BifrostQL writes the audit row itself, skipping the audit table's policies, tenant filter, and `populate` columns, so `visibility: hidden` works cleanly.
+In versions after NuGet `0.4.1326`, the audit table is closed to API callers for reading and writing until a base rule names it without a wildcard. `dbo.member_moves { policy-actions: read }` opens it for reading, and adding `create` to that list opens inserts. Updates and deletes stay refused with `ACCESS_DENIED` whatever the rule lists. On earlier versions, set `policy-actions: read` or `visibility: hidden` so callers can't insert or modify rows directly. BifrostQL writes the audit row itself, skipping the audit table's policies, tenant filter, and `populate` columns, so `visibility: hidden` works cleanly.
 
 ## Run custom transition observers
 
@@ -490,7 +490,7 @@ A missing or invalid key logs the table, key name, value, and reason as shown in
 | `transition-not-by-messages` | `\|`-separated `from->to = Sentence.` entries | No | None | Each entry needs `=` and a sentence, names a transition that has a `transition-not-by` rule, and appears once. |
 | `transition-actors` | Comma-separated `state:column` entries | No | None | The state must be in `states`; the column must exist, be nullable, have no database default, and not be a key, the state column, or a `populate` column; each column appears once; the model must set `:root { user-audit-key }`. |
 | `state-audit` | `after-commit` or `in-transaction` | No | `after-commit` | Any other value is invalid. |
-| `state-audit-table` | `schema.table` or bare table name | No | `audit_log` | This key requires `state-audit: in-transaction`, and the target must exist as a different table. |
+| `state-audit-table` | `schema.table` or bare table name | No | `audit_log` | This key requires `state-audit: in-transaction`, and the target must exist as a different table. In versions after NuGet `0.4.1326`, API callers can't reach the table until a base rule opens it (see [Commit the audit row with the transition](#commit-the-audit-row-with-the-transition)). |
 | `state-audit-columns` | Comma-separated `field=column` entries | No | The `audit_log` columns | This key requires `state-audit: in-transaction`; every listed column must exist without being identity, computed, or encrypted, and every required column of the audit table must appear. |
 
 ## Related

@@ -96,10 +96,10 @@ CREATE INDEX IX___history_entity ON dbo.__history (entity, entity_id, id DESC);
 
 </details>
 
-Next, create `change_sets` and `change_set_deltas`. On the endpoint that uses undo, both store tables must exist in the database and stay published in the GraphQL model, so don't mark them `visibility: hidden`. BifrostQL looks up both tables in the published model, and if either is missing, the configuration is invalid.
+Next, create `change_sets` and `change_set_deltas`. On the endpoint that uses undo, both store tables must exist in the database, and neither may be marked `visibility: hidden`. If either is missing, the configuration is invalid.
 
 :::caution
-On a host with tenants, every caller can read all tenants' change sets unless you scope `change_sets` in `BifrostQL:Metadata`:
+In versions after NuGet `0.4.1326`, callers can read `change_sets` only where a base rule in `BifrostQL:Metadata` names it and lists `read`. On a host with tenants, keep `tenant-filter: tenant` in that rule so each caller sees only their own tenant's change sets. Without it, whoever can read the table sees every tenant's change sets. On a database without tenants, leave `tenant-filter` out. The rule below is for a host with tenants, and it works on earlier versions too:
 
 ```text
 dbo.change_sets { tenant-filter: tenant; policy-actions: read }
@@ -185,20 +185,21 @@ CREATE INDEX ix_change_set_deltas_table
 
 ### 3. Add the metadata rules
 
-Add two strings to `BifrostQL:Metadata` in `appsettings.json` and restart the host:
+Add three strings to `BifrostQL:Metadata` in `appsettings.json` and restart the host:
 
 ```json
 {
   "BifrostQL": {
     "Metadata": [
       ":root { history-table: dbo.__history }",
-      "dbo.orders { deferrable: enabled; undo-window: 90d; concurrency-token: version; history: enabled }"
+      "dbo.orders { deferrable: enabled; undo-window: 90d; concurrency-token: version; history: enabled }",
+      "dbo.change_sets { policy-actions: read }"
     ]
   }
 }
 ```
 
-Whenever any table sets `deferrable: enabled`, BifrostQL adds the `undo` mutation to the GraphQL schema.
+Whenever any table sets `deferrable: enabled`, BifrostQL adds the `undo` mutation to the GraphQL schema. The third rule lets callers read `change_sets`, which Sam needs in the lookup step below. The `undo` mutation itself, the review queue, and the release pass work without it.
 
 If a metadata rule is invalid, or a required store table or column is missing, the web host process still starts. BifrostQL then serves nothing on that endpoint. Every request receives HTTP 200 with one error: `The server's BifrostQL configuration is invalid; an operator must correct it. The server log names the problem.` Check the server log for the table, key, and reason. For example, if you mistype `undo-window: 90days`, the log names `dbo.orders`, the `undo-window` key, the invalid token `90days` with the parse reason, and the accepted format (a positive integer followed by `d` for days or `h` for hours, such as `90d` or `12h`).
 
@@ -232,7 +233,7 @@ Table mutations return only the affected key or row count, never the change set 
 
 ### 2. Sam looks up the change set ID
 
-Query `change_sets` to find the transaction. On a fresh `shop` database, Sam's batch is the newest `held` row, so `limit: 1` returns it right away. On a busy database, ask for several rows (a higher `limit`) and compare `requester`, `created_at`, and `tables` to pick the right one. Don't undo a change set you can't identify. Without sign-in, `requester` is `null`, so leave `requester: { _eq: "sam" }` out of the filter.
+Query `change_sets` to find the transaction. On a fresh `shop` database, Sam's batch is the newest `held` row, so `limit: 1` returns it right away. On a busy database, ask for several rows (a higher `limit`) and compare `requester`, `created_at`, and `tables` to pick the right one. Don't undo a change set you can't identify. Without sign-in, `requester` is `null`, so leave `requester: { _eq: "sam" }` out of the filter. If the query fails with `Cannot query field 'change_sets' on type 'database'`, the `dbo.change_sets` rule from [step 3](#3-add-the-metadata-rules) is missing.
 
 ```graphql
 {
@@ -373,17 +374,17 @@ Row-level scopes (`policy-row-scope`, `auto-filter`, and row-level `policy-write
 
 ### Store table access
 
-Direct writes to `change_sets` or `change_set_deltas` fail with `ACCESS_DENIED` on every mutation entry point. Writing directly to `change_sets` returns `"Table 'dbo.change_sets' is an internal deferred-effects table and is not writable. Change sets and reverse deltas are written only by the deferred-effects hook, in the tracked write's transaction."`
+Where `change_sets` or `change_set_deltas` is in the schema, direct writes to either table fail with `ACCESS_DENIED` on every mutation entry point. Writing directly to `change_sets` returns `"Table 'dbo.change_sets' is an internal deferred-effects table and is not writable. Its rows are written only by writes to a deferrable table, the undo and review of a change set, the release pass and the database itself."` Where `change_sets` isn't opened, it has no mutation field, so a direct write fails as an unknown field.
 
-On an endpoint with a `deferrable` table, every API read of `change_set_deltas` also fails with `ACCESS_DENIED` (`"Access denied by authorization policy."`), whether through GraphQL, aggregates, joins, or protocol adapters. That refusal applies regardless of what transformers the host registers, because `change_set_deltas` holds full row images without a tenant column. Reads of `change_sets` stay open on that endpoint so callers can look up change set IDs; on a host with tenants, add the tenant filter from [step 2](#2-create-the-history-and-store-tables). BifrostQL's own capture hook and its undo, release, and review engines reach both tables with direct SQL, so these API refusals and table policies never block internal capture or replay.
+On an endpoint with a `deferrable` table, every API read of `change_set_deltas` also fails with `ACCESS_DENIED` (`"Access denied by authorization policy."`), whether through GraphQL, aggregates, joins, or protocol adapters. That refusal applies regardless of what transformers the host registers, because `change_set_deltas` holds full row images without a tenant column. No rule opens it on that endpoint. Callers can read `change_sets` on that endpoint only through the rule from [step 2](#2-create-the-history-and-store-tables), keeping `tenant-filter: tenant` on a host with tenants. BifrostQL's own capture hook and its undo, release, and review engines reach both tables with direct SQL, so these API refusals and table policies never block internal capture or replay.
 
-In versions after NuGet `0.4.1326`, `change_sets` and `change_set_deltas` are BifrostQL's own tables, so an endpoint publishes them only when at least one table in the metadata a request runs under (its profile included) is `deferrable`. Up to that version, both tables were published on every endpoint whose database holds them. A second endpoint on the same database without a `deferrable` table has neither in its schema: a query for either fails as an unknown field, and the other protocols don't list them either. To list what was undone from an admin or reporting endpoint on that database, name `change_sets` in its base metadata without a wildcard:
+In versions after NuGet `0.4.1326`, `change_sets` is closed on every endpoint, with or without a `deferrable` table, until that endpoint's base metadata names it without a wildcard and lists `read` (`visibility: visible` on the named rule opens it too). Until then, a query for it fails as an unknown field, and the other protocols don't list it. An endpoint without a `deferrable` table also leaves `change_set_deltas` out of its schema. To read `change_sets` from the undo endpoint or from an admin or reporting endpoint on that database, name it in that endpoint's base metadata without a wildcard:
 
 ```text
-dbo.change_sets { visibility: visible; tenant-filter: tenant; policy-actions: read }
+dbo.change_sets { tenant-filter: tenant; policy-actions: read }
 ```
 
-That rule makes `change_sets` read-only there, and writes still fail with `ACCESS_DENIED`. You can open `change_set_deltas` the same way on such an endpoint. Be careful before doing so: because `change_set_deltas` has no tenant column and holds whole rows, anyone who can read it sees every tenant's old values. A profile can hide a table that the base metadata opened, while a profile's own `visibility: visible` doesn't open a closed table. If only a profile marks a table `deferrable`, requests without that profile need the base-metadata rule above to read `change_sets`.
+That rule makes `change_sets` read-only, and writes still fail with `ACCESS_DENIED`. On an endpoint without a `deferrable` table, `change_set_deltas` opens for reading only with `visibility: visible` on a rule that names it. Be careful before doing so: because `change_set_deltas` has no tenant column and holds whole rows, anyone who can read it sees every tenant's old values. Listing `policy-actions: read` alone doesn't open `change_set_deltas`. A profile can hide a table that the base metadata opened, while a profile's own rule doesn't open a closed table.
 
 ### How each write reverses
 

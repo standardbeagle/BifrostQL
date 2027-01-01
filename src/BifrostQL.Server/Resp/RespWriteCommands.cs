@@ -109,7 +109,7 @@ namespace BifrostQL.Server.Resp
         protected override async Task<RespValue> ExecuteAsync(
             RespCommandContext context, IDbModel model, IMutationIntentExecutor executor, CancellationToken cancellationToken)
         {
-            var parse = RespReadEngine.ParseKey(model, context.Arguments[1]);
+            var parse = RespReadEngine.ParseKey(model, context.Arguments[1], context.Session.UserContext, PolicyAction.Update);
             if (!parse.Ok)
                 return RespValue.Err(parse.Error!);
             var key = parse.Key!;
@@ -159,7 +159,7 @@ namespace BifrostQL.Server.Resp
         protected override async Task<RespValue> ExecuteAsync(
             RespCommandContext context, IDbModel model, IMutationIntentExecutor executor, CancellationToken cancellationToken)
         {
-            var parse = RespReadEngine.ParseKey(model, context.Arguments[1]);
+            var parse = RespReadEngine.ParseKey(model, context.Arguments[1], context.Session.UserContext, PolicyAction.Update);
             if (!parse.Ok)
                 return RespValue.Err(parse.Error!);
             var key = parse.Key!;
@@ -221,7 +221,7 @@ namespace BifrostQL.Server.Resp
             var keys = new List<RespKey>(context.Arguments.Count - 1);
             for (var i = 1; i < context.Arguments.Count; i++)
             {
-                var parse = RespReadEngine.ParseKey(model, context.Arguments[i]);
+                var parse = RespReadEngine.ParseKey(model, context.Arguments[i], context.Session.UserContext, PolicyAction.Delete);
                 if (!parse.Ok)
                     return RespValue.Err(parse.Error!);
                 keys.Add(parse.Key!);
@@ -298,7 +298,7 @@ namespace BifrostQL.Server.Resp
             var pairs = new List<(RespKey Key, Dictionary<string, object?> Data)>((context.Arguments.Count - 1) / 2);
             for (var i = 1; i < context.Arguments.Count; i += 2)
             {
-                var parse = RespReadEngine.ParseKey(model, context.Arguments[i]);
+                var parse = RespReadEngine.ParseKey(model, context.Arguments[i], context.Session.UserContext, PolicyAction.Update);
                 if (!parse.Ok)
                     return RespValue.Err(parse.Error!);
                 var key = parse.Key!;

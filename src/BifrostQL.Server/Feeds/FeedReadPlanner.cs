@@ -214,7 +214,9 @@ namespace BifrostQL.Server.Feeds
                 Link = options.Link,
                 Description = options.Description,
                 Author = options.Author,
-                FeedId = options.Link,
+                // Name-based like the item ids, so it depends on neither the route's spelling, the
+                // format nor the request's host. An item name starts with the table name, never "\u001E".
+                FeedId = "urn:uuid:" + Uuid5(FeedNamespace, $"\u001Efeed\u001F{options.Link}\u001F{table.GraphQlName}").ToString("D"),
                 Updated = items.Count > 0 ? items.Max(item => item.Timestamp) : null,
                 Items = items,
             };

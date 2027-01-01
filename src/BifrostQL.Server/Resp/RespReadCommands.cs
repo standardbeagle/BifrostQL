@@ -1,3 +1,4 @@
+using BifrostQL.Core.Auth;
 using BifrostQL.Core.Model;
 using BifrostQL.Core.Resolvers;
 using Microsoft.Extensions.DependencyInjection;
@@ -79,7 +80,7 @@ namespace BifrostQL.Server.Resp
             var keys = new List<RespKey>(Math.Max(0, keyEnd - 1));
             for (var i = 1; i < keyEnd; i++)
             {
-                var parse = RespReadEngine.ParseKey(model, arguments[i], readerContext);
+                var parse = RespReadEngine.ParseKey(model, arguments[i], readerContext, PolicyAction.Read);
                 if (!parse.Ok)
                 {
                     // Fail fast on the first malformed key: honest, and never executes any key.

@@ -256,6 +256,7 @@ namespace BifrostQL.Core.Auth
     }
     public static class SchemaReadVisibility
     {
+        public static System.Collections.Generic.IReadOnlyList<BifrostQL.Core.Model.IDbTable> AddressableTables(System.Collections.Generic.IEnumerable<BifrostQL.Core.Model.IDbTable> candidates, BifrostQL.Core.Auth.PolicyAction action, System.Collections.Generic.IDictionary<string, object?> userContext) { }
         public static string ClientName(System.Collections.Generic.IReadOnlyCollection<BifrostQL.Core.Auth.VisibleTable> visible, BifrostQL.Core.Model.IDbTable table) { }
         public static BifrostQL.Core.Auth.VisibleTable? Find(System.Collections.Generic.IEnumerable<BifrostQL.Core.Auth.VisibleTable> visible, BifrostQL.Core.Model.IDbTable table) { }
         public static BifrostQL.Core.Auth.VisibleTable? FindByClientName(System.Collections.Generic.IReadOnlyCollection<BifrostQL.Core.Auth.VisibleTable> visible, string clientName) { }
@@ -3479,12 +3480,15 @@ namespace BifrostQL.Core.Observers
         Mcp = 6,
         S3 = 7,
         Other = 8,
+        Ldap = 9,
+        Binary = 10,
     }
     public sealed class EngineConnectionReading : System.IEquatable<BifrostQL.Core.Observers.EngineConnectionReading>
     {
         public EngineConnectionReading(BifrostQL.Core.Observers.EngineAdapter Adapter, long Active) { }
         public long Active { get; init; }
         public BifrostQL.Core.Observers.EngineAdapter Adapter { get; init; }
+        public bool Reported { get; init; }
     }
     public sealed class EngineHistogramBucket : System.IEquatable<BifrostQL.Core.Observers.EngineHistogramBucket>
     {
@@ -3510,12 +3514,8 @@ namespace BifrostQL.Core.Observers
         public void RecordRequest(BifrostQL.Core.Observers.EngineOperation operation, BifrostQL.Core.Observers.EngineRequestOutcome outcome) { }
         public void RecordSqlDuration(BifrostQL.Core.Observers.EngineOperation operation, double seconds) { }
         public void RecordTransformerDuration(BifrostQL.Core.Observers.EngineOperation operation, double seconds) { }
+        public void ReportsConnections(BifrostQL.Core.Observers.EngineAdapter adapter) { }
         public BifrostQL.Core.Observers.EngineMetricsSnapshot Snapshot() { }
-    }
-    public sealed class EngineMetricsMutationObserver : BifrostQL.Core.Modules.IMutationObserver
-    {
-        public EngineMetricsMutationObserver(BifrostQL.Core.Observers.EngineMetrics metrics) { }
-        public System.Threading.Tasks.ValueTask OnMutationAsync(BifrostQL.Core.Modules.MutationObserverContext context) { }
     }
     public sealed class EngineMetricsQueryObserver : BifrostQL.Core.Modules.IQueryObserver
     {

@@ -13,9 +13,9 @@ namespace BifrostQL.Server.Grpc
     /// reflection is an introspection surface (protocol-adapter-security invariant 4): a table, RPC,
     /// or column the caller may not read must be ABSENT from what reflection returns, or the reflected
     /// descriptor becomes an information-disclosure oracle. So this does NOT serve a single global
-    /// descriptor set — it regenerates the visibility-filtered artifacts for the call's identity
-    /// (<see cref="GrpcContractProvider.Generate"/>, the SAME <c>GrpcSchemaVisibility</c>/
-    /// <c>PolicyEvaluator</c> filter the artifact export uses) and answers only from that.
+    /// descriptor set: it answers each request from the part of the contract the caller's data RPCs
+    /// serve at that moment (<see cref="GrpcContractProvider.DescribeAsync"/>), so an open stream
+    /// follows a schema reload.
     ///
     /// <para>Identity comes from <see cref="GrpcIdentityGate"/> — the SAME fail-closed gate the data
     /// RPCs use, so a credential-less caller gets UNAUTHENTICATED here exactly as it does there and
@@ -57,7 +57,6 @@ namespace BifrostQL.Server.Grpc
                 // authorization (invariant 4), returning the identical status for the identical
                 // condition (invariants 9, 10).
                 var userContext = await GrpcIdentityGate.ResolveIdentityAsync(context, _authFactory, _logger);
-                var visibleSet = FileDescriptorSet.Parser.ParseFrom(_contracts.Generate(userContext).DescriptorSet);
 
                 // The stream reads until the client completes it, and Kestrel waits for open HTTP/2
                 // streams when the host stops: an idle reflection client held every stop until the
@@ -70,6 +69,8 @@ namespace BifrostQL.Server.Grpc
                 {
                     await foreach (var request in requestStream.ReadAllAsync(reads.Token))
                     {
+                        var contract = await _contracts.DescribeAsync(userContext);
+                        var visibleSet = FileDescriptorSet.Parser.ParseFrom(GrpcDescriptorSetWriter.Write(contract));
                         var response = Answer(request, visibleSet);
                         await responseStream.WriteAsync(response);
                     }

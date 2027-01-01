@@ -43,6 +43,14 @@ namespace BifrostQL.Core.Resolvers
         public bool IsDeclaredRefusal { get; init; }
 
         /// <summary>
+        /// True when the write was refused because of a value the caller sent: a model validation
+        /// rule, or a null for a column that takes none. Such a refusal may carry no
+        /// <see cref="ErrorCode"/>, so a protocol that cannot send the message asks this to tell
+        /// the caller the value was at fault and not the server.
+        /// </summary>
+        public bool IsValueRefusal { get; init; }
+
+        /// <summary>
         /// The name of the database constraint that refused the write, for a
         /// <see cref="ConflictCode"/>, <see cref="ExclusionViolationCode"/>,
         /// <see cref="ForeignKeyViolationCode"/> or <see cref="CheckViolationCode"/> error whose
@@ -401,20 +409,19 @@ namespace BifrostQL.Core.Resolvers
         }
 
         /// <summary>
-        /// True when the exception chain holds a driver error whose code says a value could not be
-        /// read as, or does not fit, its column's type. Read from the code rather than the text, which
-        /// echoes the value: PostgreSQL SQLSTATE class 22 (<c>22P02</c>, <c>22007</c>, <c>22008</c>,
-        /// <c>22003</c>, <c>22001</c>). SQL Server reports no SQLSTATE, so its conversion, overflow
-        /// and truncation errors are read from <c>Data["HelpLink.EvtID"]</c>. MySQL files three under
-        /// a general SQLSTATE, read from the server error number: 1265 (a label an <c>ENUM</c> or
-        /// <c>SET</c> column lacks), 1366 (an incorrect value for a column) and 1525 (an incorrect
-        /// date in a comparison).
+        /// True when the exception chain holds a driver error whose SQLSTATE says a value could not
+        /// be read as its column's type (class 22, the data exceptions a bad input raises). Read from
+        /// the code rather than the text, which echoes the value. SQL Server reports no SQLSTATE, so
+        /// its conversion and overflow errors are read from <c>Data["HelpLink.EvtID"]</c>. MySQL
+        /// files three under a general SQLSTATE, read from the server error number: 1265 (a label an
+        /// <c>ENUM</c> or <c>SET</c> column lacks), 1366 (an incorrect value for a column) and 1525
+        /// (an incorrect date in a comparison).
         /// </summary>
         public static bool IsInvalidValue(Exception? ex)
         {
             for (var current = ex; current != null; current = current.InnerException)
             {
-                if (current is DbException { SqlState: "22P02" or "22007" or "22008" or "22003" or "22001" })
+                if (current is DbException { SqlState: "22P02" or "22007" or "22008" or "22003" })
                     return true;
                 if (current is DbException { Data: var data }
                     && (data[MySqlServerErrorCodeKey] is MySqlDataTruncatedErrorCode or MySqlWrongValueForColumnErrorCode or MySqlWrongValueErrorCode
@@ -425,19 +432,21 @@ namespace BifrostQL.Core.Resolvers
         }
 
         /// <summary>
-        /// True when the exception chain holds a driver error whose code says a column that requires
-        /// a value was given none: SQL Server 515, PostgreSQL <c>23502</c>, MySQL 1048 and 1364,
-        /// SQLite extended code 1299. <see cref="FromDatabaseException"/> still answers such a
-        /// failure as <see cref="DatabaseErrorCode"/>; a front door that words bad input asks this.
+        /// True when the exception chain holds a driver error whose code says a column cannot store
+        /// what it was given: nothing for a required column (SQL Server 515, PostgreSQL <c>23502</c>,
+        /// MySQL 1048 and 1364, SQLite extended code 1299) or text that is too long (SQL Server 2628
+        /// and 8152, PostgreSQL <c>22001</c>, MySQL 1406). <see cref="FromDatabaseException"/> still
+        /// answers such a failure as <see cref="DatabaseErrorCode"/>; a front door that words bad input
+        /// asks this.
         /// </summary>
-        public static bool IsMissingRequiredValue(Exception? ex)
+        public static bool IsUnstorableValue(Exception? ex)
         {
             for (var current = ex; current != null; current = current.InnerException)
             {
                 if (current is DbException db
-                    && (db.SqlState == "23502"
-                        || db.Data[SqlServerErrorNumberKey] is "515"
-                        || db.Data[MySqlServerErrorCodeKey] is 1048 or 1364
+                    && (db.SqlState is "23502" or "22001"
+                        || db.Data[SqlServerErrorNumberKey] is "515" or "2628" or "8152"
+                        || db.Data[MySqlServerErrorCodeKey] is 1048 or 1364 or 1406
                         || SqliteExtendedErrorCode(db) is SqliteNotNullExtendedCode))
                     return true;
             }
@@ -525,13 +534,12 @@ namespace BifrostQL.Core.Resolvers
 
         /// <summary>
         /// SQL Server's errors for a value it cannot convert to the type it is compared with or
-        /// stored as, or that does not fit: 241, 242, 295 and 296 (dates), 245 and 8114 (numbers),
-        /// 235 and 293 (money), 8169 (uniqueidentifier), 220, 232, 244, 248 and 8115 (out of range),
-        /// and 2628 and 8152 (text too long).
+        /// stored as: 241, 242, 295 and 296 (dates), 245 and 8114 (numbers), 235 and 293 (money),
+        /// 8169 (uniqueidentifier), and 220, 232, 244, 248 and 8115 (out of range).
         /// </summary>
         private static readonly HashSet<string> SqlServerInvalidValueNumbers = new(StringComparer.Ordinal)
         {
-            "220", "232", "235", "241", "242", "244", "245", "248", "293", "295", "296", "2628", "8114", "8115", "8152", "8169",
+            "220", "232", "235", "241", "242", "244", "245", "248", "293", "295", "296", "8114", "8115", "8169",
         };
 
         /// <summary>

@@ -55,8 +55,8 @@ namespace BifrostQL.Server.Resp
         /// hottest lookup on the command path. Keyed by model identity so a reloaded model's
         /// fresh instance builds a fresh index and the old one falls away with the old model.
         /// Each name maps to EVERY distinct table it matches (DB or GraphQL name, same bare name
-        /// in two schemas). Whether the name is ambiguous is decided by the caller over the set
-        /// it may consider: the full schema for a write, the caller's readable tables for a read.
+        /// in two schemas). Whether the name is ambiguous is decided per caller and action
+        /// (<see cref="TryResolveTable"/>).
         /// </summary>
         private sealed record RespTableIndex(IReadOnlyDictionary<string, IDbTable[]> ByName);
 
@@ -64,45 +64,31 @@ namespace BifrostQL.Server.Resp
 
         /// <summary>
         /// The one rule that turns a RESP table token (a key's first segment, a SCAN MATCH prefix)
-        /// into an <see cref="IDbTable"/> over the FULL schema: DB or GraphQL name,
-        /// case-insensitive. A token naming more than one table (same name in two schemas)
-        /// resolves to nothing, never to whichever enumerates first. Writes use this (invariant 7).
+        /// into an <see cref="IDbTable"/>: DB or GraphQL name, case-insensitive, decided over the
+        /// tables the name stands for to this caller and <paramref name="action"/>
+        /// (<see cref="SchemaReadVisibility.AddressableTables"/>). Access filters FIRST: a name
+        /// whose every match is closed to the caller answers the unknown-table error byte for byte,
+        /// so neither a read nor a write can tell such a table from a missing one, nor learn that
+        /// two of them share a name (invariant 9). A name with one match left resolves to it. A
+        /// name with more (same name in two schemas) resolves to nothing, never to whichever
+        /// enumerates first.
         /// </summary>
         public static bool TryResolveTable(
-            IDbModel model, string token, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out IDbTable? table,
-            [System.Diagnostics.CodeAnalysis.NotNullWhen(false)] out string? error)
-            => TryPickOne(token, Candidates(model, token), out table, out error);
-
-        /// <summary>
-        /// <see cref="TryResolveTable"/> for a READ, decided over the tables the caller may read
-        /// (<see cref="SchemaReadVisibility.ProjectTable"/>), as
-        /// <see cref="SchemaReadVisibility.FindByClientName"/> decides. Visibility filters FIRST:
-        /// a name whose every match is hidden answers the unknown-table error byte for byte, so a
-        /// read cannot tell a denied table from a missing one, nor learn that two hidden tables
-        /// share a name (invariant 9). A name with one readable match resolves to it, whatever
-        /// hidden tables share the name. Writes resolve against the full schema through
-        /// <see cref="TryResolveTable"/> and let the pipeline decide (invariant 7).
-        /// </summary>
-        public static bool TryResolveReadableTable(
-            IDbModel model, string token, IDictionary<string, object?> readerContext,
+            IDbModel model, string token, IDictionary<string, object?> userContext, PolicyAction action,
             [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out IDbTable? table,
             [System.Diagnostics.CodeAnalysis.NotNullWhen(false)] out string? error)
-        {
-            var readable = Candidates(model, token)
-                .Where(t => SchemaReadVisibility.ProjectTable(t, readerContext) is not null)
-                .ToArray();
-            return TryPickOne(token, readable, out table, out error);
-        }
+            => TryPickOne(
+                token, SchemaReadVisibility.AddressableTables(Candidates(model, token), action, userContext), out table, out error);
 
         private static IDbTable[] Candidates(IDbModel model, string token) =>
             GetTableIndex(model).ByName.TryGetValue(token, out var tables) ? tables : Array.Empty<IDbTable>();
 
         private static bool TryPickOne(
-            string token, IDbTable[] candidates,
+            string token, IReadOnlyList<IDbTable> candidates,
             [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out IDbTable? table,
             [System.Diagnostics.CodeAnalysis.NotNullWhen(false)] out string? error)
         {
-            switch (candidates.Length)
+            switch (candidates.Count)
             {
                 case 1:
                     table = candidates[0];
@@ -161,28 +147,25 @@ namespace BifrostQL.Server.Resp
         /// error). Coerced values bind as query-intent parameters — a segment is never concatenated
         /// into SQL.
         /// </summary>
-        /// <param name="readerContext">
-        /// The reading caller's identity, for a READ command. When the caller may not read the
-        /// resolved table the parse fails with the unknown-table error before any shape check
-        /// runs, so a denied table answers exactly like a missing one and a malformed key on it
-        /// exactly like a well-formed one (invariant 9); its key arity and types stay hidden. Writes pass
-        /// null: write-path resolution uses the full schema and the pipeline decides
-        /// (invariant 7).
+        /// <param name="userContext">
+        /// The caller's identity. When the table is closed to the caller for
+        /// <paramref name="action"/>, the parse fails with the unknown-table error before any shape
+        /// check runs, so a malformed key on it answers exactly like a well-formed one
+        /// (invariant 9) and its key arity and types stay hidden.
         /// </param>
-        public static RespKeyParse ParseKey(IDbModel model, string rawKey, IDictionary<string, object?>? readerContext = null)
+        /// <param name="action">What the command does to the addressed row.</param>
+        public static RespKeyParse ParseKey(
+            IDbModel model, string rawKey, IDictionary<string, object?> userContext, PolicyAction action)
         {
             var segments = rawKey.Split(RespProtocol.KeySeparator);
-            var resolved = readerContext is null
-                ? TryResolveTable(model, segments[0], out var table, out var tableError)
-                : TryResolveReadableTable(model, segments[0], readerContext, out table, out tableError);
+            var resolved = TryResolveTable(model, segments[0], userContext, action, out var table, out var tableError);
             if (!resolved || table is null)
                 return RespKeyParse.Failure(tableError!);
 
             // Every diagnostic below is built from the CALLER'S OWN key and from counts — never from
-            // the resolved model. Parsing runs against the raw model, ahead of any policy filter, so
-            // this text answers callers with no read access to the table; naming its key columns or
-            // their database types would make a rejected GET an introspection channel with no
-            // authorization behind it (protocol-adapter-security invariant 3).
+            // the resolved model. A caller who may write but not read the table gets this text too;
+            // naming its key columns or their database types would make a rejected command an
+            // introspection channel (protocol-adapter-security invariant 3).
             var keyColumns = table.KeyColumns.ToList();
             if (keyColumns.Count == 0)
                 return RespKeyParse.Failure($"{RespProtocol.ErrPrefix}key '{rawKey}' addresses a table with no primary key");

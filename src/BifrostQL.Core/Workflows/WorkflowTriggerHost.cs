@@ -31,6 +31,11 @@ public sealed class WorkflowTriggerHost : IStateTransitionObserver, IMutationObs
         StateTransitionInfo transition,
         IDictionary<string, object?> userContext)
     {
+        // Checked here and not in the notifier, as mutation observers have it: the audit observer
+        // records a triggered workflow's transitions too.
+        if (Resolvers.MutationNotifier.IsWorkflowTriggerSuppressed(userContext))
+            return;
+
         foreach (var workflow in Matching("on-state-transition", (candidate, payload) =>
                  MatchesTable(candidate, payload, transition.Model, transition.Table)
                  && Matches(payload, "from", transition.From)

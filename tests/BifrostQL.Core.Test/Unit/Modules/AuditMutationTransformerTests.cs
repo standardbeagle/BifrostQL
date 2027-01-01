@@ -1,5 +1,6 @@
 using BifrostQL.Core.Model;
 using BifrostQL.Core.Modules;
+using BifrostQL.Core.Resolvers;
 using BifrostQL.Core.QueryModel.TestFixtures;
 using Xunit;
 
@@ -545,6 +546,155 @@ public class AuditMutationTransformerTests
         var updatedAt = (DateTime)data["updated_at"]!;
         var deletedAt = (DateTime)data["deleted_at"]!;
         Assert.Equal(updatedAt, deletedAt);
+    }
+
+    #endregion
+
+    #region Deletion Columns
+
+    // No column is marked with populate: the table's soft-delete keys name both.
+    private static IDbModel CreateSoftDeleteOnlyModel()
+    {
+        return DbModelTestFixture.Create()
+            .WithTable("Users", t => t
+                .WithSchema("dbo")
+                .WithMetadata("soft-delete", "deleted_at")
+                .WithMetadata("soft-delete-by", "deleted_by")
+                .WithPrimaryKey("Id")
+                .WithColumn("Name", "nvarchar")
+                .WithColumn("deleted_at", "datetime2", isNullable: true)
+                .WithColumn("deleted_by", "nvarchar", isNullable: true))
+            .Build();
+    }
+
+    private static Dictionary<string, object?> DeletionValues() => new()
+    {
+        ["Id"] = 1,
+        ["Name"] = "Bob",
+        ["deleted_at"] = new DateTime(2020, 1, 1),
+        ["deleted_by"] = "somebody",
+    };
+
+    [Theory]
+    [InlineData(MutationType.Insert)]
+    [InlineData(MutationType.Update)]
+    public async Task SoftDeleteColumns_AreDropped(MutationType mutationType)
+    {
+        var model = CreateSoftDeleteOnlyModel();
+        var transformer = new AuditMutationTransformer();
+        var table = model.GetTableFromDbName("Users");
+        var context = Context(model, EmptyUserContext());
+
+        Assert.True(transformer.AppliesTo(table, mutationType, context));
+        var result = await transformer.TransformAsync(table, mutationType, DeletionValues(), context);
+
+        Assert.Empty(result.Errors);
+        Assert.Equal(new[] { "Id", "Name" }, result.Data.Keys.Order());
+    }
+
+    [Theory]
+    [InlineData(MutationType.Insert)]
+    [InlineData(MutationType.Update)]
+    public async Task DeletedPopulators_AreDropped(MutationType mutationType)
+    {
+        var model = CreateFullAuditModel();
+        var data = new Dictionary<string, object?>
+        {
+            ["Name"] = "Bob",
+            ["deleted_at"] = new DateTime(2020, 1, 1),
+            ["deleted_by_user_id"] = "somebody",
+        };
+
+        var result = await new AuditMutationTransformer().TransformAsync(
+            model.GetTableFromDbName("Users"), mutationType, data, Context(model, UserContextWithId("user-99")));
+
+        Assert.False(result.Data.ContainsKey("deleted_at"));
+        Assert.False(result.Data.ContainsKey("deleted_by_user_id"));
+        Assert.Equal("Bob", result.Data["Name"]);
+    }
+
+    [Theory]
+    [InlineData(MutationType.Update, true)]
+    [InlineData(MutationType.Insert, false)]
+    public async Task Restore_KeepsTheDeletionColumns(MutationType mutationType, bool softDeleted)
+    {
+        var model = CreateSoftDeleteOnlyModel();
+        var context = new MutationTransformContext
+        {
+            Model = model,
+            UserContext = EmptyUserContext(),
+            RestoreSoftDeleted = softDeleted,
+            RestoreHardDeleted = !softDeleted,
+        };
+
+        var result = await new AuditMutationTransformer().TransformAsync(
+            model.GetTableFromDbName("Users"), mutationType, DeletionValues(), context);
+
+        Assert.Equal(new DateTime(2020, 1, 1), result.Data["deleted_at"]);
+        Assert.Equal("somebody", result.Data["deleted_by"]);
+    }
+
+    [Fact]
+    public async Task Update_OfNothingButServerColumns_IsRefused_AndAKeyAloneIsNot()
+    {
+        var model = CreateSoftDeleteOnlyModel();
+        var transformer = new MutationTransformersWrap { Transformers = new IMutationTransformer[] { new AuditMutationTransformer() } };
+        var table = model.GetTableFromDbName("Users");
+        var data = DeletionValues();
+        data.Remove("Name");
+
+        var refused = await transformer.TransformAsync(table, MutationType.Update, data, Context(model, EmptyUserContext()));
+        // The row-scope probe sends the key alone; it has to come back with its filter.
+        var probe = await transformer.TransformAsync(
+            table, MutationType.Update, new Dictionary<string, object?> { ["Id"] = 1 }, Context(model, EmptyUserContext()));
+
+        Assert.Equal(MutationArgumentBinder.NoUpdateColumnsCode, refused.ErrorCode);
+        Assert.Equal(new[] { MutationArgumentBinder.NoUpdateColumnsMessage }, refused.Errors);
+        Assert.Empty(probe.Errors);
+    }
+
+    [Theory]
+    [InlineData("Id,deleted_at", true)]
+    [InlineData("deleted_at", true)]
+    [InlineData("Id,deleted_at,tenant_id,version,updated_at,created_at", true)]
+    [InlineData("Id", false)]
+    [InlineData("Id,version", false)]
+    [InlineData("Id,updated_at", false)]
+    [InlineData("Id,Name,deleted_at", false)]
+    [InlineData("Id,unknown,deleted_at", false)]
+    public void SetsOnlyServerColumns_NeedsADroppedColumn_AndNoneOfTheCallers(string columns, bool expected)
+    {
+        var model = DbModelTestFixture.Create()
+            .WithTable("Users", t => t
+                .WithSchema("dbo")
+                .WithMetadata("soft-delete", "deleted_at")
+                .WithMetadata("tenant-filter", "tenant_id")
+                .WithMetadata("concurrency-token", "version")
+                .WithPrimaryKey("Id")
+                .WithColumn("Name", "nvarchar")
+                .WithColumn("tenant_id", "int")
+                .WithColumn("version", "int")
+                .WithColumn("deleted_at", "datetime2", isNullable: true)
+                .WithColumn("created_at", "datetime2")
+                .WithColumnMetadata("created_at", "populate", "created-on")
+                .WithColumn("updated_at", "datetime2")
+                .WithColumnMetadata("updated_at", "populate", "updated-on"))
+            .Build();
+
+        Assert.Equal(expected, AuditMutationTransformer.SetsOnlyServerColumns(model.GetTableFromDbName("Users"), columns.Split(',')));
+    }
+
+    [Fact]
+    public async Task Update_ThatADeleteWasRewrittenInto_KeepsTheDeletionColumns()
+    {
+        var model = CreateSoftDeleteOnlyModel();
+        var context = Context(model, EmptyUserContext());
+        context.RequestedAction = MutationType.Delete;
+
+        var result = await new AuditMutationTransformer().TransformAsync(
+            model.GetTableFromDbName("Users"), MutationType.Update, DeletionValues(), context);
+
+        Assert.True(result.Data.ContainsKey("deleted_at"));
     }
 
     #endregion

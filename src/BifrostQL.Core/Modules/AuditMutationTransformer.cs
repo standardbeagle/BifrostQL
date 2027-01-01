@@ -26,6 +26,12 @@ namespace BifrostQL.Core.Modules;
 /// clients from spoofing audit data. Audit columns are marked as optional in
 /// GraphQL input types so clients do not need to supply them.
 ///
+/// The deletion columns (populate: deleted-on / deleted-by, and the columns the table's
+/// "soft-delete" and "soft-delete-by" keys name) are set by a delete or an engine restore only:
+/// a value for one on an insert or update is dropped. An update that names nothing but such
+/// columns is refused with <see cref="MutationArgumentBinder.NoUpdateColumnsCode"/>; an upsert of
+/// an existing row and a save or sync node write nothing instead.
+///
 /// Example full configuration:
 ///   ":root { user-audit-key: id }"
 ///   "dbo.*.created_at { populate: created-on }"
@@ -45,8 +51,13 @@ public sealed class AuditMutationTransformer : IMutationTransformer, IModuleName
     // matching the legacy BasicAuditModule, whose Delete() ran on the soft-delete path.
     public int Priority => 50;
 
+    /// <summary>The table keys that name a deletion column.</summary>
+    private static readonly string[] SoftDeleteKeys = { MetadataKeys.SoftDelete.Column, MetadataKeys.SoftDelete.DeletedBy };
+
     public bool AppliesTo(IDbTable table, MutationType mutationType, MutationTransformContext context)
     {
+        if (SoftDeleteKeys.Any(key => !string.IsNullOrWhiteSpace(table.GetMetadataValue(key))))
+            return true;
         foreach (var column in table.Columns)
         {
             var populate = column.GetMetadataValue(MetadataKeys.AutoPopulate.Marker);
@@ -71,10 +82,14 @@ public sealed class AuditMutationTransformer : IMutationTransformer, IModuleName
     {
         var dateTime = DateTime.UtcNow;
         void StampUser(string columnName) => StampActor(context.Model, context.UserContext, data, columnName);
+        var dropsDeletionColumns = !WritesDeletionColumns(mutationType, context);
+        var nothingToSet = mutationType == MutationType.Update && dropsDeletionColumns && SetsOnlyServerColumns(table, data.Keys);
 
         foreach (var column in table.Columns)
         {
             var marker = MetadataKeys.AutoPopulate.Marker;
+            if (dropsDeletionColumns && IsDeletionColumn(table, column))
+                data.Remove(column.ColumnName);
             switch (mutationType)
             {
                 case MutationType.Insert:
@@ -105,8 +120,58 @@ public sealed class AuditMutationTransformer : IMutationTransformer, IModuleName
         {
             MutationType = mutationType,
             Data = data,
+            NothingToSet = nothingToSet,
         };
     }
+
+    /// <summary>
+    /// Whether an update naming <paramref name="columns"/> (GraphQL or database names) has nothing
+    /// to set: at least one is dropped from an update, and the rest are the key or columns the
+    /// server sets itself (updated-*, the tenant, the concurrency token). False for the key alone, which is how a
+    /// row-scope probe arrives.
+    /// </summary>
+    internal static bool SetsOnlyServerColumns(IDbTable table, IReadOnlyCollection<string> columns)
+    {
+        var tenantColumn = table.GetMetadataValue(MetadataKeys.Security.TenantFilter)?.Trim();
+        var tokenColumn = table.GetMetadataValue(MetadataKeys.Concurrency.Token)?.Trim();
+        var anyDropped = false;
+        foreach (var name in columns)
+        {
+            if (DbParameterBinder.IsPrimaryKeyColumn(table, name))
+                continue;
+            if (!table.ColumnLookup.TryGetValue(DbParameterBinder.ToDbColumnName(table, name), out var column))
+                return false;
+            if (IsDeletionColumn(table, column)
+                || IsMarked(column, MetadataKeys.AutoPopulate.CreatedOn, MetadataKeys.AutoPopulate.CreatedBy))
+                anyDropped = true;
+            else if (!IsMarked(column, MetadataKeys.AutoPopulate.UpdatedOn, MetadataKeys.AutoPopulate.UpdatedBy)
+                     && !string.Equals(column.ColumnName, tenantColumn, StringComparison.OrdinalIgnoreCase)
+                     && !string.Equals(column.ColumnName, tokenColumn, StringComparison.OrdinalIgnoreCase))
+                return false;
+        }
+        return anyDropped;
+    }
+
+    private static bool IsMarked(ColumnDto column, string populator, string otherPopulator)
+        => column.CompareMetadata(MetadataKeys.AutoPopulate.Marker, populator)
+           || column.CompareMetadata(MetadataKeys.AutoPopulate.Marker, otherPopulator);
+
+    /// <summary>
+    /// Whether this write may set the deletion columns: a delete (also one an earlier transformer
+    /// rewrote into an update), or the restore that puts a captured row image back.
+    /// </summary>
+    private static bool WritesDeletionColumns(MutationType mutationType, MutationTransformContext context)
+        => mutationType switch
+        {
+            MutationType.Insert => context.RestoreHardDeleted,
+            MutationType.Update => context.RestoreSoftDeleted || context.RequestedAction == MutationType.Delete,
+            _ => true,
+        };
+
+    private static bool IsDeletionColumn(IDbTable table, ColumnDto column)
+        => IsMarked(column, MetadataKeys.AutoPopulate.DeletedOn, MetadataKeys.AutoPopulate.DeletedBy)
+           || SoftDeleteKeys.Any(key => string.Equals(
+               table.GetMetadataValue(key), column.ColumnName, StringComparison.OrdinalIgnoreCase));
 
     private static object? ResolveAuditUser(string? auditKey, IDictionary<string, object?> userContext, bool hasAuditKey)
     {

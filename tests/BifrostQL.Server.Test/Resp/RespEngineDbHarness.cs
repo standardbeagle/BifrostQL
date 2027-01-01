@@ -52,7 +52,8 @@ namespace BifrostQL.Server.Test.Resp
         public int ReadStatements(string table) => _statements.Count(table);
 
         public static async Task<RespEngineDbHarness> StartAsync(
-            TestEngine engine, string purpose, IEnumerable<string> seedSql, bool enableWrites = false)
+            TestEngine engine, string purpose, IEnumerable<string> seedSql,
+            string[]? metadataRules = null, bool enableWrites = false)
         {
             var harness = new RespEngineDbHarness { Engine = engine };
             harness._options.EnableWrites = enableWrites;
@@ -79,7 +80,7 @@ namespace BifrostQL.Server.Test.Resp
                             _ => "sqlserver",
                         };
                         e.Path = EndpointPath;
-                        e.Metadata = Array.Empty<string>();
+                        e.Metadata = metadataRules ?? Array.Empty<string>();
                         e.DisableAuth = true;
                     });
                 }));

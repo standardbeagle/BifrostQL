@@ -1,3 +1,4 @@
+using BifrostQL.Core.Auth;
 using BifrostQL.Core.Resolvers;
 
 namespace BifrostQL.Server.Resp
@@ -35,7 +36,7 @@ namespace BifrostQL.Server.Resp
         {
             if (ex is RespRowCeilingExceededException ceiling)
                 return ceiling.WireMessage;
-            if (ex is BifrostExecutionError { ErrorCode: BifrostExecutionError.AccessDeniedCode })
+            if (ex is BifrostExecutionError { ErrorCode: BifrostExecutionError.AccessDeniedCode or ReadOnlyCaller.Code })
                 return RespProtocol.AccessDeniedError;
             if (ex is BifrostExecutionError { ErrorCode: QueryIntentExecutor.StaleModelCode })
                 return RespProtocol.SchemaReloadedError;
@@ -50,10 +51,10 @@ namespace BifrostQL.Server.Resp
                 return RespProtocol.InvalidValueError;
             // Also the caller's value, though its code does not say so: a model rule refused it
             // (validation gives that no code), or the database found a required column with none
-            // (DATABASE_ERROR).
-            if (ex is ValueRefusedError
+            // or text too long for its column (DATABASE_ERROR).
+            if (ex is BifrostExecutionError { IsValueRefusal: true }
                 || (ex is BifrostExecutionError { ErrorCode: BifrostExecutionError.DatabaseErrorCode }
-                    && BifrostExecutionError.IsMissingRequiredValue(ex)))
+                    && BifrostExecutionError.IsUnstorableValue(ex)))
                 return RespProtocol.InvalidValueError;
             // The database refused the write for what is, or is not, already stored: the caller's to
             // resolve. Which table, column or constraint never crosses the wire.

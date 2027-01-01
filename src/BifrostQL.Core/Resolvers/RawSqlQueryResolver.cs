@@ -34,18 +34,14 @@ namespace BifrostQL.Core.Resolvers
 
             var sql = context.GetArgument<string>("sql") ?? throw new BifrostExecutionError("SQL query argument is required");
             var paramsArg = JsonObjectArgument.Read(context, "params", "parameter values");
-            var timeout = context.HasArgument("timeout")
-                ? context.GetArgument<int>("timeout")
-                : GetConfiguredTimeout();
+            // The configured timeout is the limit: a query may ask for less, and 0 or below
+            // means the configured one.
+            var limit = GetConfiguredTimeout();
+            var requested = context.HasArgument("timeout") ? context.GetArgument<int>("timeout") : limit;
+            var timeout = requested > 0 && requested < limit ? requested : limit;
 
             var bifrost = new BifrostContextAdapter(context);
             var conFactory = bifrost.ConnFactory;
-
-            var maxTimeout = GetConfiguredTimeout();
-            if (timeout > maxTimeout)
-                timeout = maxTimeout;
-            if (timeout <= 0)
-                timeout = DefaultTimeoutSeconds;
 
             var maxRows = GetConfiguredMaxRows();
 

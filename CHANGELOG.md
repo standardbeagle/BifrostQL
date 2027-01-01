@@ -238,6 +238,8 @@ apply each breaking or behaviour-change step on the way.
   written under an old key. Both now answer "The server's encryption keys are unavailable; …" and the log names the
   key and the version. The first use of a new `key-ref` still makes its key. A key store of your own can implement the
   new `IDataEncryptionKeyStore.ListAsync`; without it, a gap of up to three versions is noticed.
+- **A raw query's `timeout` stays within `raw-sql-timeout`.** A query may ask for less. A larger value, 0 or a negative
+  one means the configured limit, which is 30 seconds when `raw-sql-timeout` is not set.
 - **A wrong root key no longer stops every read.** Tables without encrypted columns are served. Reads and writes of
   the others answer "The server's encryption keys are unavailable; …", where they showed
   `AUTHENTICATION_TAG_MISMATCH` and `DATABASE_ERROR`, and the log names the key the root key does not open.

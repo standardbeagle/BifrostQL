@@ -260,6 +260,7 @@ apply each breaking or behaviour-change step on the way.
 
 ### Fixed
 
+- **EAV `_meta` no longer counts rows that have no key.** Rows with a NULL or empty key were never shown but used up places under the row limit and could set `_metaTruncated`. The query now leaves them out.
 - **`_search` without a full-text index says so.** On SQL Server and MySQL it answered only `A database error occurred while processing the request.` The message now says the database has no full-text index on the searched columns; the code stays `DATABASE_ERROR`.
 - **The `<table>Pivot` label clash explains both causes.** It spoke only of NULL when two values differed only in case. It now says that labels are compared ignoring case and that NULL takes the label `_null_`.
 - **A refused `<table>Pivot` no longer ends its message with a server parameter name.** Naming the pivot column in `rowKeys` ended in `(Parameter 'groupByColumns')`. The message now stops at the sentence and names the column as the schema does.

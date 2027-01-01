@@ -143,7 +143,9 @@ demos, the stage that runs BifrostQL behind them, and two thin wrappers:
 | `remote.sh sync\|run\|render` | The same on a fleet runner (build3), booked through `fleet-run hold --kind job` |
 | `stage/stage.mjs` | Databases, hosts, the desktop UI, Vite, the frame page the engine records |
 | `stage/take.mjs` | Helpers for a segment: the stage's actions, split screen, the lane log |
-| `stage/dry-run.mjs <name>` | Run a segment against its live stage without the engine (minutes, not a render) |
+| `stage/dry-run.mjs <name>` | Run a segment against its live stage without the engine (minutes, not a render). Prints the page's own errors, and fails when a target of `focus`, `frame`, `label` or `drag` isn't there |
+| `stage/desktop-film.mjs` | The whole `upstream.mjs` of a film that shows only the desktop app: schema files, port, start path |
+| `stage/desktop-take.mjs` | The take's half: light theme, the opening move, panes, selects, downloads, SQL checks, actions that land on a spoken phrase |
 | `stage/doors.mjs` | A host's front doors through real clients: the take's certificate and login secrets, psql, redis-cli and curl on OData |
 | `stage/schema-page.mjs` | A dark SSMS-style page of a SQL Server schema (tables, keys, row counts) |
 | `stage/console-page.mjs` | Pages in large type: a GraphQL/SQL console whose Run button sends the real request, a settings file and a source excerpt read from disk |

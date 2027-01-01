@@ -18,6 +18,12 @@ namespace BifrostQL.Server.Auth
     internal static class SessionCaller
     {
         /// <summary>
+        /// What a read-only person is told. <see cref="ReadOnlyCaller.Message"/> is written for an
+        /// API token, which never gets this far; the code is the same.
+        /// </summary>
+        internal const string ReadOnlyMessage = "Your sign-in can only read, so it cannot do this.";
+
+        /// <summary>
         /// The caller's projected user context, or null after writing the refusal: 401 without a
         /// session, 403 for an identity that does not project, 415 for a non-JSON POST, and 403
         /// <c>TOKEN_READ_ONLY</c> for a read-only caller when <paramref name="writes"/>.
@@ -61,7 +67,7 @@ namespace BifrostQL.Server.Auth
             }
             if (writes && ReadOnlyCaller.IsReadOnly(userContext))
             {
-                await WriteErrorAsync(context, StatusCodes.Status403Forbidden, ReadOnlyCaller.Message, ReadOnlyCaller.Code);
+                await WriteErrorAsync(context, StatusCodes.Status403Forbidden, ReadOnlyMessage, ReadOnlyCaller.Code);
                 return null;
             }
             return userContext;

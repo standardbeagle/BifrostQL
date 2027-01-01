@@ -1,5 +1,7 @@
 using System.Text.Json;
 using BifrostQL.Core.Auth;
+using BifrostQL.Core.Crypto;
+using BifrostQL.Core.Resolvers;
 using BifrostQL.Server.Auth.ApiTokens;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
@@ -17,6 +19,12 @@ namespace BifrostQL.Server.Auth
     /// </summary>
     internal static class SessionCaller
     {
+        /// <summary>
+        /// What a read-only person is told. <see cref="ReadOnlyCaller.Message"/> is written for an
+        /// API token, which never gets this far; the code is the same.
+        /// </summary>
+        internal const string ReadOnlyMessage = "Your sign-in can only read, so it cannot do this.";
+
         /// <summary>
         /// The caller's projected user context, or null after writing the refusal: 401 without a
         /// session, 403 for an identity that does not project, 415 for a non-JSON POST, and 403
@@ -61,11 +69,22 @@ namespace BifrostQL.Server.Auth
             }
             if (writes && ReadOnlyCaller.IsReadOnly(userContext))
             {
-                await WriteErrorAsync(context, StatusCodes.Status403Forbidden, ReadOnlyCaller.Message, ReadOnlyCaller.Code);
+                await WriteErrorAsync(context, StatusCodes.Status403Forbidden, ReadOnlyMessage, ReadOnlyCaller.Code);
                 return null;
             }
             return userContext;
         }
+
+        /// <summary>
+        /// Answers a refused write with its own sentence and code: 403 when the caller may not make it,
+        /// 500 when the server's encryption keys are unavailable, and 400 otherwise.
+        /// </summary>
+        internal static Task WriteRefusalAsync(HttpContext context, BifrostExecutionError error)
+            => WriteErrorAsync(context,
+                error.ErrorCode == BifrostExecutionError.AccessDeniedCode ? StatusCodes.Status403Forbidden
+                    : DataKeyUnavailable.Is(error) ? StatusCodes.Status500InternalServerError
+                    : StatusCodes.Status400BadRequest,
+                error.Message, error.ErrorCode);
 
         /// <summary>Writes <c>{"error": message, "code": code}</c> with <paramref name="status"/>.</summary>
         internal static async Task WriteErrorAsync(HttpContext context, int status, string message, string? code)

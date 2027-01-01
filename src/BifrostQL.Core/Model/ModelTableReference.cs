@@ -21,12 +21,18 @@ namespace BifrostQL.Core.Model
         /// schema and write there while reporting success — precisely the misconfiguration
         /// the existence check exists to catch. A bare reference matches by name alone
         /// (there is no schema to honor).
+        ///
+        /// Only served tables match, except for the model's own <c>outbox-table</c> reference: the
+        /// outbox is hidden by default, and this is how its writer and its dispatcher find it.
         /// </summary>
         public static IDbTable? Find(IDbModel model, string qualified)
         {
             if (model is null)
                 throw new ArgumentNullException(nameof(model));
-            return Find(model.Tables, qualified);
+            if (model is DbModel { Outbox: { } outbox }
+                && string.Equals(qualified?.Trim(), model.GetMetadataValue(MetadataKeys.Cdc.OutboxTable)?.Trim(), StringComparison.OrdinalIgnoreCase))
+                return outbox;
+            return Find(model.Tables, qualified!);
         }
 
         /// <summary>

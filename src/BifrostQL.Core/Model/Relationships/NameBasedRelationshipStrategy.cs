@@ -66,7 +66,10 @@ namespace BifrostQL.Core.Model.Relationships
 
         public NameBasedRelationshipStrategy(IReadOnlyList<PrefixGroup>? prefixGroups = null)
         {
-            _prefixGroups = prefixGroups ?? Array.Empty<PrefixGroup>();
+            // Longest first: wp_2_posts is in the wp_2_ group before it is in the wp_ group.
+            _prefixGroups = (prefixGroups ?? Array.Empty<PrefixGroup>())
+                .OrderByDescending(g => g.Prefix.Length)
+                .ToList();
         }
 
         /// <inheritdoc />
@@ -84,14 +87,11 @@ namespace BifrostQL.Core.Model.Relationships
                 .Where(t => t.KeyColumns.Count() == 1)
                 .Select(t => (t, t.NormalizedName)));
 
-            // Per-prefix-group lookup
+            // Per-prefix-group lookup, longest prefix first
             var prefixLookups = BuildPrefixLookups(model);
 
-            // Build reverse index: table DbName -> prefix group prefix
-            var tableToPrefixGroup = BuildTableToPrefixGroupIndex();
-
             // Find column-to-table matches
-            var idMatches = FindIdMatches(model, singleTables, prefixLookups, tableToPrefixGroup, fkLinkedColumns);
+            var idMatches = FindIdMatches(model, singleTables, prefixLookups, fkLinkedColumns);
 
             // Create links for matches
             foreach (var idMatch in idMatches)
@@ -155,53 +155,60 @@ namespace BifrostQL.Core.Model.Relationships
         }
 
         /// <summary>
-        /// Per-prefix-group candidate parents keyed by the prefix-stripped singular name.
+        /// One prefix group's candidate parents keyed by the prefix-stripped singular name.
         /// A group lists bare DbNames, so the same name in two schemas lands in one group;
         /// the schema-aware index keeps <c>archive.app_order.customer_id</c> on
         /// <c>archive.app_customer</c> rather than whichever schema was read first.
+        /// <c>Hidden</c> holds the names a hidden table has: a column that names one gets no
+        /// link, rather than the same-named table of a shorter prefix.
         /// </summary>
-        private Dictionary<string, SingleKeyTableIndex> BuildPrefixLookups(IDbModel model)
-        {
-            var prefixLookups = new Dictionary<string, SingleKeyTableIndex>(StringComparer.OrdinalIgnoreCase);
+        private sealed record PrefixLookup(
+            PrefixGroup Group, SingleKeyTableIndex Tables, HashSet<(string Schema, string Name)> Hidden);
 
-            foreach (var group in _prefixGroups)
-            {
-                prefixLookups[group.Prefix] = new SingleKeyTableIndex(model.Tables
+        private List<PrefixLookup> BuildPrefixLookups(IDbModel model)
+        {
+            static string MatchName(PrefixGroup group, IDbTable table)
+                => DbModel.Pluralizer.Singularize(table.DbName.Substring(group.Prefix.Length));
+
+            return _prefixGroups.Select(group => new PrefixLookup(
+                group,
+                new SingleKeyTableIndex(model.Tables
                     .Where(t => group.TableDbNames.Contains(t.DbName) && t.KeyColumns.Count() == 1)
-                    .Select(t => (t, DbModel.Pluralizer.Singularize(t.DbName.Substring(group.Prefix.Length)))));
-            }
-
-            return prefixLookups;
+                    .Select(t => (t, MatchName(group, t)))),
+                model.HiddenTables
+                    .Where(t => group.TableDbNames.Contains(t.DbName))
+                    .Select(t => (t.TableSchema, MatchName(group, t)))
+                    .ToHashSet(new SchemaTableComparer()))).ToList();
         }
 
-        private Dictionary<string, string> BuildTableToPrefixGroupIndex()
-        {
-            var tableToPrefixGroup = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var group in _prefixGroups)
-            {
-                foreach (var tableName in group.TableDbNames)
-                {
-                    tableToPrefixGroup.TryAdd(tableName, group.Prefix);
-                }
-            }
-            return tableToPrefixGroup;
-        }
-
-        private IEnumerable<(ColumnDto column, IDbTable table, IDbTable parent)> FindIdMatches(
+        private static IEnumerable<(ColumnDto column, IDbTable table, IDbTable parent)> FindIdMatches(
             IDbModel model,
             SingleKeyTableIndex singleTables,
-            Dictionary<string, SingleKeyTableIndex> prefixLookups,
-            Dictionary<string, string> tableToPrefixGroup,
+            List<PrefixLookup> prefixLookups,
             HashSet<(string TableSchema, string TableName, string ColumnName)> fkLinkedColumns)
         {
+            // The table's own groups, longest prefix first, then the unprefixed names. A shorter
+            // group still answers for what the longer one lacks: wp_2_comments.user_id names the
+            // wp_users that every site of a WordPress network shares.
             IDbTable? FindParentTable(IDbTable ownerTable, ColumnDto column)
             {
-                // Try prefix-stripped lookup first
-                if (tableToPrefixGroup.TryGetValue(ownerTable.DbName, out var prefix) &&
-                    prefixLookups.TryGetValue(prefix, out var prefixLookup) &&
-                    prefixLookup.Find(ownerTable.TableSchema, column.NormalizedName) is { } prefixMatch)
+                foreach (var lookup in prefixLookups)
                 {
-                    return prefixMatch;
+                    if (!lookup.Group.TableDbNames.Contains(ownerTable.DbName))
+                        continue;
+                    if (lookup.Hidden.Contains((ownerTable.TableSchema, column.NormalizedName)))
+                        return null;
+                    var match = lookup.Tables.Find(ownerTable.TableSchema, column.NormalizedName);
+                    if (ReferenceEquals(match, ownerTable))
+                    {
+                        // wp_terms.term_id is the table's own key, no reference; app_cart_items.item_id
+                        // is not, so it names a table outside this group.
+                        if (column.IsPrimaryKey)
+                            return null;
+                        continue;
+                    }
+                    if (match != null)
+                        return match;
                 }
 
                 return singleTables.Find(ownerTable.TableSchema, column.NormalizedName);

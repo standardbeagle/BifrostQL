@@ -15,6 +15,15 @@ namespace BifrostQL.Server.Connectors
     internal sealed record ConnectionRow(object Id, string Provider, object? PersonId, string? Status, string? Error);
 
     /// <summary>
+    /// A fault of the host's own setup. <see cref="Detail"/> names the table, column or setting for
+    /// the log and never carries a secret; the message is the constant the caller may see.
+    /// </summary>
+    internal sealed class ConnectionFault(string detail) : BifrostExecutionError(ConnectionStore.WireMessage)
+    {
+        public string Detail { get; } = detail;
+    }
+
+    /// <summary>
     /// Reads and writes connection rows. Every non-secret read and every write goes through
     /// BifrostQL's own read and write paths as the caller (the tenant filter, auto-filter, audit and
     /// history apply), carrying the engine marker because the endpoint, not the table's grants,
@@ -63,6 +72,8 @@ namespace BifrostQL.Server.Connectors
                     throw Fault($"{cache.Count} GraphQL endpoints are registered; set Connectors:Endpoint to the one holding the connections table.");
                 endpoint = cache.Paths[0];
             }
+            if (!cache.HasPath(endpoint))
+                throw Fault($"Connectors:Endpoint '{endpoint}' is not a registered GraphQL endpoint.");
             var inputs = await cache.GetValueAsync(endpoint);
             if (!inputs.TryGetValue("model", out var m) || m is not IDbModel model
                 || !inputs.TryGetValue("connFactory", out var f) || f is not IDbConnFactory connFactory)
@@ -211,6 +222,23 @@ namespace BifrostQL.Server.Connectors
             => _secrets.Where(Table.ColumnLookup.ContainsKey).ToList();
 
         /// <summary>
+        /// Refuses (a server fault) when a secret written to <paramref name="columns"/> could not be
+        /// sealed: no encryption key, or a column <see cref="RequireSealed"/> refuses. Asked before a
+        /// person is sent to a provider or a row is made, so the fault is found with no token issued.
+        /// </summary>
+        public void RequireCanSeal(IEnumerable<string> columns)
+        {
+            foreach (var column in columns)
+                RequireSealed(column);
+            if (_services.GetService<EnvelopeKeyManager>() is null)
+                throw Fault("No encryption key is configured (Encryption:RootKey and Encryption:KeyDirectory); refusing to store a secret in plaintext.");
+        }
+
+        /// <summary>The columns the OAuth flow writes tokens to: <c>access_token</c>, and <c>refresh_token</c> when the table has it.</summary>
+        public IReadOnlyList<string> TokenColumns()
+            => Table.ColumnLookup.ContainsKey("refresh_token") ? new[] { "access_token", "refresh_token" } : new[] { "access_token" };
+
+        /// <summary>
         /// Refuses (a server fault) a secret column that is not both <c>encrypt</c>ed and
         /// <c>visibility: hidden</c>: storing a secret in a column the API returns, or in plaintext,
         /// is the misconfiguration this feature exists to prevent.
@@ -228,7 +256,8 @@ namespace BifrostQL.Server.Connectors
         /// <summary>
         /// Reads and decrypts <paramref name="column"/> of connection <paramref name="id"/>, as the
         /// system: called only after the endpoint authorized the caller for that row. Null when the
-        /// column is empty or cannot be decrypted.
+        /// column is empty or its value does not decrypt. A data key that is unavailable is refused:
+        /// the value is good, and an operator can bring the key back.
         /// </summary>
         public async Task<string?> ReadSecretAsync(object id, string column, CancellationToken ct)
         {
@@ -257,7 +286,7 @@ namespace BifrostQL.Server.Connectors
                     : await keyManager.GetDataKeyAsync(keyRef, version.Value, ct);
                 return FieldCipher.Decrypt(dek, envelope, CryptoAad.Build(Table.TableSchema, Table.DbName, dto.ColumnName));
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (Exception ex) when (ex is not OperationCanceledException && !DataKeyUnavailable.Is(ex))
             {
                 return null;
             }
@@ -265,7 +294,10 @@ namespace BifrostQL.Server.Connectors
 
         private IMutationIntentExecutor Writes() => _services.GetRequiredService<IMutationIntentExecutor>();
 
-        internal static BifrostExecutionError Fault(string detail)
-            => BifrostErrorSink.ServerFault(WireMessage, detail, nameof(ConnectionStore));
+        internal static ConnectionFault Fault(string detail)
+        {
+            BifrostErrorSink.ServerFault(WireMessage, detail, nameof(ConnectionStore));
+            return new ConnectionFault(detail);
+        }
     }
 }

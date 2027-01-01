@@ -1,4 +1,5 @@
 import type { SortOption, TableFilter } from '../types';
+import { canAccessUrl } from './dom-env';
 import { isGraphqlName } from './graphql-identifiers';
 
 /**
@@ -265,6 +266,7 @@ function replaceUrlParams(
   update: (params: URLSearchParams) => void,
   always = false,
 ): void {
+  if (!canAccessUrl()) return;
   const url = new URL(window.location.href);
   const before = url.toString();
   update(url.searchParams);
@@ -311,7 +313,6 @@ export function writeSearchToUrl(
   prefix: string,
   codec: UrlStateCodec = defaultUrlCodec,
 ): void {
-  if (typeof window === 'undefined') return;
   replaceUrlParams((params) => codec.write({ search }, params, prefix));
 }
 
@@ -324,7 +325,6 @@ export function writeGroupingToUrl(
   prefix: string,
   codec: UrlStateCodec = defaultUrlCodec,
 ): void {
-  if (typeof window === 'undefined') return;
   replaceUrlParams((params) =>
     codec.write(
       {
@@ -340,7 +340,7 @@ export function writeGroupingToUrl(
 /**
  * Read table state from the current URL search parameters.
  *
- * Returns an empty object when running on the server (no `window`).
+ * Returns an empty object when there is no page address (a server, React Native).
  *
  * @param prefix - The parameter prefix used when writing (must match {@link writeToUrl}).
  * @param codec - The URL format; defaults to {@link defaultUrlCodec}.
@@ -350,7 +350,7 @@ export function readFromUrl(
   prefix: string,
   codec: UrlStateCodec = defaultUrlCodec,
 ): UrlTableState {
-  if (typeof window === 'undefined') return {};
+  if (!canAccessUrl()) return {};
   const params = new URLSearchParams(window.location.search);
   return checkUrlState(codec.read(params, prefix));
 }

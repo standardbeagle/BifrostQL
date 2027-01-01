@@ -9,3 +9,15 @@ export function canAccessWindow(): boolean {
     typeof window.addEventListener === 'function'
   );
 }
+
+/**
+ * Whether the page's address can be read and replaced: false during SSR and
+ * under React Native.
+ */
+export function canAccessUrl(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    typeof window.location?.href === 'string' &&
+    typeof window.history?.replaceState === 'function'
+  );
+}

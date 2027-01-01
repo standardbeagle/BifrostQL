@@ -94,6 +94,11 @@ namespace BifrostQL.Server.Test.Hooks
                 ("Signature:Secrets", secrets));
             Route(12, ("Name", "bad-header"), ("Auth", "anonymous"), ("RateLimitPerMinute", "0"),
                 ("Handler", "function"), ("Function", "public.bad_header_hook"));
+            // The objects these two name are missing at startup; their tests create them.
+            Route(13, ("Name", "late"), ("Auth", "anonymous"), ("RateLimitPerMinute", "0"),
+                ("Handler", "function"), ("Function", "public.late_hook"));
+            Route(14, ("Name", "late-wait"), ("Auth", "anonymous"), ("RateLimitPerMinute", "0"), ("MaxAwaitSeconds", "1"),
+                ("Handler", "function"), ("Function", "public.late_wait_hook"));
 
             var configuration = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
             var builder = WebApplication.CreateBuilder();
@@ -198,6 +203,9 @@ namespace BifrostQL.Server.Test.Hooks
               RETURN jsonb_build_object('await', key,
                 'timeout_seconds', COALESCE((body::jsonb->>'timeout')::numeric, 20));
             END $$;
+
+            CREATE FUNCTION late_wait_hook(key text, headers jsonb, body text, caller jsonb) RETURNS jsonb
+            LANGUAGE sql AS $$ SELECT jsonb_build_object('await', key, 'timeout_seconds', 1) $$;
 
             CREATE FUNCTION wait_hook_resume(key text, context jsonb) RETURNS jsonb
             LANGUAGE sql AS $$
@@ -344,6 +352,43 @@ namespace BifrostQL.Server.Test.Hooks
             response.StatusCode.Should().Be(HttpStatusCode.OK);
             (await _f.TextAsync($"SELECT jsonb_typeof(payload) FROM webhook_inbox WHERE delivery_id = '{delivery}'"))
                 .Should().Be("string");
+        }
+
+        [Theory]
+        [InlineData("\\u0000")]
+        [InlineData("\\ud800")]
+        public async Task A_retry_of_json_that_jsonb_refuses_is_stored_once_under_its_delivery_id(string escape)
+        {
+            SkipUnlessConfigured();
+            var id = Unique("nul-id");
+            var body = $"{{\"id\":\"{id}\",\"note\":\"{escape}\"}}";
+            var answers = new List<string>();
+            for (var i = 0; i < 2; i++)
+            {
+                using var response = await _f.Client.SendAsync(Signed("stripe", body, InboundHooksFixture.NewSecret, Now));
+                response.StatusCode.Should().Be(HttpStatusCode.OK, $"delivery {i + 1}");
+                answers.Add(await response.Content.ReadAsStringAsync());
+            }
+
+            answers.Should().Equal("{\"received\":true}", "{\"received\":true,\"duplicate\":true}");
+            (await _f.ScalarAsync($"SELECT COUNT(*) FROM webhook_inbox WHERE payload::text LIKE '%{id}%'")).Should().Be(1);
+            (await _f.TextAsync($"SELECT jsonb_typeof(payload) FROM webhook_inbox WHERE source = 'stripe' AND delivery_id = '{id}'"))
+                .Should().Be("string");
+        }
+
+        [Fact]
+        public async Task A_delivery_id_that_text_cannot_hold_is_left_out_and_the_event_is_still_stored()
+        {
+            SkipUnlessConfigured();
+            foreach (var escape in new[] { "\\u0000", "\\ud800" })
+            {
+                var marker = Unique("bad-id");
+                using var response = await _f.Client.SendAsync(Signed("stripe",
+                    $"{{\"id\":\"{escape}\",\"marker\":\"{marker}\"}}", InboundHooksFixture.NewSecret, Now));
+                response.StatusCode.Should().Be(HttpStatusCode.OK);
+                (await _f.ScalarAsync($"SELECT COUNT(*) FROM webhook_inbox WHERE payload::text LIKE '%{marker}%' AND delivery_id IS NULL"))
+                    .Should().Be(1);
+            }
         }
 
         [Fact]
@@ -495,6 +540,47 @@ namespace BifrostQL.Server.Test.Hooks
             body.GetProperty("marker").GetString().Should().Be("seen", "other headers reach the function");
             body.GetProperty("has_cookie").GetBoolean().Should().BeFalse();
             body.GetProperty("has_authorization").GetBoolean().Should().BeFalse();
+        }
+
+        [Fact]
+        public async Task A_function_created_after_the_route_answered_503_serves_a_later_call()
+        {
+            SkipUnlessConfigured();
+            using (var missing = await _f.Client.SendAsync(Post("/hooks/late/k", "")))
+                missing.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+            await _f.Db.ExecuteAsync("""
+                CREATE FUNCTION late_hook(key text, headers jsonb, body text, caller jsonb) RETURNS jsonb
+                LANGUAGE sql AS $$ SELECT jsonb_build_object('body', 'here now') $$
+                """);
+
+            (await AnswerOnceReadyAsync("/hooks/late/k")).Should().Be((HttpStatusCode.OK, "here now"));
+        }
+
+        [Fact]
+        public async Task A_resume_function_created_after_a_call_could_not_wait_serves_a_later_call()
+        {
+            SkipUnlessConfigured();
+            using (var missing = await _f.Client.SendAsync(Post("/hooks/late-wait/k", "")))
+                missing.StatusCode.Should().Be(HttpStatusCode.InternalServerError);
+            await _f.Db.ExecuteAsync("""
+                CREATE FUNCTION late_wait_hook_resume(key text, context jsonb) RETURNS jsonb
+                LANGUAGE sql AS $$ SELECT jsonb_build_object('body', 'resumed') $$
+                """);
+
+            (await AnswerOnceReadyAsync("/hooks/late-wait/k")).Should().Be((HttpStatusCode.OK, "resumed"));
+        }
+
+        // Calls until the route answers 200, for at most 10 seconds; returns the last answer.
+        private async Task<(HttpStatusCode, string)> AnswerOnceReadyAsync(string path)
+        {
+            var waited = System.Diagnostics.Stopwatch.StartNew();
+            while (true)
+            {
+                using var response = await _f.Client.SendAsync(Post(path, ""));
+                if (response.StatusCode == HttpStatusCode.OK || waited.Elapsed > TimeSpan.FromSeconds(10))
+                    return (response.StatusCode, await response.Content.ReadAsStringAsync());
+                await Task.Delay(200);
+            }
         }
 
         [Fact]

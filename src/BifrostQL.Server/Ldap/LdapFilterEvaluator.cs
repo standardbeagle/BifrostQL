@@ -266,8 +266,10 @@ namespace BifrostQL.Server.Ldap
                             .CompareTo(DecimalConvert.ToDecimal(asserted));
 
                     case LdapSyntax.GeneralizedTime:
-                        return Convert.ToDateTime(stored, CultureInfo.InvariantCulture)
-                            .CompareTo(Convert.ToDateTime(asserted, CultureInfo.InvariantCulture));
+                        return LdapFilterCompiler.TryReadStoredTime(stored, out var storedTime)
+                                && LdapFilterCompiler.TryReadStoredTime(asserted, out var assertedTime)
+                            ? storedTime.CompareTo(assertedTime)
+                            : null;
 
                     case LdapSyntax.Boolean:
                         return Convert.ToBoolean(stored, CultureInfo.InvariantCulture)

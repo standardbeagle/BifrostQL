@@ -54,7 +54,6 @@ public sealed class ApprovalDecisionService
         // pending change's decision (approver, decided_at) and never widens the replay.
         var approver = PolicyIdentity.FromUserContext(approverContext).Id;
         var requesterContext = DeserializeContext(row.RequesterContext);
-        ApprovalInterceptMutationHook.MarkApprovedReplay(requesterContext, pendingChangeId, approver);
 
         var payload = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(row.Payload)
             ?? throw new BifrostExecutionError("Approval payload is invalid.");
@@ -98,6 +97,7 @@ public sealed class ApprovalDecisionService
             PrimaryKey = key,
             UserContext = requesterContext,
             HiddenTableAccess = HiddenTableAccess.Granted,
+            ApprovedReplay = new ApprovedReplay(pendingChangeId, approver),
             // Replays the queued payload, which holds the columns the pipeline stamped (tenant,
             // audit), hidden or not; the replay re-runs every transformer.
             HiddenColumnWrite = HiddenColumnWrite.Granted,

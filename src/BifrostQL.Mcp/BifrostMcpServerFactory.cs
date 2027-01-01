@@ -601,6 +601,9 @@ namespace BifrostQL.Mcp
                     // routine denials must not fill an error log.
                     logger?.LogDebug(denial, "MCP request denied by an authorization transformer.");
                     return AccessDeniedMessage;
+                case BifrostExecutionError readOnly when readOnly.ErrorCode == ReadOnlyCaller.Code:
+                    logger?.LogDebug(readOnly, "MCP write refused: the caller may only read.");
+                    return AccessDeniedCode + ": " + ReadOnlyCaller.Message;
                 case BifrostExecutionError refused when OperationIdWireRefusal.TextOf(refused) is { } refusalText:
                     // The client's to fix (send an id, use a new one), never a fault to retry, so
                     // Debug like a denial. The text is the per-code constant, never the message.

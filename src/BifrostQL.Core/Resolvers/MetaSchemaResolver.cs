@@ -118,7 +118,7 @@ namespace BifrostQL.Core.Resolvers
                              metadata = isAdmin
                                  ? t.Metadata
                                  : t.Metadata
-                                     .Where(kv => IsPublicTableDisplayKey(kv.Key))
+                                     .Where(kv => IsPublicTableKey(kv.Key))
                                      .ToDictionary(kv => kv.Key, kv => kv.Value),
                             columns = listed
                                 .Select(c =>
@@ -331,7 +331,7 @@ namespace BifrostQL.Core.Resolvers
         static bool Equal(string? a, string? b) => string.Equals(a, b, StringComparison.InvariantCultureIgnoreCase);
 
         // The presentation pairs a non-admin caller gets in table _dbSchema metadata: the
-        // display formats the client renders with. Every other pair is admin-only. A table's
+        // display formats the client renders with and the table's title. Every other pair is admin-only. A table's
         // `label` is not public: it names the label column, which may be one the caller cannot
         // read; `labelColumn` already publishes the resolved, visibility-checked choice.
         /// <summary>
@@ -344,7 +344,11 @@ namespace BifrostQL.Core.Resolvers
         private static string LargeValueTypeOf(ColumnDto column)
             => DeclaredTypeFacts.BaseTypeName(column.DataType) == "varbinary" ? column.DeclaredDataType : column.DataType;
 
-        private static bool IsPublicTableDisplayKey(string key) =>
+        private static bool IsPublicTableKey(string key) =>
+            IsDisplayFormatKey(key)
+            || string.Equals(key, MetadataKeys.DataType.Title, StringComparison.OrdinalIgnoreCase);
+
+        private static bool IsDisplayFormatKey(string key) =>
             string.Equals(key, MetadataKeys.Ui.DisplayFormat, StringComparison.OrdinalIgnoreCase)
             || string.Equals(key, MetadataKeys.Ui.DisplayFormatPreview, StringComparison.OrdinalIgnoreCase);
 
@@ -353,7 +357,7 @@ namespace BifrostQL.Core.Resolvers
         // export headers show every caller the same heading. The column itself is already
         // listed to this caller, so its label discloses nothing new.
         private static bool IsPublicColumnDisplayKey(string key) =>
-            IsPublicTableDisplayKey(key)
+            IsDisplayFormatKey(key)
             || string.Equals(key, MetadataKeys.Ui.Label, StringComparison.OrdinalIgnoreCase);
 
         private static string RelationshipKindValue(TableLinkRelationshipKind kind) => kind switch

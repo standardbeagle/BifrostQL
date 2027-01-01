@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Added
+- A table shows its `title` metadata as its name, where the server sends one.
+- `display-format: image`: a cell that holds a picture's web address shows the file name and opens the picture.
+  Nothing is loaded before the cell is opened.
+
 ### Fixed
 - The editor paints its own background and text colour from `--ui-background` and `--ui-foreground`,
   so `class="dark"` on a page with no colours of its own no longer gives near-white text on white.

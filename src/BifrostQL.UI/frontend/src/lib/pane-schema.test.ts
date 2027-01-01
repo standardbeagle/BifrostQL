@@ -16,4 +16,9 @@ describe("toPaneTables labels", () => {
   it("keeps the plain label when no other table shares it", () => {
     expect(toPaneTables([table("dbo", "orders", "orders"), table("sales", "invoices", "sales_invoices")]).map((item) => item.label)).toEqual(["Orders", "Invoices"]);
   });
+
+  it("shows a table by its title metadata", () => {
+    const posts = { ...table("site", "wp_posts", "wp_posts"), metadata: [{ key: "title", value: "Posts" }] };
+    expect(toPaneTables([posts, table("site", "wp_options", "wp_options")]).map((item) => item.label)).toEqual(["Posts", "Wp Options"]);
+  });
 });

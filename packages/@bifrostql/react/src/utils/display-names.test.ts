@@ -4,6 +4,7 @@ import {
   humanizeTableName,
   columnLabel,
   tableLabels,
+  tableTitle,
 } from './display-names';
 import * as publicApi from '../index';
 
@@ -102,6 +103,25 @@ describe('tableLabels', () => {
     expect(
       tableLabels([{ name: 'OpenOrders' }, { name: 'vOpenOrders' }]),
     ).toEqual(['Open Orders (OpenOrders)', 'Open Orders (vOpenOrders)']);
+  });
+
+  it('shows a table by its title, and still tells two equal titles apart', () => {
+    const title = tableTitle({
+      metadata: [{ key: 'title', value: ' Posts ' }],
+    });
+    expect(title).toBe('Posts');
+    expect(
+      tableTitle({ metadata: [{ key: 'label', value: 'post_title' }] }),
+    ).toBeNull();
+    expect(
+      tableLabels([{ name: 'wp_posts', title }, { name: 'wp_options' }]),
+    ).toEqual(['Posts', 'Wp Options']);
+    expect(
+      tableLabels([
+        { name: 'wp_posts', schema: 'site', title },
+        { name: 'wp_2_posts', schema: 'site', title },
+      ]),
+    ).toEqual(['Posts (site.wp_posts)', 'Posts (site.wp_2_posts)']);
   });
 
   it('labels one table among a list, and is public', () => {

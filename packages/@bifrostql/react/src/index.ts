@@ -205,6 +205,7 @@ export {
   randomUuid,
   humanizeName,
   humanizeTableName,
+  tableTitle,
   columnLabel,
   tableLabels,
   tableLabel,

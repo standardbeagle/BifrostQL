@@ -4,6 +4,8 @@ using BifrostQL.Core.Model;
 using BifrostQL.Core.Modules;
 using BifrostQL.Core.Schema;
 using BifrostQL.Server.Auth;
+using BifrostQL.Server.Hooks;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 
 namespace BifrostQL.Server
@@ -28,7 +30,8 @@ namespace BifrostQL.Server
             IReadOnlyList<BifrostQL.Core.Operations.IBifrostOperation>? operations = null,
             IReadOnlyList<SignInTable>? signInTables = null,
             IFilterTransformers? filterTransformers = null,
-            IEnumerable<EndpointMetadata>? hostEndpoints = null)
+            IEnumerable<EndpointMetadata>? hostEndpoints = null,
+            IConfiguration? configuration = null)
         {
             IDictionary<string, IDictionary<string, object?>>? additionalMetadata = null;
             if (metadataSources.Count > 0)
@@ -46,10 +49,11 @@ namespace BifrostQL.Server
                 return DbConnFactoryResolver.Create(connectionString, provider);
             });
             var rules = EndpointConfigurationException.From(() => new MetadataLoader(metadataRules));
+            var endpoints = hostEndpoints?.ToList() ?? [];
             // Read once, then build a model+schema per profile from the shared read.
             var loader = new DbModelLoader(
                 connFactory, rules, new SignInTables(signInTables ?? Array.Empty<SignInTable>(), rules),
-                new OutboxTables(rules, await OutboxReferencesAsync(endpointPath, registry, hostEndpoints ?? [])));
+                new EngineTables(rules, await EngineTableReferencesAsync(endpointPath, registry, endpoints, configuration)));
             var read = await loader.ReadAsync();
             // Pre-load enum lookup values once (async DB read) so the
             // synchronous per-profile cache can attach the enum map.
@@ -84,14 +88,17 @@ namespace BifrostQL.Server
         }
 
         /// <summary>
-        /// Every <c>outbox-table</c> the host declares besides this endpoint's own base metadata: this
+        /// The hook inbox, and every <c>outbox-table</c> the host declares besides this endpoint's own base metadata: this
         /// endpoint's profiles, and the rules, metadata sources and profiles of the other endpoints. One
         /// that cannot be read fails where it is used; here it is left out, with a warning.
         /// </summary>
-        private static async Task<IReadOnlyCollection<string>> OutboxReferencesAsync(
-            string endpointPath, BifrostProfileRegistry profiles, IEnumerable<EndpointMetadata> endpoints)
+        private static async Task<IReadOnlyCollection<EngineTableReference>> EngineTableReferencesAsync(
+            string endpointPath, BifrostProfileRegistry profiles, IReadOnlyCollection<EndpointMetadata> endpoints,
+            IConfiguration? configuration)
         {
-            var references = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var references = new List<EngineTableReference>();
+            if (HookSettings.InboxReferenceFor(endpointPath, configuration, endpoints.Count) is { } inbox)
+                references.Add(inbox);
             var others = endpoints.Where(e => e.Path != endpointPath).ToList();
             foreach (var profile in others.Select(e => e.Profiles).Append(profiles).Distinct().SelectMany(r => r.All))
                 await AddAsync($"profile '{profile.Name}'", profile.Metadata ?? [], []);
@@ -108,8 +115,8 @@ namespace BifrostQL.Server
                 try
                 {
                     var additional = sources.Count == 0 ? null : await new CompositeMetadataSource(sources).LoadTableMetadataAsync();
-                    if (OutboxTables.ReferenceIn(new MetadataLoader(rules), additional) is { } reference && !string.IsNullOrWhiteSpace(reference))
-                        references.Add(reference);
+                    if (EngineTables.ReferenceIn(new MetadataLoader(rules), additional) is { } reference && !string.IsNullOrWhiteSpace(reference))
+                        references.Add(new EngineTableReference(EngineTable.Outbox, reference));
                 }
                 catch (Exception ex)
                 {

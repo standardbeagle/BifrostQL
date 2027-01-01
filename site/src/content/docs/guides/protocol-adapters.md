@@ -1,15 +1,21 @@
 ---
 title: "Build a Custom BifrostQL Protocol Adapter in .NET"
-description: "Implement IProtocolAdapter to add a non-GraphQL front door to BifrostQL using intent executors, Kestrel TCP hosting, and the conformance test kit."
+description: "Build a custom non-GraphQL front door for BifrostQL with IProtocolAdapter, intent executors, Kestrel TCP hosting, and the conformance test kit."
 ---
 
-A protocol adapter lets BifrostQL answer requests on a wire that isn't GraphQL-over-HTTP — OData, gRPC, a custom binary framing, an in-process pipe. Reference the `BifrostQL.Server` NuGet package (which brings in `BifrostQL.Core`) in your adapter project.
+Say your warehouse runs barcode scanners over a plain line protocol, or you have an old service with its own wire format. Either way, it needs rows from SQL Server, and you want the same tenant filters, column policies, and mutation rules GraphQL already enforces.
 
-Read [Protocol Adapters: One Secure Query Pipeline](/BifrostQL/concepts/protocol-adapters/) first if you haven't: an adapter owns only its wire and codec. Reads execute through `IQueryIntentExecutor`, writes through `IMutationIntentExecutor`, and identity is projected through `IBifrostAuthContextFactory` — never through your own claim mapping, `SqlExecutionManager`, or a database connection.
+A custom protocol adapter lets you plug that wire into BifrostQL while sending every read, write, and caller identity through the shared pipeline. If your client already speaks [Postgres](/BifrostQL/guides/pgwire/), [Redis](/BifrostQL/guides/resp/), [LDAP](/BifrostQL/guides/ldap/), [gRPC](/BifrostQL/guides/grpc/), [OData](/BifrostQL/guides/odata/), [S3](/BifrostQL/guides/s3/), [MCP](/BifrostQL/guides/mcp-server/), or feeds, save yourself the build and use that shipped door instead. You can see how those doors fit together in [Protocol Adapters: One Shared Query Pipeline](/BifrostQL/concepts/protocol-adapters/).
 
-## The contract
+Your adapter stays focused: it owns only its wire and codec. Reads go through `IQueryIntentExecutor`, writes go through `IMutationIntentExecutor`, and login identity goes through `IBifrostAuthContextFactory`. Instead of building GraphQL text, your door hands the engine an intent, which is a structured request carrying the table, columns, filter, and identity. Keep `SqlExecutionManager`, `DbConnection`, and raw SQL text out of your adapter, and make that boundary a hard rule in code review.
 
-`IProtocolAdapter` lives in the `BifrostQL.Server` namespace:
+## Build a warehouse scanner adapter
+
+Let's build a small TCP door for those warehouse scanners. We'll use the SQL Server [shop database](https://github.com/standardbeagle/BifrostQL/blob/main/site/videos/demos/quickstart/db/shop.sql), where `orders` holds five rows: orders 1, 3, and 4 belong to `west`, and orders 2 and 5 belong to `east`. Each scanner belongs to one region, sends its key on the first line, and then sends one order ID per line.
+
+Start from the [quickstart](/BifrostQL/getting-started/) host, which already references `BifrostQL.Server` and your dialect package (`BifrostQL.SqlServer` here) with implicit usings. We'll add three files to it; everything below was verified on .NET 10.
+
+Every adapter implements `IProtocolAdapter` in `BifrostQL.Server`, so let's look at that contract first:
 
 ```csharp
 public interface IProtocolAdapter
@@ -24,249 +30,11 @@ public interface IProtocolAdapter
 }
 ```
 
-Each registered adapter is wrapped in its own `IHostedService`, so its lifecycle is the host's lifecycle. Two rules follow:
+BifrostQL registers each adapter as a DI singleton inside its own `IHostedService`, so constructor injection works and the host drives startup and shutdown for you. Notice there's no `HttpContext` parameter here, because identity arrives on your wire. If a bind, certificate, or dependency check fails in `StartAsync`, let it throw so host startup stops cleanly instead of leaving a dead port behind.
 
-- **Fail fast in `StartAsync`.** A port bind failure, bad certificate, or missing dependency must throw — that aborts host startup instead of leaving a healthy-looking host with a dead front door.
-- **No `HttpContext` dependency.** The contract has none on purpose; identity arrives on your wire and is projected via the auth-context factory (below).
+### Write the adapter
 
-## Registration
-
-Register the adapter type on the setup options. It is registered as a singleton in DI (constructor injection works) and started/stopped by the host.
-
-Single database:
-
-```csharp
-builder.Services.AddBifrostQL(o => o
-    .AddProtocolAdapter<MyProtocolAdapter>());
-```
-
-Multi-database endpoints:
-
-```csharp
-builder.Services.AddBifrostEndpoints(o =>
-{
-    o.AddEndpoint(e => { e.ConnectionString = "..."; e.Path = "/graphql"; });
-    o.AddEndpoint(e => { e.ConnectionString = "..."; e.Path = "/reporting"; });
-    o.AddProtocolAdapter<MyProtocolAdapter>();
-});
-```
-
-Both `BifrostSetupOptions.AddProtocolAdapter<T>()` and `BifrostMultiDbOptions.AddProtocolAdapter<T>()` are additive and idempotent per type.
-
-With multiple endpoints registered, every intent must name its target endpoint path (`Endpoint = "/reporting"`); with a single endpoint, `null` selects it. An unknown path fails fast — there is no fallback to a different database.
-
-## Identity: the auth-context factory
-
-Resolve `IBifrostAuthContextFactory` from DI (`BifrostQL.Server`) and project every request's principal through it. It is the same seam the HTTP GraphQL and binary WebSocket gates use, so fail-closed semantics (including the unmapped-OIDC-issuer throw) hold identically on your wire.
-
-Because `IProtocolAdapter` instances are registered as singletons, an injected `IServiceProvider` is the root provider, whereas `AddBifrostGrantResolver` registers `IGrantResolver` as scoped. Create an `AsyncServiceScope` per login or request and pass its `ServiceProvider` to `CreateUserContextAsync` so scoped grant resolvers do not fail ASP.NET Core scope validation or get captured on the root provider:
-
-```csharp
-using Microsoft.AspNetCore.Http;
-using Microsoft.Extensions.DependencyInjection;
-
-// The HttpContext here is only the carrier the factory contract requires —
-// no HTTP request exists. Create a scope per login or request because
-// IGrantResolver is registered scoped, and set RequestServices so OIDC
-// claim-mapper resolution (and its fail-closed unmapped-issuer path) works
-// as on HTTP gates.
-await using var scope = _services.CreateAsyncScope();
-var identityCarrier = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
-if (principal is not null)
-    identityCarrier.User = principal;
-var userContext = await _authFactory.CreateUserContextAsync(
-    identityCarrier, scope.ServiceProvider, cancellationToken);
-```
-
-Await `CreateUserContextAsync`, the projection every Bifrost gate awaits: the default factory runs a registered `IGrantResolver` there, resolving it from the `services` argument. The synchronous `CreateUserContext` cannot run the resolver without blocking a thread, so while one is registered the default factory refuses an authenticated principal on that call (it throws `InvalidOperationException`). Treat any throw from either call as a refused login.
-
-An authenticated principal yields the full claim projection; an unauthenticated request yields an empty context, which the tenant transformers downstream refuse on tenant-filtered tables. If you are building an `IBifrostEngine` frontend (such as the binary WebSocket transport) rather than a `QueryIntent`/`MutationIntent` adapter, pass non-identity entries parsed from the wire through `BifrostRequest.WireContext`: after resolving the model, the engine merges them with `WireContextMerger`, where identity-derived keys always win and identity-owned and security-context keys are excluded even when the identity did not supply them. `QueryIntent` and `MutationIntent` do not carry `WireContext`; intent-based adapters pass only `UserContext`.
-
-Never map claims yourself or add tenant or user keys to the user context; the shared factory is the only source of them.
-
-## Reads: the query intent API
-
-`IQueryIntentExecutor` (`BifrostQL.Core.Resolvers`) executes a programmatic `GqlObjectQuery` — no GraphQL text, no parser:
-
-```csharp
-using BifrostQL.Core.Model;
-using BifrostQL.Core.QueryModel;
-using BifrostQL.Core.Resolvers;
-
-public interface IQueryIntentExecutor
-{
-    Task<IDbModel> GetModelAsync(string? endpoint = null);
-    Task<QueryIntentResult> ExecuteAsync(QueryIntent intent, CancellationToken cancellationToken = default);
-}
-```
-
-Build the query tree against the model returned by `GetModelAsync` for the **same endpoint**, so `GqlObjectQuery.DbTable` references the cached model the intent executes against.
-
-For multi-schema databases, resolve tables with the two-argument `TryGetTableFromDbName(schema, dbName, out table)` overload when your wire carries a schema. The single-argument `TryGetTableFromDbName(name, out table)` returns `false` both on a miss and when a bare table name exists in more than one schema. `TableFilter.FromObject` requires a concrete `Dictionary<string, object?>` (an `IReadOnlyDictionary<string, object?>` must be copied into one):
-
-```csharp
-var model = await _executor.GetModelAsync(request.Endpoint);
-// Positive resolve: the throwing GetTableFromDbName embeds the queried name in
-// its exception message, which must never reach the client. TryGetTableFromDbName
-// (and TryGetTableByFullGraphQlName) let the adapter map a miss onto a sanitized
-// error. Use the shared BifrostErrorSink seam so the raw name is logged
-// server-side in the same call that produces the sanitized wire error:
-IDbTable? table;
-var found = request.Schema is not null
-    ? model.TryGetTableFromDbName(request.Schema, request.Table, out table)
-    : model.TryGetTableFromDbName(request.Table, out table);
-if (!found || table is null)
-    throw BifrostErrorSink.LookupMiss(
-        "The requested table was not found.",
-        $"Table lookup miss: '{request.Schema}.{request.Table}'.",
-        "MyAdapter");
-
-var query = new GqlObjectQuery
-{
-    DbTable = table,
-    SchemaName = table.TableSchema,
-    TableName = table.DbName,
-    GraphQlName = table.GraphQlName,
-    Path = table.GraphQlName,
-    Limit = request.Limit,                    // null defaults to 100; clamped to max-query-rows
-    Offset = request.Offset,
-    Sort = request.Sort?.ToList() ?? new(),   // e.g. ["id_asc", "name_desc"]
-};
-foreach (var column in request.Columns)
-    query.ScalarColumns.Add(new GqlObjectColumn(column));
-if (request.Filter is not null)
-    query.Filter = TableFilter.FromObject(
-        request.Filter.ToDictionary(kv => kv.Key, kv => kv.Value), table);
-
-var result = await _executor.ExecuteAsync(new QueryIntent
-{
-    Query = query,
-    UserContext = userContext,
-    Endpoint = request.Endpoint,
-}, cancellationToken);
-```
-
-Row limits and sorting are enforced in SQL by `GqlObjectQuery.ResolveRowWindow`:
-
-- **`Limit`** — when `null`, defaults to `GqlObjectQuery.DefaultRowWindow` (`100`). Any value above the model's `max-query-rows` metadata ceiling (default `10,000`, read via `GqlObjectQuery.MaxQueryRows(model)`) or any negative value (such as `-1`) is clamped to that ceiling. An explicit `0` yields an empty result set.
-- **`Sort`** — accepts tokens ending in `_asc` or `_desc` (for example, `"createdAt_desc"`). Paged reads automatically append the table's primary-key columns ascending as a deterministic tie-break.
-
-`QueryIntentResult` carries:
-
-- `Rows` — the root result set as column-name → value dictionaries, converted with the same coercions GraphQL responses get;
-- `TotalCount` — unpaged count, populated only when the intent set `GqlObjectQuery.IncludeResult`;
-- `Sql` — the executed parameterized SQL text (placeholders, never inlined values) for diagnostics and auditing.
-
-Execution routes through `SqlExecutionManager.ExecuteIntentAsync`, so every registered filter transformer and column read guard applies unconditionally — your adapter has no API surface to skip them.
-
-## Writes: the mutation intent API
-
-`IMutationIntentExecutor` (`BifrostQL.Core.Resolvers`) is the write counterpart. Intents are plain data:
-
-```csharp
-var result = await _mutationExecutor.ExecuteAsync(new MutationIntent
-{
-    Table = "orders",                         // database table name; unknown → throws
-    Action = MutationIntentAction.Update,     // Insert | Update | Delete
-    Data = values,                            // column values, GraphQL-field or db-column
-                                              // names, case-insensitive
-    PrimaryKey = new object?[] { id },        // optional positional PK values,
-                                              // declared key-column order (composite-safe)
-    UserContext = userContext,
-    Endpoint = request.Endpoint,
-}, cancellationToken);
-```
-
-`MutationIntent.Table` accepts a schema-qualified `schema.name` (which resolves unambiguously) or a bare table name (which resolves only when unique across schemas). An ambiguous or unknown name fails fast with the same sanitized error.
-
-Semantics mirror the GraphQL mutation fields:
-
-- **Insert** — `Data` carries the new row. `PrimaryKey` is *invalid* on insert and fails fast (accepting-and-ignoring it could silently turn an intended update into a duplicate insert). Returns the generated identity.
-- **Update** — `Data` carries the SET columns; address the row via `PrimaryKey` (wins over key columns present in `Data`). A table with a concurrency token requires the token's last-read value in `Data`. Returns the key (single-key) or affected count (composite-key).
-- **Delete** — `Data` carries predicate columns, `PrimaryKey` overlays them (the same merge GraphQL's `_primaryKey` performs, arity-checked). Returns the affected row count — `0` when a tenant or policy scope made the write a no-op.
-
-`MutationIntent.ModuleArguments` passes declared module arguments keyed by the module's server-side context key — for example, `SoftDeleteModuleApi.HardDeleteKey` (`"hard_delete"`, in `BifrostQL.Core.Modules`) to reach a role-gated hard delete on a soft-delete table configured with `soft-delete-hard-role`.
-
-`MutationIntentResult` carries:
-
-- `Value` — the scalar return matching GraphQL mutations: generated identity on insert, key value on a single-key update, or affected row count on a composite-key update or delete.
-- `AffectedRows` (`int?`) — the actual number of rows the write changed. Always check `AffectedRows` — never `Value` — to decide whether a write changed a row. On a single-key update, `Value` holds the primary key rather than a count, so checking `Value` for zero fails for nonzero keys and misfires on key `0`. On an insert, `AffectedRows` is `0` (and `Value` is `null`) when a trigger drops the row.
-
-To execute multiple writes on one table inside a single transaction, call `IMutationIntentExecutor.ExecuteBatchAsync` with a `MutationBatchIntent` instead of looping single intents:
-
-```csharp
-var batchResult = await _mutationExecutor.ExecuteBatchAsync(new MutationBatchIntent
-{
-    Table = "dbo.orders",
-    Actions = new[]
-    {
-        new MutationBatchAction(MutationIntentAction.Insert, new Dictionary<string, object?> { ["name"] = "first" }),
-        new MutationBatchAction(MutationIntentAction.Update, new Dictionary<string, object?> { ["id"] = 42, ["name"] = "updated" }),
-    },
-    UserContext = userContext,
-    Endpoint = request.Endpoint,
-}, cancellationToken);
-// batchResult.TotalAffected is the total affected row count.
-```
-
-Every action in the batch runs the full mutation transformer chain and in-transaction hooks; a veto or database failure on any action rolls back the entire batch. The table's `batch-max-size` cap (default `100`) applies.
-
-How the batch intent differs from the single-row intent and from GraphQL `_batch`:
-
-- **Actions:** `Insert`, `Update` and `Delete`. `Restore` and upsert are not batch actions; `Restore` fails the call with `Unsupported mutation intent action 'Restore'.` before anything runs.
-- **Table name:** resolved as a client name, schema-qualified or unique bare, like `MutationIntent.Table`. There is no `HiddenTableAccess` on a batch.
-- **Module arguments:** `MutationBatchIntent.ModuleArguments` (since `v0.4.33`, NuGet `0.4.867`) takes the same keys as `MutationIntent.ModuleArguments` and applies them to every delete in the batch. Earlier releases had no way to pass them, so a batch delete on a soft-delete table was always soft.
-- **No operation id:** a batch intent records no idempotency id. Retry-safe batches go through GraphQL `_batch` with `_operationId`. A single `MutationIntent` carries one in `OperationId`, recorded and replayed by the same code as GraphQL's `_operationId`; set it from your wire's own slot (gRPC uses `idempotency-key` metadata, MCP an `operation_id` argument).
-- Duplicate keys, the no-op actions and the [set-based fast path](/BifrostQL/reference/bulk-batch-performance/) behave as on GraphQL `_batch` (see [Batch mutations](/BifrostQL/guides/mutations/#batch-mutations)).
-
-Execution routes through `TableMutationPipeline` (single row) and `BatchMutationPipeline` (batch) — the seams shared with the GraphQL resolvers — so the full mutation transformer chain (policy, state machine, enum mapping, validation, soft delete, tenant isolation, audit, optimistic concurrency) applies unconditionally.
-
-A read-only adapter does not inject `IMutationIntentExecutor`.
-
-## Error mapping
-
-Route every execution exception through one central error funnel on your adapter so every operation class maps the same condition to the same wire error. Never forward raw exception text (`Exception.Message`) onto a non-GraphQL wire — it can carry table names, column names, or driver details. Match `BifrostExecutionError.ErrorCode` (`BifrostQL.Core.Resolvers`) and return fixed, adapter-authored wire text, logging the full exception server-side:
-
-| `ErrorCode` | Constant | Condition |
-|---|---|---|
-| `ACCESS_DENIED` | `BifrostExecutionError.AccessDeniedCode` | Missing tenant context or row/column policy denial. Map to the same wire shape across reads and writes, and match missing-table responses where your wire hides unauthorized tables. |
-| `NOT_FOUND` | `BifrostExecutionError.NotFoundCode` | Unknown or out-of-scope target address. |
-| `CONFLICT` | `BifrostExecutionError.ConflictCode` | Unique/primary-key violation or stale optimistic concurrency token; caller should reload and retry. |
-| `EXCLUSION_VIOLATION` | `BifrostExecutionError.ExclusionViolationCode` | Exclusion constraint violation. |
-| `FOREIGN_KEY_VIOLATION` | `BifrostExecutionError.ForeignKeyViolationCode` | Referenced row missing or still referenced. |
-| `INVALID_VALUE` | `BifrostExecutionError.InvalidValueCode` | Caller value could not be read as its column type. |
-| `STATEMENT_TIMEOUT` | `BifrostExecutionError.StatementTimeoutCode` | Database or driver cancelled the statement at its time limit (retryable). |
-| `PERMISSION_DENIED` | `BifrostExecutionError.PermissionDeniedCode` | The database login lacks the privilege, such as a read-only login writing. Terminal, never retried (pgwire `42501`, gRPC `PERMISSION_DENIED`). |
-| `NO_UPDATE_COLUMNS` | `MutationArgumentBinder.NoUpdateColumnsCode` | Update supplied no non-key column to set. |
-| `PARTIAL_PRIMARY_KEY` | `MutationArgumentBinder.PartialPrimaryKeyCode` | Composite primary key supplied only a subset of key columns. |
-| `OPERATION_ID_REQUIRED`, `OPERATION_ID_REUSED`, `OPERATION_ID_UNSUPPORTED`, `OPERATION_ID_ANONYMOUS` | *(string codes)* | Operation-id refusals; surface the code in fixed wire text with no table name so clients do not retry as a server fault. |
-| `DATABASE_ERROR` or any other exception | `BifrostExecutionError.DatabaseErrorCode` | Log server-side and return one generic error on the wire. |
-
-## Hosting a raw (non-HTTP) TCP protocol
-
-Do not open a bare `Socket` accept loop. Bind the port through Kestrel's connection middleware and let a connection handler decode frames and delegate to the adapter:
-
-```csharp
-webBuilder.ConfigureKestrel(kestrel =>
-    kestrel.Listen(IPAddress.Loopback, 9090, listen =>
-        listen.UseConnectionHandler<MyProtocolConnectionHandler>()));
-```
-
-Bind loopback unless the operator has declared a wider exposure. The shipped adapters take the address from a `BindAddress` option that defaults to `IPAddress.Loopback` (`PgWireOptions`, `RespWireOptions`, `LdapWireOptions`, `GrpcWireOptions`); a new adapter should do the same rather than hard-code an address. `ListenAnyIP` publishes the port on every interface.
-
-Kestrel then owns socket accept, backpressure, and shutdown draining; your adapter's `StartAsync`/`StopAsync` manage only protocol-level state (codec tables, session registries, …).
-
-For any listening port an unauthenticated peer can reach, bound every admitted connection in your connection handler:
-
-- **Connection admission cap at accept** — reserve a concurrent-connection slot before reading bytes, starting a TLS handshake, or running authentication, and release it in a `finally` block. Refuse over-cap peers before doing handshake work.
-- **Cumulative pre-auth deadline** — arm one deadline when the connection is admitted so a silent or slow unauthenticated peer cannot hold a slot. Never reset it on unauthenticated traffic; retire it only after a credentialed authentication succeeds.
-- **Idle and write timeouts** — bound post-auth idle time (where the protocol allows) and per-write stalls so a peer that stops reading cannot hold a slot indefinitely.
-
-(Inside the BifrostQL repository, the first-party adapters in `BifrostQL.Server` share the internal `ProtocolSessionHost` base class for admission capping and pre-auth deadlines; external adapters implement the same pattern in their connection handler.)
-
-## Worked example: minimal adapter and Echo reference
-
-A minimal compilable `IProtocolAdapter` brings registration, scoped identity projection, query intents, and mutation intents together:
+First, we need the bridge between your wire and BifrostQL. Add `MinimalProtocolAdapter.cs` to turn each login into a BifrostQL identity and run query and mutation intents:
 
 ```csharp
 using System.Security.Claims;
@@ -322,7 +90,7 @@ public sealed class MinimalProtocolAdapter : IProtocolAdapter
             throw new InvalidOperationException("Adapter is not running.");
 
         var userContext = await ProjectIdentityAsync(principal, cancellationToken);
-        var model = await _queries.GetModelAsync(endpoint);
+        var model = await _queries.GetModelAsync(endpoint, userContext);
 
         IDbTable? table;
         var found = schema is not null
@@ -394,89 +162,437 @@ public sealed class MinimalProtocolAdapter : IProtocolAdapter
 }
 ```
 
-The repository also ships `EchoProtocolAdapter` in `tests/BifrostQL.Server.Test/ProtocolAdapterTests.cs`, a reference adapter with zero wire code. Its request objects carry table, columns, filter, principal, and endpoint; `ProtocolAdapterTests` verifies the hosting contract (started once, stopped once, `StartAsync` failure aborts host startup) and end-to-end tenant isolation. A real adapter adds a listener and a codec to this shape.
+One catch to watch for: passing a `null` principal produces an empty context. Tenant transformers refuse an empty context on tenant-filtered tables like `orders`, yet tables without tenant or identity rules (such as `customers`) stay readable. Unless anonymous reads are intentional, a real door has to reject unauthenticated callers itself. We'll do that next in `ScannerConnectionHandler`, before `ReadAsync` ever runs.
 
-## Proving safety: the conformance kit
+### Add the scanner connection handler
 
-Every adapter must pass the shared security-conformance suite in `tests/BifrostQL.AdapterConformance` instead of copying its tests. `BifrostQL.AdapterConformance` is not published as a NuGet package (`IsPackable` is `false`); adapter authors outside the BifrostQL repository can reference or copy the `tests/BifrostQL.AdapterConformance` project directly from the BifrostQL repository into their test solution (it uses xUnit v3, FluentAssertions, `Microsoft.AspNetCore.TestHost`, `BifrostQL.Server`, and `BifrostQL.Sqlite`).
-
-A passing suite proves the adapter is not a security hole around the GraphQL pipeline: security transformers apply, SQL is parameterized, policy read guards hold (including the filter-as-oracle case), missing identity fails closed, and — for write-capable adapters — mutations run the transformer chain.
-
-Derive the suite in your adapter's test project:
+Now let's write the TCP side that talks to the scanners. Add `ScannerConnectionHandler.cs` to read line-delimited TCP traffic, verify scanner keys against SHA-256 hashes in configuration, enforce connection and timeout bounds, and call `MinimalProtocolAdapter`:
 
 ```csharp
-public sealed class MyAdapterConformanceTests : ProtocolAdapterConformanceTests
+using System.Buffers;
+using System.Security.Claims;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using BifrostQL.Core.Resolvers;
+using Microsoft.AspNetCore.Connections;
+
+// The wire: the first line is the scanner's key, every later line an order number.
+// Each line gets one line back.
+public sealed class ScannerConnectionHandler(
+    MinimalProtocolAdapter adapter,
+    IConfiguration configuration,
+    ILogger<ScannerConnectionHandler> logger) : ConnectionHandler
 {
-    // Register the adapter on the fixture's endpoint options.
-    protected override void RegisterAdapter(BifrostMultiDbOptions options)
-        => options.AddProtocolAdapter<MyAdapter>();
+    private const int MaxConnections = 100;
+    private const int MaxLineBytes = 256;
+    private static readonly TimeSpan LoginDeadline = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan IdleTimeout = TimeSpan.FromMinutes(5);
+    private static readonly TimeSpan WriteTimeout = TimeSpan.FromSeconds(30);
 
-    // Encode the request in YOUR wire format, send it through the adapter's
-    // real request path, decode the rows. Server-side rejections must
-    // propagate as exceptions carrying the server's error text — a suite
-    // that swallows errors cannot prove fail-closed behavior.
-    protected override Task<IReadOnlyList<IReadOnlyDictionary<string, object?>>> ExecuteReadAsync(
-        ConformanceReadRequest request) { ... }
+    private readonly SemaphoreSlim _slots = new(MaxConnections);
 
-    // Write-capable adapters only:
-    protected override bool AdapterSupportsMutations => true;
-    protected override Task<object?> ExecuteMutationAsync(
-        ConformanceMutationRequest request) { ... }
+    public override async Task OnConnectedAsync(ConnectionContext connection)
+    {
+        if (!_slots.Wait(0))
+            return; // over the cap: closed before a byte is read
+        try
+        {
+            // One deadline for the whole login, however slowly the bytes arrive.
+            var key = await ReadLineAsync(connection, LoginDeadline);
+            var principal = key is null ? null : FindScanner(key);
+            if (principal is null)
+            {
+                await WriteLineAsync(connection, "refused");
+                return;
+            }
+
+            await WriteLineAsync(connection, "ok");
+            while (await ReadLineAsync(connection, IdleTimeout) is { } line)
+                await WriteLineAsync(connection, await AnswerAsync(line, principal, connection.ConnectionClosed));
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or ConnectionResetException)
+        {
+            // A deadline passed or the scanner went away: just close.
+        }
+        finally
+        {
+            _slots.Release();
+        }
+    }
+
+    private async Task<string> AnswerAsync(string line, ClaimsPrincipal principal, CancellationToken cancellationToken)
+    {
+        if (!int.TryParse(line, out var id))
+            return "send an order number";
+        try
+        {
+            var result = await adapter.ReadAsync(
+                "dbo", "orders", ["id", "status"],
+                new Dictionary<string, object?> { ["id"] = new Dictionary<string, object?> { ["_eq"] = id } },
+                principal, cancellationToken: cancellationToken);
+            return result.Rows.Count == 0 ? "not found" : JsonSerializer.Serialize(result.Rows[0]);
+        }
+        catch (BifrostExecutionError ex) when (ex.ErrorCode == BifrostExecutionError.AccessDeniedCode)
+        {
+            return "not allowed";
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogError(ex, "Scanner read failed");
+            return "server error"; // never ex.Message: it can name tables and columns
+        }
+    }
+
+    // Scanners:0:Name, Scanners:0:Region, Scanners:0:KeySha256 (the hash, never the key itself)
+    private ClaimsPrincipal? FindScanner(string key)
+    {
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(key));
+        foreach (var scanner in configuration.GetSection("Scanners").GetChildren())
+        {
+            if (CryptographicOperations.FixedTimeEquals(hash, Convert.FromHexString(scanner["KeySha256"]!)))
+                return new ClaimsPrincipal(new ClaimsIdentity(
+                [
+                    new Claim(ClaimTypes.NameIdentifier, scanner["Name"]!),
+                    new Claim("bifrost:tenant", scanner["Region"]!),
+                ], authenticationType: "scanner-key"));
+        }
+        return null;
+    }
+
+    private static async Task<string?> ReadLineAsync(ConnectionContext connection, TimeSpan timeout)
+    {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(connection.ConnectionClosed);
+        deadline.CancelAfter(timeout);
+        var input = connection.Transport.Input;
+        while (true)
+        {
+            var read = await input.ReadAsync(deadline.Token);
+            var buffer = read.Buffer;
+            if (buffer.PositionOf((byte)'\n') is { } end && buffer.Slice(0, end).Length <= MaxLineBytes)
+            {
+                var line = Encoding.UTF8.GetString(buffer.Slice(0, end)).TrimEnd('\r');
+                input.AdvanceTo(buffer.GetPosition(1, end));
+                return line;
+            }
+            input.AdvanceTo(buffer.Start, buffer.End);
+            if (read.IsCompleted || buffer.Length > MaxLineBytes)
+                return null; // closed, or a line that is too long
+        }
+    }
+
+    private static async Task WriteLineAsync(ConnectionContext connection, string line)
+    {
+        using var deadline = new CancellationTokenSource(WriteTimeout);
+        await connection.Transport.Output.WriteAsync(Encoding.UTF8.GetBytes(line + "\n"), deadline.Token);
+    }
 }
 ```
 
-The base class owns the fixture: a per-suite in-memory SQLite database, security metadata rules (`tenant-filter`, `soft-delete`, `policy-read-deny`), the test host, and a SQL-capture observer. Your derivation supplies only the wire translation.
+### Configure, wire up, and try it
 
-The base class also provides virtual hooks for adapters whose hosting or schema rules differ from the default:
+With both classes in place, let's configure the host and watch tenant isolation work over raw TCP.
 
-- `ConfigureAdapterServices(IServiceCollection)` — register extra DI services beyond the endpoint (such as `AddBifrostEngine()` or a test auth scheme).
-- `ConfigureAdapterPipeline(IApplicationBuilder)` — mount HTTP middleware for HTTP-hosted front doors; empty by default.
-- `MetadataRules` — add adapter-specific per-table metadata opt-ins (for example, a write allow-list) to the default `orders` and `documents` rules without removing tenant, soft-delete, or policy rules.
-- `DeniedColumnSelection` — defaults to `Reject` (`documents` has `policy-actions: read` with `body` denied, so column-guard tests reach the column guard); override to `Omit` only if your wire hides denied columns by construction (such as LDAP omitting the attribute).
-- `ExpectedRejectionFragment` (plus `ExpectedSelectRejectionFragment`, `ExpectedFilterRejectionFragment`, and `ExpectedWriteRejectionFragment`) — adapt the expected wire text when your adapter sanitizes rejections to generic wire text; the throw assertion stays enforced.
+First, we want to keep plaintext scanner keys out of configuration, so hash both keys. Because `sha256sum` prints the hash followed by `  -`, copy only the 64 hex characters:
 
-Leave `AdapterSupportsMutations` at `false` only when the adapter has no write surface. An adapter that exposes *any* write surface must return `true` and override `ExecuteMutationAsync`; opting out while shipping writes leaves the write path unproven against tenant isolation and soft-delete semantics.
+```bash
+printf %s 'west-scanner-key' | sha256sum
+printf %s 'east-scanner-key' | sha256sum
+```
 
-Opt-in capability flags bind only adapters that expose each surface:
+Put your [quickstart](/BifrostQL/getting-started/) shop connection string, the tenant rule, and both 64-character hex hashes in `appsettings.json`:
 
-| Flag | Default | Opt in when | Override | What the suite asserts |
-|---|---|---|---|---|
-| `AdapterSupportsMutations` | `false` | The adapter exposes any write surface | `ExecuteMutationAsync` | Tenant pinning on insert, cross-tenant update/delete no-ops, soft-delete rewrite, fail-closed missing identity, and read/write wire parity on missing tenant identity. |
-| `AdapterSupportsInserts` | `true` | Set to `false` when a write-capable adapter only supports update/delete (for example, key-addressed protocols like RESP) | *(none)* | Skips the two insert-specific tests while keeping the remaining mutation tests active. |
-| `AdapterSupportsTableExistenceProbe` | `false` | The adapter answers reads by table name | `ProbeTableReadAsync` (optionally `ReadDeniedTableRule`) | Adds read-denied table `vault` and asserts `vault` and nonexistent `ghost` return byte-identical wire responses. |
-| `AdapterSupportsAuthRateLimit` | `false` | The credential handshake (LDAP bind, RESP AUTH, pgwire password) has a per-source/per-account pre-auth limiter | `AuthAttemptBudget`, `AttemptAuthAsync` | Burns the budget, then asserts over-cap attempts are refused before credential resolution with byte-identical wire text for known and unknown accounts. |
-| `AdapterSupportsFrameLimit` | `false` | The wire decoder bounds total bytes of one top-level frame | `ProbeFrameLimitAsync` | Drives an oversized frame through a counting stream; asserts refusal happens before pulling the declared payload and the budget resets at top-level frame boundaries. |
-| `AdapterSupportsMalformedFrameProbe` | `false` | The adapter owns a connection handler decoding an unauthenticated peer's bytes | `ProbeMalformedFrameAsync` (can use `ProbeAsync`) | Feeds a deterministic corpus (empty, NUL, truncated length, high bytes, printable garbage, deeply nested aggregate/BER headers, and five pinned PRNG seeds); asserts no exception escapes and no connection hangs. |
-| `AdapterSupportsTlsAdmissionProbe` | `false` | The adapter terminates TLS on its own listener | `ProbeTlsAdmissionAsync` | Binds a real port at a 1-connection cap; asserts a silent peer holds a slot and a second peer is closed without completing a TLS handshake. |
-| `AdapterSupportsContinuationTokens` | `false` | Paged reads carry an opaque, MAC'd continuation token (LDAP cookie, OData `$skiptoken`, gRPC page token, RESP cursor) | `ReplayContinuationAsync` | Replays forged, tampered, cross-context (same key arity), cross-identity, expired, and unparseable tokens; asserts every tamper is refused explicitly with byte-identical wire text and never restarts from the start. |
-| `AdapterSupportsOperationIdRefusal` | `false` | The adapter has a write surface (requires `AdapterSupportsMutations`) | *(none; optionally `OperationIdLedgerRule`)* | Adds an `operation-id: required` `ledger` table and hidden `operation_ids` store; asserts a write without an id surfaces `OPERATION_ID_REQUIRED` in fixed wire text with no table name and writes nothing. |
-| `AdapterCarriesOperationId` | `false` | The wire can carry an [operation id](/BifrostQL/guides/mutations/#operation-ids) (requires `AdapterSupportsOperationIdRefusal`) | Send `ConformanceMutationRequest.OperationId` | Asserts a retry with the same id replays the recorded result without writing again, and `OPERATION_ID_REUSED` and `OPERATION_ID_ANONYMOUS` reach the wire named with no table name. |
-| `AdapterAdmitsAnonymousWrites` | `true` | An unauthenticated caller's write reaches the pipeline | *(none)* | With `AdapterCarriesOperationId`, asserts `OPERATION_ID_ANONYMOUS` reaches the wire named. gRPC turns it off: it answers `UNAUTHENTICATED` first. |
-| `AdapterSupportsUnrecordableWrite` | `AdapterCarriesOperationId` | The wire has a write that cannot record an id (GraphQL `sync:`) | Override `ExecuteUnrecordableMutationAsync` | Asserts `OPERATION_ID_UNSUPPORTED` reaches the wire named. Intent adapters (gRPC, MCP) turn it off: every write they send records an id. |
+```json
+{
+  "ConnectionStrings": {
+    "bifrost": "<the quickstart's connection string>"
+  },
+  "BifrostQL": {
+    "DisableAuth": true,
+    "Metadata": ["dbo.orders { tenant-filter: region }"]
+  },
+  "Scanners": [
+    { "Name": "west-dock", "Region": "west", "KeySha256": "<hash>" },
+    { "Name": "east-dock", "Region": "east", "KeySha256": "<hash>" }
+  ]
+}
+```
 
-The TLS admission probe must bind a real port because the ordering under test is the listener's connection-middleware registration order, which an in-process stream harness cannot observe.
+That metadata line names the table first and puts the rule in braces. It tells BifrostQL to compare the `region` column on `dbo.orders` against each caller's `bifrost:tenant` claim (see [Metadata Keys](/BifrostQL/reference/metadata-keys/) for the rest). `"DisableAuth": true` turns off sign-in for GraphQL in this local try while the scanner port checks its own keys.
 
-Adapters without a surface (such as HTTP front doors using Kestrel's limits or read-only adapters) leave the defaults alone; those tests return on their first line and report as passed, not skipped. The one exception is the operation-id tests on an adapter that sets `AdapterSupportsMutations` and `AdapterSupportsOperationIdRefusal` but whose wire has no slot for an id (RESP, echo), the `OPERATION_ID_UNSUPPORTED` test on one with no unrecordable write (gRPC, MCP), and the `OPERATION_ID_ANONYMOUS` test on one that refuses unauthenticated calls (gRPC): they report as skipped with the reason stated.
+Next, register the SQL Server factory, the adapter, and both Kestrel ports in `Program.cs`:
 
-`EchoProtocolAdapterConformanceTests` in `tests/BifrostQL.Server.Test` is the reference derivation — 66 lines, since the base class supplies every test.
+```csharp
+using System.Net;
+using BifrostQL.Core.Model;
+using BifrostQL.Server;
+using BifrostQL.SqlServer;
+using Microsoft.AspNetCore.Connections;
 
-For a production adapter built on this surface, see the [Postgres Wire Protocol Emulation](/BifrostQL/guides/pgwire/) guide — a read-only postgres front door that reads through `IQueryIntentExecutor`, projects identity through `IBifrostAuthContextFactory`, hosts raw TCP under a Kestrel connection handler, and derives the conformance kit over the wire.
+DbConnFactoryResolver.Register(BifrostDbProvider.SqlServer, cs => new SqlServerDbConnFactory(cs));
 
-## Checklist
+var builder = WebApplication.CreateBuilder(args);
+builder.Services.AddBifrostQL(o => o
+    .BindStandardConfig(builder.Configuration)
+    .AddProtocolAdapter<MinimalProtocolAdapter>());
 
-- [ ] `IProtocolAdapter` implemented; `StartAsync` throws on bind/listen failure.
-- [ ] Registered via `AddProtocolAdapter<T>()` (single or multi-db options).
-- [ ] Identity projected through `IBifrostAuthContextFactory.CreateUserContextAsync` inside a per-login/per-request `AsyncServiceScope` — no custom claim mapping.
-- [ ] Reads only via `IQueryIntentExecutor`, writes only via `IMutationIntentExecutor`.
-- [ ] No reference to `SqlExecutionManager`, `DbConnection`, or SQL text anywhere in the adapter.
-- [ ] Errors mapped in one central funnel by `BifrostExecutionError.ErrorCode` without forwarding raw exception text.
-- [ ] Raw TCP hosted under a Kestrel connection handler, not a bare socket loop, with a connection admission cap at accept and a cumulative pre-auth deadline (in-repo `BifrostQL.Server` adapters route this through the internal `ProtocolSessionHost`).
-- [ ] Conformance suite derived and green; `AdapterSupportsMutations` matches the adapter's real write surface.
+builder.WebHost.ConfigureKestrel(kestrel =>
+{
+    kestrel.Listen(IPAddress.Loopback, 5540);
+    kestrel.Listen(IPAddress.Loopback, 5541, listen =>
+        listen.UseConnectionHandler<ScannerConnectionHandler>());
+});
 
-## See also
+var app = builder.Build();
+app.UseBifrostQL();
+await app.RunAsync();
+```
 
-- [Protocol Adapters: One Secure Query Pipeline](/BifrostQL/concepts/protocol-adapters/)
-- [Postgres Wire Protocol Emulation](/BifrostQL/guides/pgwire/)
-- [Redis Wire Protocol for SQL Rows](/BifrostQL/guides/resp/)
-- [OData v4 Endpoint for SQL Tables](/BifrostQL/guides/odata/)
-- [Authentication: Local Login, MFA, OIDC, and JWT](/BifrostQL/guides/authentication/)
+Start the host with `dotnet run`. GraphQL stays reachable at `http://127.0.0.1:5540/graphql`, and the scanner port binds `127.0.0.1:5541`. Keep this sample on your own machine as written: it sends the scanner key unencrypted (add TLS anywhere else) and puts no limit on failed logins, which a real adapter needs.
+
+Let's try it out. Connect with `nc 127.0.0.1 5541`. In the transcripts below, `>` marks what you type and `<` marks what comes back, without sending those signs on the wire. Sign in as the `west` scanner and ask for orders 1, 2, and 3:
+
+```text
+> west-scanner-key
+< ok
+> 1
+< {"id":1,"status":"open"}
+> 2
+< not found
+> 3
+< {"id":3,"status":"shipped"}
+```
+
+That's `west`'s view: you get orders 1 and 3, and `not found` for order 2 because it belongs to `east`. Now connect again as the `east` scanner and ask for the same three IDs:
+
+```text
+> east-scanner-key
+< ok
+> 1
+< not found
+> 2
+< {"id":2,"status":"shipped"}
+> 3
+< not found
+```
+
+The answers flip. Because another region's order and a missing order both return `not found`, a scanner can't probe other regions by guessing IDs.
+
+You can test the connection guardrails while you're connected too. A wrong key returns `refused` and closes, while `1 OR 1=1` returns `send an order number` and stays open. A line over 256 bytes gets `refused` and closes before sign-in, and closes without a reply after sign-in. A peer that never finishes its first line closes after 30 seconds without an answer, and at 100 open scanners, the 101st closes unread until a slot frees up.
+
+### Multiple databases
+
+What if your host serves more than one database? Register your adapter on `AddBifrostEndpoints` instead. Calling `AddProtocolAdapter<T>()` is additive and idempotent per type on both `BifrostSetupOptions` and `BifrostMultiDbOptions`, so calling it twice for the same type won't register it twice:
+
+```csharp
+builder.Services.AddBifrostEndpoints(o =>
+{
+    o.AddEndpoint(e => { e.ConnectionString = "..."; e.Path = "/graphql"; });
+    o.AddEndpoint(e => { e.ConnectionString = "..."; e.Path = "/reporting"; });
+    o.AddProtocolAdapter<MinimalProtocolAdapter>();
+});
+```
+
+With one endpoint registered, `Endpoint = null` picks it automatically. With several, every intent has to set `Endpoint` (such as `"/reporting"`). Omitting it throws `Multiple BifrostQL endpoints are registered; the intent's Endpoint is required.`, and an unknown path throws `Unknown BifrostQL endpoint '<path>'.` with no fallback.
+
+If you want to see the smallest example without any networking code, check `EchoProtocolAdapter` in `tests/BifrostQL.Server.Test/ProtocolAdapterTests.cs`.
+
+## Identity: the auth-context factory
+
+Now that the scanner works end to end, let's unpack the four building blocks you'll carry into a real adapter, starting with caller identity.
+
+`MinimalProtocolAdapter` turns every `ClaimsPrincipal` into the caller's BifrostQL identity through `IBifrostAuthContextFactory` in `BifrostQL.Server`. HTTP GraphQL and binary WebSocket share the same factory, so fail-closed rules (including rejecting unmapped OIDC issuers) behave identically on your wire.
+
+You might wonder why `ProjectIdentityAsync` opens an `AsyncServiceScope` and builds a `DefaultHttpContext` on every call. Adapters are singletons, while `AddBifrostGrantResolver` registers `IGrantResolver` as scoped. Creating a scope per login or request and passing its `ServiceProvider` to both `DefaultHttpContext.RequestServices` and `CreateUserContextAsync` keeps scoped grant resolvers and OIDC claim mappers passing DI scope validation. There is no real HTTP request involved; `DefaultHttpContext` is only the carrier.
+
+Always `await CreateUserContextAsync`. While an `IGrantResolver` is registered, synchronous `CreateUserContext` throws `InvalidOperationException` for authenticated callers instead of blocking a thread. In our scanner above, the handler sends `ok` once the key matches and works out the caller's BifrostQL identity on each read. If your door builds identity during login instead, treat any factory throw as a refused login. Either way, let the factory own the mapping: never map claims yourself or write tenant or user keys into `UserContext`.
+
+<details>
+<summary>IBifrostEngine frontends and WireContext</summary>
+
+`IBifrostEngine` frontends, such as binary WebSocket, pass non-identity wire values in `BifrostRequest.WireContext`. After resolving the model, the engine merges `WireContext` with identity so identity keys win. Keys belonging to identity (roles, tenant, permissions, audit, and principal) are never taken from the wire even when identity lacks them. `QueryIntent` and `MutationIntent` carry only `UserContext`.
+
+</details>
+
+## Reads: the query intent API
+
+Next up are reads. `IQueryIntentExecutor` in `BifrostQL.Core.Resolvers` gives you `GetModelAsync`, `ExecuteAsync`, and `ExecutePivotAsync` for pivots, running a `GqlObjectQuery` straight through the engine without GraphQL parsing.
+
+Always pass the caller's `userContext` to `GetModelAsync(endpoint, userContext)`. That way, a caller with a profile (a named set of rules and modules configured on the host) gets the right model; omitting it fails closed with `The request's profile is not available.`
+
+When you look up a table, use `TryGetTableFromDbName(schema, dbName, out table)` if your wire carries a schema; the single-argument overload returns `false` on both misses and ambiguous bare names. Pair `TryGetTableFromDbName` or `TryGetTableByFullGraphQlName` with `BifrostErrorSink.LookupMiss` instead of the throwing overloads. That logs the raw name server-side while callers receive `"The requested table was not found."` One small detail for filters: copy any `IReadOnlyDictionary<string, object?>` into a concrete `Dictionary<string, object?>` before passing it to `TableFilter.FromObject`.
+
+Our scanner only fetches one row by ID, so it skips paging and sorting. To add paging, sorting, or totals inside `MinimalProtocolAdapter.ReadAsync`, set these properties on `query`:
+
+```csharp
+var query = new GqlObjectQuery
+{
+    DbTable = table,
+    SchemaName = table.TableSchema,
+    TableName = table.DbName,
+    GraphQlName = table.GraphQlName,
+    Path = table.GraphQlName,
+    Limit = 25,
+    Offset = 0,
+    Sort = ["status_desc"],
+    IncludeResult = true,
+};
+```
+
+`GqlObjectQuery.ResolveRowWindow` enforces those limits and sorting rules right in SQL:
+
+- **`Limit`** defaults to `GqlObjectQuery.DefaultRowWindow`, which is `100`, when `null`. Values above `max-query-rows` (default `10,000`, read via `GqlObjectQuery.MaxQueryRows(model)`) or negative values like `-1` clamp to that ceiling, and `0` returns an empty set.
+- **`Sort`** expects `_asc` or `_desc` tokens like `"status_desc"`, and paged reads append primary keys ascending as a tie-break. A bad token throws `Unsupported sort token 'status'; expected suffix '_asc' or '_desc'.`
+
+When `ExecuteAsync` returns, `QueryIntentResult` gives you `Rows` as coerced dictionaries, `TotalCount` when `IncludeResult` is `true` (which adds a `SELECT COUNT(*)` query), and parameterized `Sql` with placeholders. For a read of `west`'s `orders` with no `Limit` set, `Sql` looks like this:
+
+```sql
+SELECT [id] [id],[region] [region],[status] [status]
+FROM [dbo].[orders]
+WHERE [orders].[region] = @p0
+ORDER BY [id] asc OFFSET 0 ROWS FETCH NEXT 100 ROWS ONLY;
+```
+
+You can see the tenant predicate (`@p0`) and the default 100-row window right in the query. Security and data-integrity transformers and column read guards (priority below `200`) run on every read and write. Modules at priority `200` and above stay off unless a profile turns them on.
+
+## Writes: the mutation intent API
+
+If your adapter needs writes too, inject `IMutationIntentExecutor` from `BifrostQL.Core.Resolvers` like `MinimalProtocolAdapter.WriteAsync` does. Read-only adapters can leave it out.
+
+Set `MutationIntent.Table` to `schema.name` or a unique bare name. Unknown or ambiguous names throw `The mutation intent names a table that is not part of the endpoint's model.` Writes blocked by tenant or policy checks fail with `ACCESS_DENIED` (`Access denied by authorization policy.` on a read-only table).
+
+Here is how the three write actions behave on `dbo.orders` with the west-region caller:
+
+- **Insert** puts the new row in `Data` and requires `PrimaryKey` to be `null` (passing `[99]` throws `MutationIntent.PrimaryKey is not valid for an insert into 'orders'; put key values in Data or use Update.`). Even if `west` inserts `{ customer_id: 1, region: "east", status: "open" }`, BifrostQL overwrites `region` to `west` and returns `Value = 6`, `AffectedRows = 1`.
+- **Update** puts the columns to change in `Data` and selects the row with positional `PrimaryKey`. Updating order `1` as `west` returns `Value = 1`, `AffectedRows = 1`. Updating east order `2` as `west` returns `Value = 2`, `AffectedRows = 0` because tenant isolation turns cross-tenant writes into no-ops.
+- **Delete** puts predicate columns in `Data` overlaid by `PrimaryKey`. Deleting east order `2` as `west` returns `Value = 0`, `AffectedRows = 0`.
+
+Look at that cross-tenant update result again: `Value` came back `2` even though zero rows changed. Always check `MutationIntentResult.AffectedRows` instead of `Value` to know whether a write changed a row. Single-key updates put the primary key in `Value` (so key `2` looks nonzero on zero affected rows and key `0` looks empty), while deletes return the affected count.
+
+If your wire carries an idempotency token, such as gRPC `idempotency-key` or MCP `operation_id`, copy it into `MutationIntent.OperationId` to share replay with GraphQL [operation IDs](/BifrostQL/guides/mutations/#operation-ids). To pass module arguments, put them in `MutationIntent.ModuleArguments`, keyed by the module's server-side key. For example, `SoftDeleteModuleApi.HardDeleteKey` (`"hard_delete"`, in `BifrostQL.Core.Modules`) asks for a real delete on a soft-delete table; it only works where the table sets `soft-delete-hard-role` and only for a caller with that role.
+
+### Batch writes
+
+When your wire sends multiple writes for one table and needs them in a single transaction, call `ExecuteBatchAsync` with a `MutationBatchIntent`:
+
+```csharp
+var batchResult = await _mutations.ExecuteBatchAsync(new MutationBatchIntent
+{
+    Table = "dbo.orders",
+    Actions =
+    [
+        new MutationBatchAction(MutationIntentAction.Insert, new Dictionary<string, object?> { ["customer_id"] = 3, ["status"] = "open" }),
+        new MutationBatchAction(MutationIntentAction.Update, new Dictionary<string, object?> { ["id"] = 3, ["status"] = "open" }),
+    ],
+    UserContext = userContext,
+    Endpoint = endpoint,
+}, cancellationToken);
+// batchResult.TotalAffected is 2 for a west-region caller.
+```
+
+The table's `batch-max-size` setting (default `100`) caps batch length. Batches accept `Insert`, `Update`, and `Delete`; passing `Restore` throws `Unsupported mutation intent action 'Restore'.` before anything runs. `MutationBatchIntent` resolves `Table` as a client name, accepts `ModuleArguments`, and records no operation ID.
+
+For concurrency tokens, composite keys, trigger-dropped inserts, and batch duplicate-key or [set-based fast path](/BifrostQL/reference/bulk-batch-performance/) behavior, see [Mutations](/BifrostQL/guides/mutations/#batch-mutations).
+
+## Hosting a raw TCP protocol
+
+If you're building an HTTP front door, mount it as ASP.NET Core middleware on the existing pipeline. For a raw TCP protocol like our scanner, host it on Kestrel's connection middleware instead of a bare `Socket` loop. That lets Kestrel handle accept, backpressure, and shutdown draining while `StartAsync` and `StopAsync` manage protocol state.
+
+Watch out for one Kestrel gotcha. Calling `kestrel.Listen(...)` in `ConfigureKestrel` overrides `--urls`, `ASPNETCORE_URLS`, and `launchSettings.json`. Kestrel logs `Overriding address(es) '...'. Binding to endpoints defined via IConfiguration and/or UseKestrel() instead.` and leaves HTTP and GraphQL unbound while the process stays up. Keep HTTP bound with another `Listen` in the same block (as `Program.cs` does on `5540`) or declare it in `appsettings.json`, which stays additive alongside `Listen`:
+
+```json
+{
+  "Kestrel": {
+    "Endpoints": {
+      "Http": {
+        "Url": "http://127.0.0.1:5540"
+      }
+    }
+  }
+}
+```
+
+Our scanner sample fixes its listen address to loopback on your machine. In a real adapter, take the address from a `BindAddress` option that starts at `IPAddress.Loopback` (matching `PgWireOptions`, `RespWireOptions`, `LdapWireOptions`, and `GrpcWireOptions`) so widening with `ListenAnyIP` stays the operator's choice. Turn on `AdapterDeclaresItsOwnListener` in the conformance kit below so a test catches an unbound HTTP port right away.
+
+Any port reachable by unauthenticated peers needs three bounds in its connection handler. BifrostQL's built-in doors use internal helpers, so external adapters implement these directly:
+
+- **Admission cap at accept**: `_slots.Wait(0)` in `OnConnectedAsync` reserves a slot before reading bytes, starting TLS, or authenticating, releases it in `finally`, and closes over-cap peers before handshake work begins.
+- **Pre-auth deadline**: `ReadLineAsync(connection, LoginDeadline)` limits reading the scanner key to 30 seconds while `WriteLineAsync` enforces its own 30-second write limit. For a multi-step handshake, arm one cumulative deadline at accept, never reset it on unauthenticated traffic, and retire it only after login succeeds.
+- **Idle and write timeouts**: `ReadLineAsync(connection, IdleTimeout)` and `WriteLineAsync` bound idle time after login (where the protocol allows) and per-write stalls so slow readers can't hold slots forever.
+
+Need TLS on a custom listener? Call `listen.UseHttps(certificate)` before `listen.UseConnectionHandler<...>()` in `ConfigureKestrel`. Note the ordering trade-off: that puts a handler-level cap after the TLS handshake. To refuse over-cap peers before the handshake starts, count connections in a `listen.Use(...)` middleware placed before `UseHttps`, as the shipped Redis and LDAP doors do.
+
+## Error mapping
+
+So what should you send back when an operation fails? Route every exception through one central funnel and never put raw `Exception.Message` on a non-GraphQL wire, because it can leak tables, columns, or driver details. Match `BifrostExecutionError.ErrorCode` (`BifrostQL.Core.Resolvers`), emit fixed text, and log the full exception server-side, the way `ScannerConnectionHandler.AnswerAsync` does.
+
+Keep probing in mind when a table is missing. In our scanner sample, the table name is fixed in code, so a missing table is a setup fault and answers `"server error"`; the sample applies the anti-probing rule to rows instead, returning `"not found"` for both missing orders and another region's orders. If your adapter takes table names from callers, a missing table and a closed table must get the same wire answer so callers can't probe hidden tables. Because a table lookup miss carries no `ErrorCode`, handle that miss beside `ACCESS_DENIED` so both end in `"not allowed"`.
+
+The table below covers errors on tables the caller may know about. Note the retry column: `SCHEMA_RELOADED` is always safe to send again, and a read that timed out can be sent again too, while a write that timed out may have gone through.
+
+| `ErrorCode` (and constant) | What happened | What to send | Safe to retry? |
+|---|---|---|---|
+| `ACCESS_DENIED` (`BifrostExecutionError.AccessDeniedCode`) | The caller lacks tenant or policy access. | Send a fixed denial (`"not allowed"`). | No. |
+| `NOT_FOUND` (`BifrostExecutionError.NotFoundCode`) | The target doesn't exist or sits out of scope. | Send a fixed not-found reply. | No. |
+| `PERMISSION_DENIED` (`BifrostExecutionError.PermissionDeniedCode`) | The database login lacks the SQL privilege (pgwire `42501`, gRPC `PERMISSION_DENIED`). | Send a fixed permission denial. | No (terminal). |
+| `PENDING_APPROVAL` | The write is waiting for approval. | Send a fixed pending-approval reply. | No. |
+| `OPERATION_ID_REQUIRED`, `OPERATION_ID_REUSED`, `OPERATION_ID_UNSUPPORTED`, `OPERATION_ID_ANONYMOUS` | An operation-ID rule refused the write. | Send fixed text naming the code, with no table name. | No. |
+| `INVALID_VALUE` (`BifrostExecutionError.InvalidValueCode`), `INVALID_FILTER_OPERATOR` | A value failed conversion or a filter operator isn't valid. | Ask for a valid value or filter. | No. |
+| `CHECK_VIOLATION`, `VALIDATION_FAILED`, `FOREIGN_KEY_VIOLATION` (`BifrostExecutionError.ForeignKeyViolationCode`), `EXCLUSION_VIOLATION` (`BifrostExecutionError.ExclusionViolationCode`) | A constraint or validation rule rejected the write. | Ask for corrected data. | No. |
+| `COLUMN_READ_ONLY`, `TOKEN_READ_ONLY`, `NO_UPDATE_COLUMNS` (`MutationArgumentBinder.NoUpdateColumnsCode`), `PARTIAL_PRIMARY_KEY` (`MutationArgumentBinder.PartialPrimaryKeyCode`) | The write touched a read-only column or token, updated no non-key column, or missed part of a composite key. | Ask for corrected write fields. | No. |
+| `CONFLICT` (`BifrostExecutionError.ConflictCode`), `SAVE_CONFLICT` | A key collided, a save conflicted, or a concurrency token was stale. | Tell the caller to reload first. | No; reload first. |
+| `STATEMENT_TIMEOUT` (`BifrostExecutionError.StatementTimeoutCode`) | The database or driver cancelled the statement at its time limit. | Send a fixed timeout reply. | Reads only; a timed-out write may have gone through. |
+| `SCHEMA_RELOADED` | The host reloaded its cached schema mid-request. | Send a fixed retry reply. | Yes. |
+| `CONNECTION_FAILED`, `SCHEMA_ERROR`, `QUERY_ERROR`, `DATABASE_ERROR` (`BifrostExecutionError.DatabaseErrorCode`), `null`, or any other exception | An internal fault occurred, or a refusal had no code (bad sort token, `PrimaryKey` on insert, unsupported batch action, or a fixed table missing in setup; map caller-supplied unknown tables beside `ACCESS_DENIED`). | Log the exception and send `"server error"`. | No. |
+
+## Proving safety: the conformance kit
+
+Before you put a new door in front of real data, you want proof that it enforces every rule GraphQL enforces. Derive from `ProtocolAdapterConformanceTests` in `tests/BifrostQL.AdapterConformance` in the BifrostQL repository instead of writing a separate security suite. It isn't on NuGet (`IsPackable` is `false`), so external projects reference or copy the project directly. It uses xUnit v3, FluentAssertions, `Microsoft.AspNetCore.TestHost`, `BifrostQL.Server`, and `BifrostQL.Sqlite`.
+
+A passing run proves the invariants for the flags you enable: security transformers run, SQL is parameterized, policy read guards hold, missing identity fails closed, profiled reads and writes stay safe, and write-capable adapters run the mutation chain. That covers filter-as-oracle checks, where a caller guesses a hidden column's value by filtering on it and watching which rows return. The profile checks accept any refusal that doesn't reveal the protected value, so an adapter that refuses every caller with a profile passes them too.
+
+The base class owns the in-memory SQLite fixture, security rules (`tenant-filter`, `soft-delete`, `policy-read-deny`), test host, and SQL-capture observer. Your subclass supplies only the wire translation:
+
+- **`RegisterAdapter(BifrostMultiDbOptions)`** registers your adapter with `AddProtocolAdapter<T>()`.
+- **`ExecuteReadAsync(ConformanceReadRequest)`** encodes the request in your wire format, sends it through your real request path, decodes the rows, and lets rejections throw with wire text so fail-closed checks work.
+- **`AdapterSupportsMutations` and `ExecuteMutationAsync(ConformanceMutationRequest)`** stay required for any write-capable adapter; leave `AdapterSupportsMutations` at `false` only for read-only adapters.
+
+See `EchoProtocolAdapterConformanceTests` in `tests/BifrostQL.Server.Test/EchoProtocolAdapterConformanceTests.cs` for a working derivation.
+
+<details>
+<summary>Optional fixture hooks</summary>
+
+- `ConfigureAdapterServices(IServiceCollection)` registers extra DI services such as `AddBifrostEngine()` or a test auth scheme.
+- `ConfigureAdapterPipeline(IApplicationBuilder)` mounts HTTP middleware for HTTP front doors; it's empty by default.
+- `MetadataRules` adds per-table opt-ins to `orders` and `documents` while keeping tenant, soft-delete, and policy rules.
+- `DeniedColumnSelection` defaults to `Reject` (`documents` denies `body` under `policy-actions: read`); set `Omit` only if your wire omits denied columns by construction, like LDAP.
+- `ExpectedRejectionFragment` (plus `ExpectedSelectRejectionFragment`, `ExpectedFilterRejectionFragment`, and `ExpectedWriteRejectionFragment`) adapts expected wire text for sanitized errors while keeping throw checks.
+
+</details>
+
+One thing to watch in your test output: when an opt-in flag is off, its tests return early and report **passed** rather than skipped. Only the operation-ID checks report **skipped** (with a reason) when `AdapterSupportsOperationIdRefusal` is on without `AdapterCarriesOperationId`, or when `AdapterSupportsUnrecordableWrite` or `AdapterAdmitsAnonymousWrites` is off. For our scanner sample's `MinimalProtocolAdapter`, turning on `AdapterSupportsMutations` covers its write path. Match every flag below to your wire so a green run covers every surface you expose:
+
+| Flag (default) | Override | When to set it and what it checks |
+|---|---|---|
+| `AdapterSupportsMutations` (`false`) | `ExecuteMutationAsync` | Turn on for any write surface. It checks insert tenant pinning, cross-tenant update and delete no-ops, soft-delete rewrites, and missing-identity parity. |
+| `AdapterSupportsInserts` (`true`) | *(none)* | Turn off when writes only update and delete, like RESP; it omits insert checks while keeping update and delete checks. |
+| `AdapterSendsColumnFilters` (`true`) | *(none)* | Turn off only if your wire can't send column filters; it runs column-filter policy and filter-as-oracle checks. |
+| `AdapterDeclaresItsOwnListener` (`false`) | *(none)* | Turn on when your adapter binds its own Kestrel listener; it checks that configured HTTP URLs still bind beside it. |
+| `AdapterSupportsTableExistenceProbe` (`false`) | `ProbeTableReadAsync` (`ReadDeniedTableRule`) | Turn on when your adapter answers reads by table name; it checks read-denied `vault` and missing `ghost` return identical responses. |
+| `AdapterSupportsAuthRateLimit` (`false`) | `AuthAttemptBudget`, `AttemptAuthAsync` | Turn on when your handshake limits pre-auth attempts; it checks over-cap refusals happen before lookup with identical text for known and unknown accounts. |
+| `AdapterSupportsFrameLimit` (`false`) | `ProbeFrameLimitAsync` | Turn on when your decoder caps one top-level frame's byte length; it checks refusal before reading payload and reset per frame. |
+| `AdapterSupportsMalformedFrameProbe` (`false`) | `ProbeMalformedFrameAsync` (`ProbeAsync`) | Turn on when your connection handler decodes unauthenticated bytes; it sends malformed frames and checks no exception escapes or hangs. |
+| `AdapterSupportsTlsAdmissionProbe` (`false`) | `ProbeTlsAdmissionAsync` | Turn on when your adapter terminates TLS on its own listener; it binds a real port at a 1-connection cap so middleware order closes a second peer before TLS completes. |
+| `AdapterSupportsContinuationTokens` (`false`) | `ReplayContinuationAsync` | Turn on when paged reads use opaque MAC'd tokens; it checks forged, tampered, expired, or cross-scope tokens are refused explicitly with identical text and never restart. |
+| `AdapterSupportsOperationIdRefusal` (`false`) | *(none; `OperationIdLedgerRule`)* | Turn on alongside `AdapterSupportsMutations`; it checks missing IDs on `operation-id: required` tables return `OPERATION_ID_REQUIRED` with no table name and write nothing. |
+| `AdapterCarriesOperationId` (`false`) | Forward `ConformanceMutationRequest.OperationId` | Turn on with `AdapterSupportsOperationIdRefusal` when your wire carries an operation ID; it checks replay and `OPERATION_ID_REUSED` / `OPERATION_ID_ANONYMOUS` without table names. |
+| `AdapterAdmitsAnonymousWrites` (`true`) | *(none)* | Leave on when unauthenticated writes reach the pipeline; turn off if rejected earlier (like gRPC `UNAUTHENTICATED`). |
+| `AdapterSupportsUnrecordableWrite` (`AdapterCarriesOperationId`) | `ExecuteUnrecordableMutationAsync` | Leave on if a write shape can't record an ID (like GraphQL `sync:`); turn off if every write records one (like gRPC and MCP). |
+
+## Related
+
+- [Protocol Adapters: One Shared Query Pipeline](/BifrostQL/concepts/protocol-adapters/): explains how front doors share the intent pipeline and security boundaries.
+- [Postgres Wire Protocol Emulation](/BifrostQL/guides/pgwire/): walks through a production read-only TCP adapter built on these APIs.
+- [Redis Wire Protocol for SQL Rows](/BifrostQL/guides/resp/): covers a key-addressed TCP adapter with opt-in writes.
+- [OData v4 Endpoint for SQL Tables](/BifrostQL/guides/odata/): shows an HTTP-hosted read-only front door.
+- [Authentication: Local Login, MFA, OIDC, and JWT](/BifrostQL/guides/authentication/): shows how to configure identity providers and grant resolvers for `IBifrostAuthContextFactory`.

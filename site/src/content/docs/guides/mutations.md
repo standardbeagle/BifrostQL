@@ -558,7 +558,7 @@ used through GraphQL text and then through gRPC or MCP (or the reverse) answers
 | Front door | Where the id goes |
 |------|--------|
 | `/graphql` and `UseBifrostGraphQL` mounts | `_operationId` argument or `Idempotency-Key` header |
-| [Binary WebSocket](/BifrostQL/guides/binary-transport/#retrying-a-write-with-an-operation-id) | Frame field `operation_id`; `@bifrostql/binary-client` maps `Idempotency-Key` onto it |
+| [Binary WebSocket](/BifrostQL/guides/binary-transport/#mutations) | Frame field `operation_id`; `@bifrostql/binary-client` maps `Idempotency-Key` onto it |
 | [gRPC](/BifrostQL/guides/grpc/) | `idempotency-key` request metadata on `Insert`/`Update`/`Delete` |
 | [MCP](/BifrostQL/guides/mcp-server/) | `operation_id` argument of `bifrost_insert`/`bifrost_update`/`bifrost_delete` |
 | [RESP](/BifrostQL/guides/resp/) | None: the command grammar has no slot. A `required` table refuses RESP writes |

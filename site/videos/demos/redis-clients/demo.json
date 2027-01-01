@@ -1,0 +1,90 @@
+{
+  "name": "redis-clients",
+  "posterAt": 47.5,
+  "setup": {
+    "upstream": "./upstream.mjs",
+    "waitFor": "http://127.0.0.1:5481/",
+    "upstreamReadyMs": 180000
+  },
+  "segments": [
+    {
+      "id": "film",
+      "type": "browser",
+      "raw": true,
+      "contentFrame": "app",
+      "url": "http://127.0.0.1:5481/",
+      "script": "./segments/film.mjs",
+      "keep": [
+        [
+          "mark:open",
+          "end"
+        ]
+      ],
+      "endAt": "mark:tagline-0.7"
+    },
+    {
+      "id": "card-outro",
+      "title": "Read your SQL tables over Redis",
+      "sub": "BifrostQL is a .NET library that stands in front of your SQL database and answers Redis lookups straight from your tables.",
+      "dur": 4.3
+    }
+  ],
+  "narration": {
+    "segments": [
+      {
+        "id": "n1",
+        "text": "Sam's label printer put 249 dollars on a trail tent. That's the old price in the Redis copy, while SQL Server says <#0.2#> 259. The copy job hasn't caught up."
+      },
+      {
+        "id": "n2",
+        "text": "BifrostQL stands in front of the SQL database you already have, and here it speaks Redis."
+      },
+      {
+        "id": "n3",
+        "text": "Sam turns on the Redis port in the settings. The printer's client stays as it is; it needs the new address and a login."
+      },
+      {
+        "id": "n4",
+        "text": "In redis-cli, we connect as west. A key is table, colon, key, so product 1 is products:1. GET returns the whole row, and the price in it is <#0.2#> 259 dollars."
+      },
+      {
+        "id": "n5",
+        "text": "In SQL Server the tent goes on sale for 239 dollars. The same command shows <#0.2#> 239, and that's what the next label reads.",
+        "minimax": {
+          "emotion": "happy"
+        }
+      },
+      {
+        "id": "n6",
+        "text": "The same printers also print packing slips, and west's slips must not show east's orders. One settings line on orders names the region column, and each login belongs to one region."
+      },
+      {
+        "id": "n7",
+        "text": "As west, MGET for orders 1, 2, and 3 answers <#0.15#> 1, nil, 3."
+      },
+      {
+        "id": "n8",
+        "text": "As east, the same command returns <#0.2#> nil, 2, nil. A hidden order answers nil, the same as one that doesn't exist.",
+        "minimax": {
+          "emotion": "happy"
+        }
+      },
+      {
+        "id": "n9",
+        "text": "A printer only reads, and writes are off until you turn them on, so SET is refused. <#0.2#> For expiry or publish and subscribe, keep Redis.",
+        "minimax": {
+          "emotion": "calm"
+        }
+      },
+      {
+        "id": "n10",
+        "text": "For Sam's labels and packing slips, nobody has to run that copy job anymore."
+      },
+      {
+        "id": "n11",
+        "at": "card-outro+0.35",
+        "text": "The label says what the table says."
+      }
+    ]
+  }
+}

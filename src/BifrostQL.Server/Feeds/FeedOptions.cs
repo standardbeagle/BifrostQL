@@ -21,7 +21,9 @@ namespace BifrostQL.Server.Feeds
         public required string Title { get; init; }
 
         /// <summary>
-        /// The feed's self/site URL (RSS <c>&lt;link&gt;</c>, Atom self link + <c>&lt;id&gt;</c>).
+        /// Required public web address of your site, such as <c>https://shop.example.com/</c>. It appears
+        /// as the site link in RSS and Atom feeds and forms the base of each feed's own address. Use the
+        /// public address readers open, not an internal one.
         /// <para>Atom links it as <c>rel="alternate"</c>. Its scheme and host are the public address of each
         /// feed's own <c>rel="self"</c> link, so that the request's <c>Host</c> header is never echoed.</para>
         /// </summary>

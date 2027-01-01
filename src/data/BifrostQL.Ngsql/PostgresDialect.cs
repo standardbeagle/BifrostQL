@@ -15,6 +15,35 @@ public sealed class PostgresDialect : StandardConcatDialectBase
     private static readonly RawSqlValidator RawSqlValidator = new(RawSqlLexicon.Postgres);
 
     /// <inheritdoc />
+    /// <remarks>
+    /// PostgreSQL has one two-argument <c>ROUND</c>, <c>round(numeric, integer)</c>, and neither a
+    /// <c>bigint</c> count nor a binary float value converts to those implicitly. The count is
+    /// always cast. A float value is cast to <c>numeric</c> and the result back to
+    /// <c>double precision</c>, so the call answers in the type it was given.
+    /// </remarks>
+    private protected override string RenderCall(string name, SqlExpr.Fn fn, IDbTable table, IReadOnlyList<string> args)
+    {
+        if (fn.Name != "ROUND" || args.Count != 2)
+            return base.RenderCall(name, fn, table, args);
+
+        var isFloat = IsBinaryFloat(fn.Args[0], table);
+        var value = isFloat ? $"CAST({args[0]} AS numeric)" : args[0];
+        var call = base.RenderCall(name, fn, table, new[] { value, $"CAST({args[1]} AS integer)" });
+        return isFloat ? $"CAST({call} AS double precision)" : call;
+    }
+
+    // COALESCE of a float and any other number is a float; ABS and ROUND answer in their
+    // value's type.
+    private static bool IsBinaryFloat(SqlExpr expr, IDbTable table) => expr switch
+    {
+        SqlExpr.Col col => table.ColumnLookup.TryGetValue(col.Name, out var column)
+            && StringNormalizer.NormalizeType(column.EffectiveDataType) is "real" or "double precision" or "float4" or "float8",
+        SqlExpr.Fn { Name: "ABS" or "ROUND" } fn => IsBinaryFloat(fn.Args[0], table),
+        SqlExpr.Fn { Name: "COALESCE" } fn => fn.Args.Any(arg => IsBinaryFloat(arg, table)),
+        _ => false,
+    };
+
+    /// <inheritdoc />
     /// <remarks>PostgreSQL: a set-returning function (<c>RETURNS TABLE</c> or <c>RETURNS SETOF</c>), which may write when declared <c>VOLATILE</c>.</remarks>
     public override string? TableFunctionSelect(string schema, string functionName, IReadOnlyList<string> parameterReferences)
         => SelectFromTableFunction(schema, functionName, parameterReferences);

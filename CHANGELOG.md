@@ -341,6 +341,22 @@ apply each breaking or behaviour-change step on the way.
   rows: the navigation links and the address now move the app, and the screens query `members`, as the server
   names it, not `main_members`.
 
+- **A `;` inside a text literal of a computed column is part of the text.** `computed-expr` and `computed-sql`
+  split entries at every `;`, so `c:String:name || '; ' || email` loaded without complaint and `c` returned the
+  name alone. A literal that never closes is now refused.
+
+- **A computed column entry that cannot work now stops the load, where it was skipped or failed later.** This covers
+  `computed-expr`, `computed-sql`, `computed-plugin` and `file-folder`, so a host that started before may not now.
+  The message names the table, the key and the entry. Refused: too few parts, a name that is not a GraphQL name, an
+  empty type or expression, and a `computed-plugin` fourth part other than `depends=`. A `computed-expr` function
+  called with the wrong number of arguments is refused too.
+
+- **`ROUND(price)` works on SQL Server.** `ROUND` takes one or two arguments, in `computed-expr` and in
+  `SqlExprBuilder`; SQL Server, which has no one-argument form, gets `ROUND(price, 0)`.
+
+- **`ROUND(x, 2)` works on PostgreSQL,** over `numeric` and float columns. The digit count was bound as a type
+  `round` does not take, and `round` takes no float with a count, so selecting the column failed with a database error. A whole number written in a `computed-expr` is also
+  bound as an integer on every database, where it was a decimal, which the SQLite driver binds as text.
 - **`_dbSchema` no longer calls a column writable that only the server fills.** `writable` is now `false` on identity,
   computed and `populate` columns, where `isReadOnly` is `true`, for every caller. `BifrostTable`, `useBifrostTable`,
   `FieldControl` and `usePolicy().writable()` follow it, so they no longer offer an editor whose value is not kept.

@@ -17,6 +17,7 @@ on:
       - 'packages/@bifrostql/types/**'
       - 'pnpm-lock.yaml'
       - '.github/workflows/react-package.yml'
+  workflow_call: # by merge-batch.yml
 
 # Opt JavaScript-based actions into Node.js 24 ahead of the 2026-09-16
 # Node.js 20 sunset.

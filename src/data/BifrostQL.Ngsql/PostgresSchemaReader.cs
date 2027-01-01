@@ -227,8 +227,8 @@ WHERE cl.relkind = 'm'
        OR has_any_column_privilege(cl.oid, 'SELECT, INSERT, UPDATE, REFERENCES'))
 ORDER BY 1, 2, 3;
 
--- Foreign keys (child -> parent column pairs, ordered for composite keys). Only one whose target
--- is a declared key: information_schema has no constraint to report for a plain unique index.
+-- Foreign keys (child -> parent column pairs, ordered for composite keys). One whose target is a
+-- plain unique index, not a declared key, makes no link and is read only where deletes cascade.
 SELECT
     c.conname          AS constraint_name,
     cns.nspname        AS child_schema,
@@ -238,8 +238,12 @@ SELECT
     parent.relname     AS parent_table,
     pa.attname         AS parent_column,
     k.ord              AS ordinal_position,
-    c.confdeltype::text AS delete_rule
+    c.confdeltype::text AS delete_rule,
+    target.declared     AS target_is_key
 FROM pg_constraint c
+CROSS JOIN LATERAL (SELECT EXISTS (
+    SELECT 1 FROM pg_constraint t
+    WHERE t.conrelid = c.confrelid AND t.conindid = c.conindid AND t.contype IN ('p', 'u')) AS declared) target
 JOIN pg_class constrained ON constrained.oid = c.conrelid
 JOIN pg_namespace cns ON cns.oid = constrained.relnamespace
 JOIN pg_class parent ON parent.oid = c.confrelid
@@ -251,9 +255,7 @@ WHERE c.contype = 'f'
   AND constrained.relkind IN ('r', 'p')
   AND NOT pg_is_other_temp_schema(cns.oid)
   AND cns.nspname NOT IN ('pg_catalog', 'information_schema', 'ag_catalog')
-  AND EXISTS (
-      SELECT 1 FROM pg_constraint target
-      WHERE target.conrelid = c.confrelid AND target.conindid = c.conindid AND target.contype IN ('p', 'u'))" + ConstraintIsVisible + @"
+  AND (target.declared OR c.confdeltype = 'c')" + ConstraintIsVisible + @"
 ORDER BY cns.nspname, constrained.relname, c.conname, k.ord;
 
 -- Indexes (key columns in key order). Expression keys (attnum 0) and partial
@@ -422,7 +424,7 @@ WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f')
     private static async Task<IReadOnlyList<DbForeignKey>> ReadForeignKeysAsync(DbDataReader reader)
     {
         var rows = new List<(string ConstraintName, string ChildSchema, string ChildTable, string ChildCol,
-            string ParentSchema, string ParentTable, string ParentCol, string? DeleteRule)>();
+            string ParentSchema, string ParentTable, string ParentCol, string? DeleteRule, bool TargetIsKey)>();
         while (await reader.ReadAsync())
         {
             rows.Add((
@@ -433,7 +435,8 @@ WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f')
                 (string)reader["parent_schema"],
                 (string)reader["parent_table"],
                 (string)reader["parent_column"],
-                reader["delete_rule"] as string));
+                reader["delete_rule"] as string,
+                (bool)reader["target_is_key"]));
         }
         return rows
             .GroupBy(r => (r.ChildSchema, r.ChildTable, r.ConstraintName))
@@ -447,6 +450,7 @@ WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f')
                 ParentTableName = g.First().ParentTable,
                 ParentColumnNames = g.Select(r => r.ParentCol).ToArray(),
                 OnDelete = ForeignKeyDeleteRule.Normalize(g.First().DeleteRule),
+                CascadeOnly = !g.First().TargetIsKey,
             })
             .ToList();
     }

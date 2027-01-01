@@ -232,11 +232,22 @@ namespace BifrostQL.Core.Model
             /// </summary>
             public const string Description = "description";
 
-            /// <summary>Visibility marker for tables, columns, and schema artifacts.</summary>
+            /// <summary>
+            /// <c>hidden</c> leaves a table or column out of everything the endpoint serves;
+            /// <c>visible</c> publishes it. Every table is visible unless a rule hides it, except the
+            /// table <c>AddBifrostLocalAuth</c> signs users in from: that one is served only when a rule
+            /// names it, <c>schema.table</c> without a wildcard, and sets <c>visible</c>. Its
+            /// password-hash column is never served, and its role column can be written only by callers
+            /// a <c>write-requires</c> rule on that column names. Versions up to NuGet <c>0.4.1326</c> serve that
+            /// table like any other, so hide it there.
+            /// </summary>
             public const string Visibility = "visibility";
 
             /// <summary>Hide this table or column from the UI.</summary>
             public const string Hidden = "hidden";
+
+            /// <summary>The <see cref="Visibility"/> value that publishes a table or column.</summary>
+            public const string Visible = "visible";
 
             /// <summary>Accepted by model load but has no effect: nothing in BifrostQL reads it. It reaches clients only as a raw pair in admin-only <c>_dbSchema</c> metadata.</summary>
             public const string ReadOnly = "readonly";
@@ -525,7 +536,8 @@ namespace BifrostQL.Core.Model
             /// (<c>project_id:report_project_ids | insert-only created_by:person_id</c>) admits an
             /// insert and nothing else: reads, updates and deletes use the other alternatives. It
             /// needs a <see cref="Policy.WriteScope"/> on the table, which judges the parent the new row
-            /// names; model load refuses it without one.
+            /// names; model load refuses it without one. A table's <c>&lt;table&gt;History</c> field follows
+            /// the same scope when its history table carries the filter's columns.
             /// <para>Parsed by <c>AutoFilterTransformer.ParseAlternatives</c> (model load, reads,
             /// writes and claim-key collection).</para>
             /// </summary>
@@ -587,10 +599,12 @@ namespace BifrostQL.Core.Model
             /// Model-level comma-separated path prefixes (<c>/i/, /e/</c>) the login gate lets
             /// through without sign-in for a <c>GET</c> or <c>HEAD</c>, so a hosted single-page app
             /// can serve its shell to someone who opened a link. Each prefix starts and ends with
-            /// <c>/</c>; <c>/</c> alone, and a prefix covering the GraphQL endpoint or playground,
-            /// are refused. Responses under a prefix carry <c>Cache-Control: no-store</c> and
+            /// <c>/</c>; <c>/</c> alone, and a prefix that is the GraphQL endpoint's path or lies under
+            /// it, are refused. A prefix above the endpoint or the playground is accepted and never
+            /// opens either of them. Responses under a prefix carry <c>Cache-Control: no-store</c> and
             /// <c>Referrer-Policy: no-referrer</c>.
-            /// <para>Parsed by <c>LinkRead.ParsePaths</c> (model load and the login gate).</para>
+            /// <para>Parsed by <c>LinkRead.ParsePaths</c> (model load and the login gate); the endpoint's
+            /// own path is refused by the endpoint's load, the login gate skips the playground.</para>
             /// </summary>
             public const string LinkPaths = "link-paths";
         }
@@ -1867,7 +1881,9 @@ namespace BifrostQL.Core.Model
             /// sets <see cref="EmitEvents"/>. The named table must exist and carry the
             /// columns <c>id</c>, <c>aggregate</c>, <c>op</c>, <c>payload</c>, <c>tenant</c>,
             /// <c>created_at</c>, <c>dispatched_at</c>, <c>attempts</c> and <c>dead</c>, or
-            /// model load is refused.
+            /// model load is refused. The table is not served to API callers until a base
+            /// rule names it without a wildcard and sets <c>visibility: visible</c>, and then
+            /// only for reading.
             /// <para>The column list is <see cref="OutboxColumns"/>.</para>
             /// </summary>
             public const string OutboxTable = "outbox-table";
@@ -1892,8 +1908,8 @@ namespace BifrostQL.Core.Model
             /// carries one signature per secret. With no secret set, no webhook delivery is sent.
             /// <para>
             /// Consumed by <c>WebhookEventSink</c>, which reads the value on every delivery, so a
-            /// rotated secret applies without a restart. An unsigned delivery is never sent: the
-            /// sink reports a transient failure and the dispatcher retries, then dead-letters.
+            /// rotated secret applies without a restart. An unsigned delivery is never sent, so a
+            /// host that drains the outbox to a webhook refuses a model without a secret.
             /// </para>
             /// </summary>
             public const string WebhookSecret = "webhook-secret";
@@ -2167,6 +2183,16 @@ namespace BifrostQL.Core.Model
             public const string Writer = "history-writer";
 
             /// <summary>
+            /// Model-level switch in versions after NuGet <c>0.4.1326</c>: model load refuses a tracked table whose <c>auto-filter</c> cannot
+            /// scope its <c>&lt;table&gt;History</c> field, because the history table has no nullable
+            /// column of a filter column's name and type, and no <c>auto-filter</c> or <c>policy-row-scope</c> of its own. It
+            /// also refuses a tracked table when a filter transformer the host registers applies to it and
+            /// not to its history table. Off when absent: such a model loads with a warning in the log. A
+            /// value that is not a switch fails model load.
+            /// </summary>
+            public const string RequireScope = "history-require-scope";
+
+            /// <summary>
             /// The built-in <see cref="Writer"/>: one row per change in the configured
             /// <see cref="Table"/>, carrying the <see cref="HistoryColumns"/> contract.
             /// </summary>
@@ -2230,7 +2256,9 @@ namespace BifrostQL.Core.Model
             /// predicates. The name is per tracked table, so it is not part of this fixed
             /// list — ModelConfigValidator enforces it conditionally, and a shared target
             /// serving tables with different tenant column names must carry all of them
-            /// (nullable) or be split via per-table <see cref="Table"/> overrides.
+            /// (nullable) or be split via per-table <see cref="Table"/> overrides. The columns of
+            /// an <see cref="Security.AutoFilter"/> are carried the same way when the target has
+            /// them; <see cref="RequireScope"/> makes them required.
             /// </summary>
             public static readonly IReadOnlyList<string> HistoryColumns = new[]
             {

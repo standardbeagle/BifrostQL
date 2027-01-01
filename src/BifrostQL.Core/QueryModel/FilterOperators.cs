@@ -75,18 +75,19 @@ namespace BifrostQL.Core.QueryModel
         /// defaults differ, rather than each engine's default):
         ///
         ///   • The query string is tokenized on unquoted whitespace into TERMS.
-        ///   • A double-quoted run (<c>"foo bar"</c>) is a single PHRASE term matched as a
-        ///     contiguous substring (spaces inside the quotes are literal, not separators).
-        ///   • MULTI-TERM is AND-of-terms: a row matches only when EVERY term matches at
-        ///     least one of the table's searchable columns (conjunctive — the intuitive
-        ///     "narrow as I type" behavior, and the safe default because widening the
-        ///     semantic later is non-breaking whereas narrowing it is). A single term
-        ///     matches if it is a substring of any searchable column.
+        ///   • Matching is by WORD, through each engine's full-text search, not by substring:
+        ///     <c>"qui"</c> does not find "Quick" (PostgreSQL, MySQL). What counts as a word, and
+        ///     which words are ignored (stop words, short words), is the engine's.
+        ///   • A double-quoted run (<c>"foo bar"</c>) is a single PHRASE term whose words must be
+        ///     adjacent and in order.
+        ///   • MULTI-TERM is AND-of-terms: a row matches only when EVERY term matches in the
+        ///     table's searchable columns (conjunctive — the intuitive "narrow as I type"
+        ///     behavior, and the safe default because widening the semantic later is
+        ///     non-breaking whereas narrowing it is).
         ///   • Matching is case-insensitive.
         ///
-        /// Example: <c>_search: "quick brown \"lazy dog\""</c> matches rows where SOME
-        /// searchable column contains "quick", AND some contains "brown", AND some contains
-        /// the exact phrase "lazy dog".
+        /// Example: <c>_search: "quick brown \"lazy dog\""</c> matches rows whose searchable
+        /// columns hold the word "quick", AND the word "brown", AND the phrase "lazy dog".
         /// </summary>
         public const string Search = "_search";
 

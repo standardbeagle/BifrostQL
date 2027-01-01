@@ -7,7 +7,7 @@ import { EditorView } from '@codemirror/view';
 
 vi.mock('./lib/sql-bridge', () => ({
   isSqlBridgeAvailable: () => true,
-  execSql: vi.fn(),
+  execSqlScript: vi.fn(),
 }));
 vi.mock('./lib/builder-bridge', () => ({
   getBuilderSchema: () => Promise.reject(new Error('no schema in this test')),

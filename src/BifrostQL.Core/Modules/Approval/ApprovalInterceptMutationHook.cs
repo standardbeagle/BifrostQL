@@ -1,9 +1,13 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Threading.Tasks;
 using BifrostQL.Core.Auth;
 using BifrostQL.Core.Model;
+using BifrostQL.Core.Modules.History;
 using BifrostQL.Core.QueryModel;
 using BifrostQL.Core.Resolvers;
 
@@ -38,7 +42,9 @@ namespace BifrostQL.Core.Modules.Approval
     /// build the hook context and run the before-commit hooks. So the payload serialized here
     /// is the SCOPED, post-transformer intent — an out-of-tenant value the client sent has
     /// already been overwritten with the caller's tenant before it reaches this hook — and a
-    /// slice-3 replay can therefore never resurrect an out-of-scope write. The requester
+    /// slice-3 replay can therefore never resurrect an out-of-scope write. Two values are kept as
+    /// the requester sent them (<see cref="KeepRequestedValue"/>): the concurrency token, which the
+    /// replay must compare with the row and raise itself, and an enum's name. The requester
     /// identity and tenant are captured from <see cref="MutationObserverContext.UserContext"/>
     /// at enqueue time, so replay runs under the REQUESTER's scope, not the approver's.</para>
     ///
@@ -71,42 +77,7 @@ namespace BifrostQL.Core.Modules.Approval
                 ? type
                 : context.MutationType;
 
-        /// <summary>Internal marker used only when an already-approved intent is replayed.</summary>
-        internal const string ReplayMarkerKey = "bifrost.approval.replay";
-        private static readonly object ApprovedReplayToken = new();
-
-        /// <summary>
-        /// Replay user-context keys (ordinal, code-owned) carrying the pending-change id and the
-        /// approver identity, so the SAME before-commit phase that lets an approved replay through
-        /// the gate ALSO stamps the pending row's <c>pending -&gt; approved</c> transition on the
-        /// replay's OWN transaction — the state transition and the replayed data write therefore
-        /// commit atomically or roll back together (a failed replay leaves the row pending; a
-        /// pending row that was already decided fails the guarded UPDATE and rolls the replay
-        /// back). TRUST BOUNDARY: as with <see cref="ReplayMarkerKey"/>, these are set ONLY by
-        /// <see cref="ApprovalDecisionService"/> after full authorization; the auth-context factory
-        /// must never project client input into a <c>bifrost.approval.*</c> key.
-        /// </summary>
-        internal const string ReplayPendingIdKey = "bifrost.approval.replay.pending-id";
-
-        /// <inheritdoc cref="ReplayPendingIdKey"/>
-        internal const string ReplayApproverKey = "bifrost.approval.replay.approver";
-
-        /// <summary>
-        /// Adds the non-serializable, identity-checked replay capability after approval
-        /// authorization. A wire caller cannot forge this private token through UserContext.
-        /// </summary>
-        internal static void MarkApprovedReplay(IDictionary<string, object?> context, long pendingChangeId, string approver)
-        {
-            context[ReplayMarkerKey] = ApprovedReplayToken;
-            context[ReplayPendingIdKey] = pendingChangeId;
-            context[ReplayApproverKey] = approver;
-        }
-
-        internal static bool IsApprovedReplay(IDictionary<string, object?> context)
-            => context.TryGetValue(ReplayMarkerKey, out var replay) && ReferenceEquals(replay, ApprovedReplayToken);
-
-        // Per write (MutationState), never read off the user context: what an approved replay sets
-        // off after its commit runs under a copy of that context and decides no pending change.
+        // Set once the stamp is on the write's transaction (ApprovedReplay alone says only that it will be).
         private const string StampedReplayKey = "bifrost.approval.replay.stamped";
 
         /// <summary>
@@ -125,11 +96,141 @@ namespace BifrostQL.Core.Modules.Approval
             "changed since the request, or out of the requester's reach. Reject the change, or approve " +
             "it again once the row can be written.";
 
+        /// <summary>The answer to approving a purge whose row the retention rule would not purge now.</summary>
+        internal const string PurgeNotDueMessage =
+            "The retention rule does not purge this row now, so the change was not applied and is still pending. " +
+            "Reject the change.";
+
         internal static BifrostExecutionError ReplayWroteNoRow(string tableName)
             => BifrostErrorSink.Sanitized(
                 ReplayWroteNoRowMessage,
                 $"The approved replay on '{tableName}' affected no row; the approval is rolled back.",
                 nameof(ApprovalInterceptMutationHook), BifrostExecutionError.ConflictCode);
+
+        /// <summary>
+        /// The answer to a replay of a change that does not say which version of the row its requester
+        /// read: it was queued before the queue kept that, or before the table had a concurrency token.
+        /// </summary>
+        internal const string ReplayWithoutTokenMessage =
+            "The change was queued without the version of the row its requester read, so it cannot be checked " +
+            "against the row and is still pending. Reject it and have it sent again.";
+
+        // What the requester sent for a column whose value the transformers replaced, per write.
+        private const string RequestedValuesKey = "bifrost.approval.requested-values";
+        // The columns the requester sent, per write.
+        private const string SentColumnsKey = "bifrost.approval.sent-columns";
+
+        /// <summary>
+        /// Requester-context entry: the queued payload holds the concurrency token as the requester
+        /// read it. A payload without this entry may hold the raised one, which looks the same.
+        /// </summary>
+        private const string TokenAsReadKey = "bifrost.approval.token-as-read";
+
+        /// <summary>
+        /// Requester-context entry: the queued columns that the transformers added. On every delete, whose
+        /// other columns are its condition, and where a policy will judge the replay.
+        /// </summary>
+        private const string StampedColumnsKey = "bifrost.approval.stamped-columns";
+
+        /// <summary>
+        /// Requester-context entry: the queued columns that held a <see cref="DateTime"/>. The JSON payload
+        /// spells one as text: MySQL refuses the <c>Z</c> of a UTC time, and SQLite stores the text as it is.
+        /// </summary>
+        private const string TimeColumnsKey = "bifrost.approval.time-columns";
+
+        /// <summary>
+        /// Requester-context entry: the retention purge queued this delete
+        /// (<see cref="PendingChangeStore.ReadPendingPurgesAsync"/>). It grants nothing by itself:
+        /// <see cref="ApprovalDecisionService"/> asks the retention rule again.
+        /// </summary>
+        internal const string PurgeKey = "bifrost.approval.retention-purge";
+
+        /// <summary>
+        /// Called by a transformer whose output is not its own input (a raised token, an enum name turned
+        /// into its stored value): the pending change then keeps <paramref name="value"/>, what the
+        /// requester sent, because the replay runs the transformer again. A no-op on a table without the gate.
+        /// </summary>
+        internal static void KeepRequestedValue(
+            IDbTable table, MutationTransformContext context, string column, object? value)
+        {
+            if (!ApprovalConfig.FromTable(table).RequiresApproval)
+                return;
+            if (!context.MutationState.TryGetValue(RequestedValuesKey, out var kept) || kept is not Dictionary<string, object?> values)
+                context.MutationState[RequestedValuesKey] = values = new(StringComparer.OrdinalIgnoreCase);
+            values[column] = value;
+        }
+
+        /// <summary>
+        /// Records which columns the caller sent, before any transformer adds its own. A no-op on a table
+        /// without the gate.
+        /// </summary>
+        internal static void NoteSentColumns(IDbTable table, MutationTransformContext context, IEnumerable<string> columns)
+        {
+            if (ApprovalConfig.FromTable(table).RequiresApproval)
+                context.MutationState[SentColumnsKey] = new HashSet<string>(columns, StringComparer.OrdinalIgnoreCase);
+        }
+
+        /// <summary>False on a replay whose payload may hold a raised concurrency token (<see cref="ReplayWithoutTokenMessage"/>).</summary>
+        internal static bool HoldsTokenAsRead(MutationTransformContext context)
+            => ApprovedReplay.Of(context.MutationState) is null || context.UserContext.TryGetValue(TokenAsReadKey, out var kept) && kept is true;
+
+        /// <summary>
+        /// Turns the columns that held a <see cref="DateTime"/> when the change was queued back into one, so
+        /// the replay binds what the request would have. A time the caller sent as text stays that text.
+        /// </summary>
+        internal static void RestoreTimes(IDictionary<string, object?> values, IDictionary<string, object?> requesterContext)
+        {
+            foreach (var name in RecordedColumns(requesterContext, TimeColumnsKey) ?? Enumerable.Empty<string>())
+                if (values.TryGetValue(name, out var value) && value is string text && TryReadJsonTime(text, out var time))
+                    values[name] = time;
+        }
+
+        private static bool TryReadJsonTime(string text, out DateTime time)
+            => DateTime.TryParseExact(text, "yyyy-MM-dd'T'HH:mm:ss.FFFFFFFK", CultureInfo.InvariantCulture,
+                DateTimeStyles.RoundtripKind, out time);
+
+        /// <summary>
+        /// Reduces a queued delete's payload to the condition its requester sent beside the key. A change
+        /// queued before the queue recorded the stamped columns loses every column a delete can stamp.
+        /// </summary>
+        internal static void KeepDeleteCondition(
+            IDbModel model, IDbTable table, IDictionary<string, object?> values, IDictionary<string, object?> requesterContext)
+        {
+            var recorded = RecordedColumns(requesterContext, StampedColumnsKey);
+            foreach (var column in table.Columns)
+            {
+                var name = column.ColumnName;
+                if (!values.TryGetValue(name, out var value))
+                    continue;
+                if (recorded?.Contains(name) ?? IsStampedOnDelete(table, column))
+                    values.Remove(name);
+                // JSON spells a time with a T. SQLite compares text, and binds a time with a space.
+                else if (value is string text && model.TypeMapper.GetGraphQlType(column.EffectiveDataType) == "DateTime"
+                    && TryReadJsonTime(text, out var time))
+                    values[name] = time;
+            }
+        }
+
+        private static bool IsStampedOnDelete(IDbTable table, ColumnDto column)
+            => MetadataKeys.AutoPopulate.IsServerStamped(column.GetMetadataValue(MetadataKeys.AutoPopulate.Marker))
+               || new[] { MetadataKeys.SoftDelete.Column, MetadataKeys.SoftDelete.DeletedBy }.Any(key =>
+                   string.Equals(table.GetMetadataValue(key)?.Trim(), column.ColumnName, StringComparison.OrdinalIgnoreCase));
+
+        /// <summary>
+        /// The columns of <paramref name="data"/> that a column rule judges: all of them, less those an
+        /// approved replay carries because a transformer stamped them when the change was queued.
+        /// </summary>
+        internal static IEnumerable<string> ColumnsSentByCaller(
+            Dictionary<string, object?> data, IDictionary<string, object?> userContext, IDictionary<string, object?>? mutationState)
+            => mutationState is not null && ApprovedReplay.Of(mutationState) is not null && RecordedColumns(userContext, StampedColumnsKey) is { } stamped
+                ? data.Keys.Where(key => !stamped.Contains(key))
+                : data.Keys;
+
+        // Null for a change that recorded none, or was queued before the queue did.
+        private static HashSet<string>? RecordedColumns(IDictionary<string, object?> requesterContext, string key)
+            => requesterContext.TryGetValue(key, out var value) && value is object?[] columns
+                ? columns.OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase)
+                : null;
 
         /// <summary>
         /// True when the before-commit phase DIVERTED this mutation into approval (the hook
@@ -172,9 +273,9 @@ namespace BifrostQL.Core.Modules.Approval
             // pending row's pending -> approved transition on the replay's OWN transaction, so
             // the state transition and the replayed data write commit atomically, then let the
             // write proceed.
-            if (IsApprovedReplay(context.UserContext))
+            if (ApprovedReplay.Of(context.MutationState) is { } replay)
             {
-                await StampApprovedTransitionAsync(context);
+                await StampApprovedTransitionAsync(context, replay);
                 context.MutationState[StampedReplayKey] = true;
                 return Array.Empty<string>();
             }
@@ -224,31 +325,33 @@ namespace BifrostQL.Core.Modules.Approval
         // machine's pending -> approved legal-transition guard: a row already decided (or
         // removed) matches zero rows, so the UPDATE affects nothing and we throw — which rolls
         // the whole replay back (no applied-but-still-pending, no re-decide of a terminal row).
-        private static async ValueTask StampApprovedTransitionAsync(MutationObserverContext context)
+        private static async ValueTask StampApprovedTransitionAsync(MutationObserverContext context, ApprovedReplay replay)
         {
             if (context.Connection is null || context.Dialect is null || context.Model is null)
                 throw new BifrostExecutionError(
                     "The approval replay was invoked without an open transaction; the pending change " +
                     "could not be transitioned and the approval is refused.");
 
-            if (!context.UserContext.TryGetValue(ReplayPendingIdKey, out var idValue) || idValue is null)
-                throw new BifrostExecutionError(
-                    "The approval replay is missing the pending-change id; the approval is refused.");
-
             var store = PendingChangeStore.Find(context.Model)
                 ?? throw new BifrostExecutionError(
                     $"The pending-changes store table '{PendingChangeStore.TableName}' is not present in " +
                     "the model; the approval cannot be recorded and is refused.");
 
-            var approver = context.UserContext.TryGetValue(ReplayApproverKey, out var a) ? a?.ToString() : null;
             var affected = await PendingChangeStore.TransitionFromPendingAsync(
-                context.Connection, context.Transaction, context.Dialect, store, idValue,
-                PendingChangeStore.StateApproved, approver, reason: null);
+                context.Connection, context.Transaction, context.Dialect, store, replay.PendingChangeId,
+                PendingChangeStore.StateApproved, replay.Approver, reason: null);
             if (affected != 1)
                 throw new BifrostExecutionError(
                     "The pending change could not be transitioned to approved (it was already decided or " +
                     "removed); the approval is refused and the replayed write is rolled back.");
         }
+
+        // A NaN or infinity is written as the string every other JSON door writes, which the replay reads
+        // back (NonFiniteInputDecoder). The default options refuse to write one.
+        internal static readonly JsonSerializerOptions PayloadJson = new()
+        {
+            NumberHandling = JsonNumberHandling.AllowNamedFloatingPointLiterals,
+        };
 
         // The pending_changes row for this mutation. `id` is an identity column, so it is
         // omitted from the INSERT; approver/decided_at/reason are null until a decision, so
@@ -262,12 +365,35 @@ namespace BifrostQL.Core.Modules.Approval
             if (context.MutationState.TryGetValue(StateTransitionInfo.MutationStateKey, out var parked)
                 && parked is StateTransitionInfo { Reason: { } reason })
                 requester[StateAudit.TransitionReason.UserContextKey] = reason;
+
+            // The post-transformer, scoped intent (see the ordering note on the class), with the
+            // requester's own value wherever running the transformer on its output would go wrong.
+            var payload = new Dictionary<string, object?>(context.Data, StringComparer.OrdinalIgnoreCase);
+            if (context.MutationState.TryGetValue(RequestedValuesKey, out var kept) && kept is Dictionary<string, object?> requested)
+            {
+                foreach (var (column, value) in requested)
+                    payload[column] = value;
+                if (context.Table.GetMetadataValue(MetadataKeys.Concurrency.Token) is { } token && requested.ContainsKey(token.Trim()))
+                    requester[TokenAsReadKey] = true;
+            }
+            if (HistoryErasure.IsErasurePurge(context.UserContext))
+                requester[PurgeKey] = true;
+            var times = payload.Where(p => p.Value is DateTime).Select(p => p.Key).ToArray();
+            if (times.Length > 0)
+                requester[TimeColumnsKey] = times;
+            var isDelete = LogicalMutationType(context) == MutationType.Delete;
+            if ((isDelete || PolicyConfigCollector.FromTable(context.Table).HasPolicy)
+                && context.MutationState.TryGetValue(SentColumnsKey, out var noted) && noted is HashSet<string> sent)
+            {
+                var stamped = payload.Keys.Where(c => !sent.Contains(c) && !DbParameterBinder.IsPrimaryKeyColumn(context.Table, c)).ToArray();
+                if (isDelete || stamped.Length > 0)
+                    requester[StampedColumnsKey] = stamped;
+            }
             return new(StringComparer.OrdinalIgnoreCase)
             {
                 [PendingChangeStore.ColTable] = Qualify(context.Table),
                 [PendingChangeStore.ColOp] = LogicalMutationType(context).ToString().ToLowerInvariant(),
-                // The POST-transformer, scoped physical intent — see the ordering note on the class.
-                [PendingChangeStore.ColPayload] = JsonSerializer.Serialize(context.Data),
+                [PendingChangeStore.ColPayload] = JsonSerializer.Serialize(payload, PayloadJson),
                 // Requester + tenant come from the caller's context so replay (slice 3) runs
                 // under the REQUESTER's scope, not the approver's. The requester is the POLICY
                 // subject, the same projection ApprovalDecisionService reads the decider through:

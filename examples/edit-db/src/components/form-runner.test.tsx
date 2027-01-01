@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createElement, type ReactNode } from 'react';
 import { FormRunnerView, resolveDefinitionTable, bindDefinitionToSchema } from './form-runner';
 import { DISABLED_DIM, DISABLED_FILL } from './ui/button';
+import { UnsavedEditsProvider } from '../hooks/useUnsavedEdits';
 import { FetcherProvider, type GraphQLFetcher } from '../common/fetcher';
 import type { Column, SchemaContextValue, Table } from '../types/schema';
 import type { FormDefinition } from '../lib/form-definition';
@@ -339,6 +340,7 @@ describe('FormRunnerView — single PK', () => {
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'discard me' } });
 
     fireEvent.click(screen.getByLabelText('Next record'));
+    fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
     await waitFor(() => expect(screen.getByLabelText('Name')).toHaveValue('Grace'));
   });
 
@@ -685,5 +687,178 @@ describe('FormRunnerView — a Dropdown on a column with no choices', () => {
     await waitFor(() => expect(screen.getByLabelText('Name')).toHaveValue('Ada'));
     expect(screen.getByLabelText('Name').tagName).toBe('INPUT');
     expect(screen.getByLabelText('Active')).toBeChecked();
+  });
+});
+
+// Leaving a record dropped typed values without a word: every way out asks first.
+describe('FormRunnerView — unsaved values', () => {
+  const people = [
+    { id: 1, name: 'Ada', active: true },
+    { id: 2, name: 'Grace', active: false },
+    { id: 3, name: 'Alan', active: true },
+  ];
+  const nameBox = () => screen.getByLabelText('Name');
+  const position = () => screen.getByRole('status', { name: 'Record position' });
+  const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
+  const question = () => screen.queryByText('Discard unsaved changes?');
+  const type = (value: string) => fireEvent.change(nameBox(), { target: { value } });
+
+  /** The runner on the middle record, so every navigation button is live. */
+  async function onSecondRecord(extra: Partial<Parameters<typeof FormRunnerView>[0]> = {}) {
+    const db = makeDb(usersTable, people);
+    const { wrapper, queryClient } = harness({ query: db.query as GraphQLFetcher['query'] });
+    const onClose = vi.fn();
+    render(createElement(FormRunnerView, { table: usersTable, definition: usersDef, onClose, ...extra }), { wrapper });
+    await waitFor(() => expect(nameBox()).toHaveValue('Ada'));
+    click('Next record');
+    await waitFor(() => expect(nameBox()).toHaveValue('Grace'));
+    return { db, queryClient, onClose };
+  }
+
+  const jumpToThree = () => {
+    fireEvent.change(screen.getByLabelText('Jump to key'), { target: { value: '3' } });
+    click('Go to key');
+  };
+  const waysOut: [string, () => void, (onClose: ReturnType<typeof vi.fn>) => Promise<void>][] = [
+    ['First', () => click('First record'), () => waitFor(() => expect(nameBox()).toHaveValue('Ada'))],
+    ['Previous', () => click('Previous record'), () => waitFor(() => expect(nameBox()).toHaveValue('Ada'))],
+    ['Next', () => click('Next record'), () => waitFor(() => expect(nameBox()).toHaveValue('Alan'))],
+    ['Last', () => click('Last record'), () => waitFor(() => expect(nameBox()).toHaveValue('Alan'))],
+    ['New', () => click('New record'), () => waitFor(() => expect(nameBox()).toHaveValue(''))],
+    ['Go', jumpToThree, () => waitFor(() => expect(nameBox()).toHaveValue('Alan'))],
+    ['Close', () => click('Close form'), async (onClose) => { await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1)); }],
+  ];
+
+  it.each(waysOut)('%s asks first: Keep editing changes nothing, Discard moves on', async (_, leave, moved) => {
+    const { onClose } = await onSecondRecord();
+    type('Grace Hopper');
+    leave();
+    expect(question()).toBeInTheDocument();
+    click('Keep editing');
+    await waitFor(() => expect(question()).not.toBeInTheDocument());
+    expect(nameBox()).toHaveValue('Grace Hopper');
+    expect(position()).toHaveTextContent('Record 2 of 3');
+    expect(onClose).not.toHaveBeenCalled();
+    leave();
+    click('Discard');
+    await moved(onClose);
+    expect(question()).not.toBeInTheDocument();
+  });
+
+  it.each(waysOut)('%s asks nothing without an edit, or with a value typed back', async (_, leave, moved) => {
+    const { onClose } = await onSecondRecord();
+    type('Grace Hopper');
+    type('Grace');
+    leave();
+    expect(question()).not.toBeInTheDocument();
+    await moved(onClose);
+  });
+
+  it('asks on a new record with typed values, and Discard clears them', async () => {
+    await onSecondRecord();
+    click('New record');
+    type('Katherine');
+    click('New record');
+    expect(question()).toBeInTheDocument();
+    click('Discard');
+    await waitFor(() => expect(nameBox()).toHaveValue(''));
+    expect(position()).toHaveTextContent('New record');
+  });
+
+  it('asks before Delete, and cancelling the delete keeps the typed values', async () => {
+    const { db } = await onSecondRecord();
+    type('Grace Hopper');
+    click('Delete');
+    expect(question()).toBeInTheDocument();
+    click('Discard');
+    await screen.findByText('Delete this row from users?');
+    click('Cancel');
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(nameBox()).toHaveValue('Grace Hopper');
+    expect(db.getRows()).toHaveLength(3);
+  });
+
+  it('asks nothing after a successful Save', async () => {
+    const { db } = await onSecondRecord();
+    type('Grace Hopper');
+    click('Save');
+    await waitFor(() => expect(db.getRows()[1].name).toBe('Grace Hopper'));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled());
+    click('Next record');
+    expect(question()).not.toBeInTheDocument();
+    await waitFor(() => expect(nameBox()).toHaveValue('Alan'));
+  });
+
+  it('lands on the created row after Create without asking', async () => {
+    const { onClose } = await onSecondRecord();
+    click('New record');
+    type('Katherine');
+    click('Create');
+    await waitFor(() => expect(position()).toHaveTextContent('Record with key 4'));
+    await waitFor(() => expect(nameBox()).toHaveValue('Katherine'));
+    click('Close form');
+    expect(question()).not.toBeInTheDocument();
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not take a new record\'s prefilled values for edits', () => {
+    const db = makeDb(usersTable, people);
+    const { wrapper } = harness({ query: db.query as GraphQLFetcher['query'] });
+    const onClose = vi.fn();
+    render(createElement(FormRunnerView, { table: usersTable, definition: usersDef, onClose, startInNewMode: true, initialValues: { name: 'Prefilled' } }), { wrapper });
+    expect(nameBox()).toHaveValue('Prefilled');
+    click('Close form');
+    expect(question()).not.toBeInTheDocument();
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  // The input holds a cut-down form of the stored instant: typing it back is
+  // no edit, though the two texts differ.
+  it('asks nothing when a date and time is typed back to what was loaded', async () => {
+    const events = tbl('events', ['id'], [
+      col('id', 'Int!', { isPrimaryKey: true, isIdentity: true, isNullable: false }),
+      col('at', 'DateTime', { dbType: 'datetimeoffset' }),
+    ]);
+    const def: FormDefinition = { table: 'events', title: 'Event', columns: 1, fields: [{ column: 'at', label: 'At', control: 'datetime', readOnly: false, required: false, include: true }] };
+    const db = makeDb(events, [{ id: 1, at: '2020-01-02T10:30:45+02:00' }]);
+    const { wrapper } = harness({ query: db.query as GraphQLFetcher['query'] });
+    const onClose = vi.fn();
+    render(createElement(FormRunnerView, { table: events, definition: def, onClose }), { wrapper });
+    await waitFor(() => expect(screen.getByLabelText('At')).toHaveValue('2020-01-02T10:30:45'));
+    fireEvent.change(screen.getByLabelText('At'), { target: { value: '2021-01-02T10:30:45' } });
+    fireEvent.change(screen.getByLabelText('At'), { target: { value: '2020-01-02T10:30:45' } });
+    click('Close form');
+    expect(question()).not.toBeInTheDocument();
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  // A row added before this one moves another record to its offset: Refresh
+  // re-seeded the form with that record and dropped what was typed.
+  it('keeps the typed values and their record when a re-read finds another row at this position', async () => {
+    const { db } = await onSecondRecord();
+    type('Grace Hopper');
+    db.getRows().unshift({ id: 9, name: 'Barbara', active: true });
+    click('Refresh record');
+    await waitFor(() => expect(position()).toHaveTextContent('of 4'));
+    expect(nameBox()).toHaveValue('Grace Hopper');
+    click('Save');
+    await waitFor(() => expect(db.getRows().find((r) => r.id === 2)!.name).toBe('Grace Hopper'));
+    expect(db.getRows().find((r) => r.id === 1)!.name).toBe('Ada');
+  });
+
+  it('tells a host while it holds unsaved values', async () => {
+    const db = makeDb(usersTable, people);
+    const { wrapper } = harness({ query: db.query as GraphQLFetcher['query'] });
+    const onChange = vi.fn();
+    const view = render(
+      createElement(UnsavedEditsProvider, { onChange, children: createElement(FormRunnerView, { table: usersTable, definition: usersDef }) }),
+      { wrapper },
+    );
+    await waitFor(() => expect(nameBox()).toHaveValue('Ada'));
+    expect(onChange).not.toHaveBeenCalled();
+    type('Ada L');
+    expect(onChange.mock.calls).toEqual([[true]]);
+    view.unmount();
+    expect(onChange.mock.calls).toEqual([[true], [false]]);
   });
 });

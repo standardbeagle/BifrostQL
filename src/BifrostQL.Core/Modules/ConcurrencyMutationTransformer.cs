@@ -1,6 +1,7 @@
 using System.Globalization;
 using BifrostQL.Core.Utils;
 using BifrostQL.Core.Model;
+using BifrostQL.Core.Modules.Approval;
 using BifrostQL.Core.QueryModel;
 using BifrostQL.Core.Resolvers;
 
@@ -56,6 +57,16 @@ public sealed class ConcurrencyMutationTransformer : MetadataMutationTransformer
     {
         var column = table.ColumnLookup[columnName];
 
+        // The token of a change that was queued without the version its requester read may be the very
+        // number somebody else's edit gave the row since.
+        if (!ApprovalInterceptMutationHook.HoldsTokenAsRead(context))
+            return new()
+            {
+                MutationType = mutationType, Data = data,
+                Errors = new[] { ApprovalInterceptMutationHook.ReplayWithoutTokenMessage },
+                ErrorCode = BifrostExecutionError.ConflictCode,
+            };
+
         // The chain rekeys its input to database column names before the first
         // transformer runs, so the token is addressed by its column name here.
         var tokenKey = data.Keys.FirstOrDefault(k =>
@@ -65,18 +76,19 @@ public sealed class ConcurrencyMutationTransformer : MetadataMutationTransformer
             return Rejected(
                 $"The update must include the concurrency token column '{column.GraphQlName}' (the version the row was read at).",
                 $"Missing concurrency token '{columnName}' on table '{table.TableSchema}.{table.DbName}'.",
-                mutationType, data);
+                mutationType, data, BifrostExecutionError.InvalidValueCode);
 
         var clientVersion = data[tokenKey]!;
+        ApprovalInterceptMutationHook.KeepRequestedValue(table, context, columnName, clientVersion);
         if (context.Model.TypeMapper.IsRowVersion(column.EffectiveDataType))
             return GuardRowVersion(table, mutationType, data, columnName, column, tokenKey, clientVersion);
 
         var graphQlType = context.Model.TypeMapper.GetGraphQlType(column.EffectiveDataType);
-        if (!TryBump(column.EffectiveDataType, graphQlType, clientVersion, out var bumped, out var reason))
+        if (!TryBump(column.EffectiveDataType, graphQlType, clientVersion, out var bumped, out var reason, out var code))
             return Rejected(
                 $"The concurrency token '{column.GraphQlName}' {reason}.",
                 $"Unbumpable concurrency token '{columnName}' on table '{table.TableSchema}.{table.DbName}': {reason}.",
-                mutationType, data);
+                mutationType, data, code);
 
         // SET the bumped token; WHERE guards on the client's value: bound as a param, or read from the
         // staged row when a batch's rows share the statement (StagedVersionGuard).
@@ -136,7 +148,7 @@ public sealed class ConcurrencyMutationTransformer : MetadataMutationTransformer
             return Rejected(
                 $"The concurrency token '{column.GraphQlName}' carried a value that is not a base64 row version.",
                 $"Undecodable row-version token '{columnName}' on table '{table.TableSchema}.{table.DbName}'.",
-                mutationType, data);
+                mutationType, data, BifrostExecutionError.InvalidValueCode);
 
         var next = new Dictionary<string, object?>(data);
         next.Remove(tokenKey);
@@ -173,10 +185,12 @@ public sealed class ConcurrencyMutationTransformer : MetadataMutationTransformer
 
     /// <summary>
     /// Computes the next token: a numeric token increments, a datetime token restamps
-    /// to now. Any other type is unsupported (DB-managed tokens are rejected upstream).
+    /// to now. Any other type is unsupported (DB-managed tokens are rejected upstream): the
+    /// model's fault, so <paramref name="code"/> is null for it, and the caller's otherwise.
     /// </summary>
-    private static bool TryBump(string dataType, string graphQlType, object clientVersion, out object? bumped, out string reason)
+    private static bool TryBump(string dataType, string graphQlType, object clientVersion, out object? bumped, out string reason, out string? code)
     {
+        code = null;
         if (NumericTypes.Contains(graphQlType))
         {
             try
@@ -186,12 +200,21 @@ public sealed class ConcurrencyMutationTransformer : MetadataMutationTransformer
                 // not a silent wrap to a negative value or an unhandled OverflowException.
                 bumped = graphQlType == "Decimal"
                     ? checked(DecimalConvert.ToDecimal(clientVersion) + 1m)
-                    : (object)checked(Convert.ToInt64(clientVersion) + 1);
+                    : (object)checked(Convert.ToInt64(clientVersion, CultureInfo.InvariantCulture) + 1);
             }
             catch (OverflowException)
             {
                 bumped = null;
+                code = BifrostExecutionError.InvalidValueCode;
                 reason = "carried a version value outside the representable range and cannot be advanced";
+                return false;
+            }
+            catch (Exception ex) when (ex is FormatException or InvalidCastException)
+            {
+                // A wire that carries the token as text (a gRPC decimal, any RESP value) sent other text.
+                bumped = null;
+                code = BifrostExecutionError.InvalidValueCode;
+                reason = "carried a value that is not a number";
                 return false;
             }
             reason = "";
@@ -210,22 +233,19 @@ public sealed class ConcurrencyMutationTransformer : MetadataMutationTransformer
         return false;
     }
 
-    private static MutationTransformResult Error(string message, MutationType mutationType, Dictionary<string, object?> data)
-        => new() { MutationType = mutationType, Data = data, Errors = new[] { message } };
-
     /// <summary>
     /// Aborts the update with the identifier-free <paramref name="wireMessage"/> while
     /// recording the model-derived <paramref name="detail"/> (<c>schema.table</c>)
     /// server-side through the shared <see cref="BifrostErrorSink"/> seam — the same
-    /// treatment the lost-update <c>CONFLICT</c> receives. The abort surfaces as a plain
-    /// <see cref="MutationTransformResult.Errors"/> string through
-    /// <c>MutationTransformersWrap</c>, which stamps no <c>ErrorCode</c> for these two
-    /// pre-write conditions (they stay a generic fault), so none is invented here; the
-    /// sink's sanitized exception is unused and kept only for its log/sanitize pair.
+    /// treatment the lost-update <c>CONFLICT</c> receives. <paramref name="code"/> is
+    /// <c>INVALID_VALUE</c> for a token the caller left out or sent unusable, and null for a
+    /// token column no caller can use. The sink's sanitized exception is unused and kept only
+    /// for its log/sanitize pair.
     /// </summary>
-    private static MutationTransformResult Rejected(string wireMessage, string detail, MutationType mutationType, Dictionary<string, object?> data)
+    private static MutationTransformResult Rejected(
+        string wireMessage, string detail, MutationType mutationType, Dictionary<string, object?> data, string? code)
     {
-        _ = BifrostErrorSink.Sanitized(wireMessage, detail, nameof(TransformCore));
-        return Error(wireMessage, mutationType, data);
+        _ = BifrostErrorSink.Sanitized(wireMessage, detail, nameof(TransformCore), code);
+        return new() { MutationType = mutationType, Data = data, Errors = new[] { wireMessage }, ErrorCode = code };
     }
 }

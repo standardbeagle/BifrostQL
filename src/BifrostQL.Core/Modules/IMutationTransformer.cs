@@ -44,10 +44,13 @@ public sealed class MutationTransformResult
     /// so a policy-denied WRITE surfaces the SAME status as the read-side deny
     /// (the single-funnel-needs-condition-tagging lesson). A value the column's type
     /// cannot hold sets <see cref="BifrostQL.Core.Resolvers.BifrostExecutionError.InvalidValueCode"/>,
-    /// the code the database's own refusal maps to. Other validation, enum,
-    /// concurrency and state-machine rejections leave it null so they stay a
-    /// generic fault — an access-denied code must never be blanket-stamped over a
-    /// non-authorization error (that would mask a genuine INTERNAL).
+    /// the code the database's own refusal maps to, as does a name outside an enum and a
+    /// concurrency token that is missing or unreadable. A state transition the row's stored state
+    /// or the caller's grants do not permit sets
+    /// <see cref="BifrostQL.Core.Resolvers.BifrostExecutionError.ValidationFailedCode"/>. A declared
+    /// validation rule leaves it null (a published contract: <c>@bifrostql/react</c>'s
+    /// <c>validationCode</c> answers the same), and so does a fault of the model or the host —
+    /// a caller's code must never be blanket-stamped over one (that would mask a genuine INTERNAL).
     /// </summary>
     public string? ErrorCode { get; init; }
 
@@ -136,8 +139,15 @@ public sealed class MutationTransformResult
         {
             ErrorCode = ErrorCode,
             IsDeclaredRefusal = DeclaredRefusal,
+            IsValueRefusal = RefusesValue,
         };
     }
+
+    /// <summary>
+    /// True when the refusal is of a value the caller sent
+    /// (<see cref="Resolvers.BifrostExecutionError.IsValueRefusal"/>). Only the engine sets it.
+    /// </summary>
+    internal bool RefusesValue { get; init; }
 
     /// <summary>
     /// True when <see cref="ErrorCode"/> is one the model declares for the refusal
@@ -672,7 +682,25 @@ public sealed class MutationTransformersWrap : IMutationTransformers
 
     public int Count => Transformers.Count;
 
-    public async ValueTask<MutationTransformResult> TransformAsync(
+    public ValueTask<MutationTransformResult> TransformAsync(
+        IDbTable table,
+        MutationType mutationType,
+        Dictionary<string, object?> data,
+        MutationTransformContext context)
+        => Observers.EngineWriteMeasurement.Current is null
+            ? RunChainAsync(table, mutationType, data, context)
+            : TimedChainAsync(table, mutationType, data, context);
+
+    private async ValueTask<MutationTransformResult> TimedChainAsync(
+        IDbTable table, MutationType mutationType, Dictionary<string, object?> data, MutationTransformContext context)
+    {
+        var start = Observers.EngineWriteMeasurement.Timestamp();
+        var result = await RunChainAsync(table, mutationType, data, context);
+        Observers.EngineWriteMeasurement.AddTransformerTime(start);
+        return result;
+    }
+
+    private async ValueTask<MutationTransformResult> RunChainAsync(
         IDbTable table,
         MutationType mutationType,
         Dictionary<string, object?> data,
@@ -693,6 +721,7 @@ public sealed class MutationTransformersWrap : IMutationTransformers
         // built from its output, shares one name space; keys that are already column
         // names (tenant, soft-delete, audit) pass through untouched.
         var currentData = Resolvers.DbParameterBinder.ToDbColumnKeys(table, data);
+        Approval.ApprovalInterceptMutationHook.NoteSentColumns(table, context, currentData.Keys);
         // A pointer the server made becomes its text here; one the caller sent is judged below.
         var callerPointers = Storage.FilePointerGuard.TakeCallerPointers(table, mutationType, currentData);
         // Binary columns arrive as base64 text (the form reads emit); bind their bytes.
@@ -707,6 +736,7 @@ public sealed class MutationTransformersWrap : IMutationTransformers
         // it null → generic fault.
         string? errorCode = null;
         var declaredRefusal = false;
+        var refusesValue = false;
         var combinedFilter = context.RequiredScope;
         StateTransitionInfo? stateTransition = null;
         var conflictOnNoRows = false;
@@ -718,7 +748,7 @@ public sealed class MutationTransformersWrap : IMutationTransformers
         // chain the host composed: the read twin is decided in LinkRead.TryScope at the read funnel.
         // A chain that carries the policy transformer judges it there, with the same function.
         if (Auth.LinkRead.ColumnFor(table) is not null && !_transformers.Any(t => t is PolicyMutationTransformer)
-            && PolicyMutationTransformer.Refuse(table, context.Model.TypeMapper, currentType, currentData, context.UserContext) is { } linkRefusal)
+            && PolicyMutationTransformer.Refuse(table, context.Model.TypeMapper, currentType, currentData, context.UserContext, context.MutationState) is { } linkRefusal)
             return linkRefusal;
 
         context.RequestedAction = mutationType;
@@ -749,6 +779,7 @@ public sealed class MutationTransformersWrap : IMutationTransformers
                 errors = result.Errors;
                 errorCode = result.ErrorCode;
                 declaredRefusal = result.DeclaredRefusal;
+                refusesValue = result.RefusesValue;
                 break;
             }
 
@@ -884,6 +915,8 @@ public sealed class MutationTransformersWrap : IMutationTransformers
             SelfDeny = selfDeny,
             SelfDenyInsertCheck = selfDenyInsertCheck,
             DeclaredRefusal = declaredRefusal,
+            // A later judge that replaced the refusal with a denial takes the value refusal with it.
+            RefusesValue = refusesValue && errorCode != Resolvers.BifrostExecutionError.AccessDeniedCode,
         };
     }
 

@@ -12,8 +12,8 @@ namespace BifrostQL.Server
     /// <summary>
     /// A health check over the CDC outbox's sinks (<see cref="CdcSinkHealth"/>): Unhealthy while
     /// a sink is paused on a configuration problem (a rejected Postmark token, an unconfirmed
-    /// sender), Degraded while one backs off from a failing endpoint (a rate limit, an outage),
-    /// Healthy otherwise. Its data names each sink with its state, reason and next try. The
+    /// sender), Degraded while one's latest delivery failed (a rate limit, an outage), Healthy
+    /// otherwise. A sink the host registered itself is not watched. Its data names each sink with its state, reason and next try. The
     /// reason is log-safe: a status and an error code, never a token, an address or a payload.
     /// </summary>
     public sealed class CdcSinkHealthCheck : IHealthCheck
@@ -36,7 +36,8 @@ namespace BifrostQL.Server
             {
                 data[status.Name] = status.Reason is null
                     ? status.State.ToString()
-                    : $"{status.State}: {status.Reason} (since {status.Since:O}, next try {status.NextAttemptAt:O})";
+                    : $"{status.State}: {status.Reason} (since {status.Since:O}" +
+                        (status.NextAttemptAt is { } next ? $", next try {next:O})" : ")");
             }
 
             var paused = statuses.Where(s => s.State == CdcSinkState.Paused).ToList();
@@ -49,7 +50,7 @@ namespace BifrostQL.Server
                 return Task.FromResult(HealthCheckResult.Degraded(
                     $"CDC sink {string.Join(", ", backingOff.Select(s => $"'{s.Name}' is backing off: {s.Reason}"))}. Events wait and are retried.",
                     data: data));
-            return Task.FromResult(HealthCheckResult.Healthy("CDC sinks are delivering.", data));
+            return Task.FromResult(HealthCheckResult.Healthy("No CDC sink is failing.", data));
         }
     }
 

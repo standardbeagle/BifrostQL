@@ -86,6 +86,21 @@ public class FromDatabaseExceptionTests
     }
 
     [Theory]
+    [InlineData("HelpLink.EvtID", "7601")] // SQL Server: CONTAINS on a table that is not full-text indexed
+    [InlineData("Server Error Code", 1191)] // MySQL: no FULLTEXT index matching the column list
+    public void FromDatabaseException_SaysAMissingFullTextIndexIsMissing(string key, object number)
+    {
+        var driver = new FakeDbException("table 'secret_table' is not full-text indexed", "HY000");
+        driver.Data[key] = number;
+
+        var error = BifrostExecutionError.FromDatabaseException(driver);
+
+        error.ErrorCode.Should().Be(BifrostExecutionError.DatabaseErrorCode);
+        error.Message.Should().Be(
+            "The database has no full-text index on the columns this search reads. An operator has to create one.");
+    }
+
+    [Theory]
     [InlineData("23505", DatabaseConstraintKind.Unique)]
     [InlineData("23503", DatabaseConstraintKind.ForeignKey)]
     [InlineData("23P01", DatabaseConstraintKind.Exclusion)]
@@ -225,6 +240,28 @@ public class FromDatabaseExceptionTests
         BifrostExecutionError.IsStatementTimeout(new FakeDbException("failed", sqlState)).Should().BeFalse();
         BifrostExecutionError.IsStatementTimeout(
             new FakeDbException("failed", null, new System.ComponentModel.Win32Exception(5))).Should().BeFalse();
+    }
+
+    /// <summary>Not a value the type cannot read, so the code stays; a front door that words bad input can tell.</summary>
+    [Theory]
+    [InlineData("HelpLink.EvtID", "515", null)] // null for a required column
+    [InlineData("HelpLink.EvtID", "2628", null)] // text too long
+    [InlineData("HelpLink.EvtID", "8152", null)] // text too long, before SQL Server 2019
+    [InlineData("Server Error Code", 1048, "23000")]
+    [InlineData("Server Error Code", 1364, "HY000")]
+    [InlineData("Server Error Code", 1406, "22001")]
+    [InlineData("unused", null, "23502")]
+    [InlineData("unused", null, "22001")]
+    public void AValueItsColumnCannotStore_KeepsTheDatabaseErrorCode_AndIsTold(string key, object? number, string? sqlState)
+    {
+        var driver = new FakeDbException("failed", sqlState);
+        if (number is not null) driver.Data[key] = number;
+
+        var error = BifrostExecutionError.FromDatabaseException(driver);
+
+        error.ErrorCode.Should().Be(BifrostExecutionError.DatabaseErrorCode);
+        BifrostExecutionError.IsUnstorableValue(error).Should().BeTrue();
+        BifrostExecutionError.IsUnstorableValue(new FakeDbException("failed", "22003")).Should().BeFalse();
     }
 
     [Theory]

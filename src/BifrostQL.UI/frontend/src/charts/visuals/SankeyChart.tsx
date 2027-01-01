@@ -1,7 +1,7 @@
 import { Sankey, Tooltip } from "recharts";
 import { drillFilter } from "../chart-model";
 import type { GroupKey } from "../../lib/group-key";
-import { SankeyLinkShape, SankeyNodeShape } from "../sankey-shapes";
+import { SANKEY_MARGIN, SankeyLinkShape, SankeyNodeShape } from "../sankey-shapes";
 import { ChartBox, showNumber } from "./chart-frame";
 import type { ChartVisualProps } from "./types";
 
@@ -17,7 +17,7 @@ export function SankeyChart({ data, dimensions, onDrill, fill }: ChartVisualProp
     <Sankey data={{ nodes: data.nodes, links: data.links }} nodePadding={24}
       node={<SankeyNodeShape />}
       link={<SankeyLinkShape onDrillFlow={drillFlow} />}
-      margin={{ top: 16, right: 130, bottom: 16, left: 130 }}>
+      margin={SANKEY_MARGIN}>
       <Tooltip formatter={showNumber} />
     </Sankey>
   </ChartBox>;

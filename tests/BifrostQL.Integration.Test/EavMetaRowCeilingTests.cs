@@ -65,6 +65,21 @@ public abstract class EavMetaRowCeilingTestBase
             "the other parent on the page still reads");
     }
 
+    [Fact]
+    public async Task Rows_without_a_key_take_no_place_under_the_ceiling()
+    {
+        Assert.SkipUnless(Available, "test database connection string not set");
+        await using var db = await SeedAsync();
+        await using var runner = await CreateRunnerAsync(db);
+
+        var rows = DataRows(await runner.RunAsync("{ eav_posts(sort: [id_asc]) { data { id _meta _metaTruncated } } }"));
+
+        // Parent 3 has more NULL- and empty-keyed rows than the cap, and two attributes. A key
+        // of one space is a key.
+        rows[2].GetProperty("_meta").EnumerateObject().Select(p => p.Name).Should().BeEquivalentTo(" ", "z");
+        rows[2].GetProperty("_metaTruncated").GetBoolean().Should().BeFalse();
+    }
+
     private async Task<IIntegrationTestDatabase> SeedAsync()
     {
         var db = CreateDatabase();
@@ -75,6 +90,7 @@ public abstract class EavMetaRowCeilingTestBase
         {
             "INSERT INTO eav_posts (id, title) VALUES (1, 'heavy')",
             "INSERT INTO eav_posts (id, title) VALUES (2, 'light')",
+            "INSERT INTO eav_posts (id, title) VALUES (3, 'unkeyed')",
         }).Concat(Enumerable.Range(0, HeavyAttributes).Select(i =>
             $"INSERT INTO eav_postmeta (id, post_id, meta_key, meta_value) VALUES ({i + 1}, 1, 'k{i:D2}', 'v{i}')"))
           .Concat(new[]
@@ -82,7 +98,13 @@ public abstract class EavMetaRowCeilingTestBase
             $"INSERT INTO eav_postmeta (id, post_id, meta_key, meta_value) VALUES ({HeavyAttributes + 1}, 2, 'color', 'red')",
             $"INSERT INTO eav_postmeta (id, post_id, meta_key, meta_value) VALUES ({HeavyAttributes + 2}, 2, 'size', 'L')",
             $"INSERT INTO eav_postmeta (id, post_id, meta_key, meta_value) VALUES ({HeavyAttributes + 3}, 2, '__truncated', 'not-a-marker')",
-        });
+            $"INSERT INTO eav_postmeta (id, post_id, meta_key, meta_value) VALUES (100, 3, 'z', 'last')",
+            $"INSERT INTO eav_postmeta (id, post_id, meta_key, meta_value) VALUES (101, 3, ' ', 'space')",
+        }).Concat(Enumerable.Range(0, Cap).SelectMany(i => new[]
+        {
+            $"INSERT INTO eav_postmeta (id, post_id, meta_key, meta_value) VALUES ({200 + i}, 3, NULL, 'x')",
+            $"INSERT INTO eav_postmeta (id, post_id, meta_key, meta_value) VALUES ({300 + i}, 3, '', 'x')",
+        }));
         foreach (var sql in statements)
         {
             await using var cmd = conn.CreateCommand();
@@ -115,7 +137,7 @@ public sealed class SqliteEavMetaRowCeilingTests : EavMetaRowCeilingTestBase
     protected override IReadOnlyList<string> Ddl => new[]
     {
         "CREATE TABLE eav_posts (id INTEGER PRIMARY KEY, title TEXT NOT NULL)",
-        "CREATE TABLE eav_postmeta (id INTEGER PRIMARY KEY, post_id INTEGER NOT NULL REFERENCES eav_posts(id), meta_key TEXT NOT NULL, meta_value TEXT)",
+        "CREATE TABLE eav_postmeta (id INTEGER PRIMARY KEY, post_id INTEGER NOT NULL REFERENCES eav_posts(id), meta_key TEXT, meta_value TEXT)",
     };
 }
 
@@ -126,7 +148,7 @@ public sealed class PostgresEavMetaRowCeilingTests : EavMetaRowCeilingTestBase
     protected override IReadOnlyList<string> Ddl => new[]
     {
         "CREATE TABLE eav_posts (id INT PRIMARY KEY, title TEXT NOT NULL)",
-        "CREATE TABLE eav_postmeta (id INT PRIMARY KEY, post_id INT NOT NULL REFERENCES eav_posts(id), meta_key TEXT NOT NULL, meta_value TEXT)",
+        "CREATE TABLE eav_postmeta (id INT PRIMARY KEY, post_id INT NOT NULL REFERENCES eav_posts(id), meta_key TEXT, meta_value TEXT)",
     };
 }
 
@@ -137,7 +159,7 @@ public sealed class MySqlEavMetaRowCeilingTests : EavMetaRowCeilingTestBase
     protected override IReadOnlyList<string> Ddl => new[]
     {
         "CREATE TABLE eav_posts (id INT PRIMARY KEY, title VARCHAR(50) NOT NULL)",
-        "CREATE TABLE eav_postmeta (id INT PRIMARY KEY, post_id INT NOT NULL, meta_key VARCHAR(50) NOT NULL, meta_value VARCHAR(50), FOREIGN KEY (post_id) REFERENCES eav_posts(id))",
+        "CREATE TABLE eav_postmeta (id INT PRIMARY KEY, post_id INT NOT NULL, meta_key VARCHAR(50), meta_value VARCHAR(50), FOREIGN KEY (post_id) REFERENCES eav_posts(id))",
     };
 }
 
@@ -148,6 +170,6 @@ public sealed class SqlServerEavMetaRowCeilingTests : EavMetaRowCeilingTestBase
     protected override IReadOnlyList<string> Ddl => new[]
     {
         "CREATE TABLE eav_posts (id INT PRIMARY KEY, title NVARCHAR(50) NOT NULL)",
-        "CREATE TABLE eav_postmeta (id INT PRIMARY KEY, post_id INT NOT NULL REFERENCES eav_posts(id), meta_key NVARCHAR(50) NOT NULL, meta_value NVARCHAR(50))",
+        "CREATE TABLE eav_postmeta (id INT PRIMARY KEY, post_id INT NOT NULL REFERENCES eav_posts(id), meta_key NVARCHAR(50), meta_value NVARCHAR(50))",
     };
 }

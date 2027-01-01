@@ -15,13 +15,20 @@ namespace BifrostQL.Server.Test.Grpc
     /// </summary>
     public sealed class GrpcStatusConditionTests : IAsyncLifetime
     {
-        private static readonly string[] MetadataRules = { "*.widgets { grpc-write: enabled }" };
+        private static readonly string[] MetadataRules = 
+        {
+            "*.widgets { grpc-write: enabled }",
+            "*.drops { grpc-write: enabled; policy-actions: update }",
+        };
 
         private static readonly string[] SeedSql =
         {
             "DROP TABLE IF EXISTS widgets",
             "CREATE TABLE widgets (id INTEGER PRIMARY KEY, name TEXT NOT NULL)",
             "INSERT INTO widgets(id, name) VALUES (1,'first'),(2,'second')",
+            "DROP TABLE IF EXISTS drops",
+            "CREATE TABLE drops (id INTEGER PRIMARY KEY, name TEXT NOT NULL)",
+            "INSERT INTO drops(id, name) VALUES (1,'first')",
         };
 
         private GrpcRealDbHarness _harness = null!;
@@ -75,6 +82,27 @@ namespace BifrostQL.Server.Test.Grpc
 
             status.StatusCode.Should().Be(StatusCode.InvalidArgument);
             status.Detail.Should().Be(MutationArgumentBinder.NoUpdateColumnsMessage);
+        }
+
+        [Fact]
+        public async Task A_caller_who_may_only_update_a_table_updates_it_and_finds_no_other_method()
+        {
+            (await _client.UpdateAsync("drops", new Dictionary<string, object?> { ["id"] = 1L, ["name"] = "second" }, User()))
+                .AffectedRows.Should().Be(1);
+
+            var deleted = await StatusOf(() => _client.DeleteAsync("drops", new Dictionary<string, object?> { ["id"] = 1L }, User()));
+            deleted.StatusCode.Should().Be(StatusCode.Unimplemented);
+            deleted.Detail.Should().Be(GrpcStatusMapper.UnimplementedMethodMessage);
+        }
+
+        [Fact]
+        public void A_read_only_callers_write_is_permission_denied()
+        {
+            var status = GrpcStatusMapper.Map(
+                BifrostQL.Core.Auth.ReadOnlyCaller.Refusal(), new FakeServerCallContext(), NullLogger.Instance);
+
+            status.StatusCode.Should().Be(StatusCode.PermissionDenied);
+            status.Detail.Should().Be(BifrostQL.Core.Auth.ReadOnlyCaller.Message);
         }
 
         [Fact]
@@ -151,7 +179,7 @@ namespace BifrostQL.Server.Test.Grpc
             return ex.Status;
         }
 
-        private sealed class FakeServerCallContext : ServerCallContext
+        internal sealed class FakeServerCallContext : ServerCallContext
         {
             protected override string MethodCore => "/test/Method";
             protected override string HostCore => "localhost";

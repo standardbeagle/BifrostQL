@@ -31,6 +31,10 @@ public sealed class SqlServerDialect : SqlDialectBase
     };
 
     /// <inheritdoc />
+    /// <remarks>SQL Server: a varchar cast without a length keeps 30 characters.</remarks>
+    public override string TextCast(string columnExpression) => $"CAST({columnExpression} AS nvarchar(max))";
+
+    /// <inheritdoc />
     /// <remarks>SQL Server: <c>rowversion</c> and <c>timestamp</c>.</remarks>
     public override bool IsRowVersion(string dataType) => SqlServerTypeMapper.Instance.IsRowVersion(dataType);
 

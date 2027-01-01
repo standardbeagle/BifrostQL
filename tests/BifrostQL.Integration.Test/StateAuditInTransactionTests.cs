@@ -166,6 +166,7 @@ public sealed class StateAuditInTransactionTests
         using var tooLong = await host.PostAsync(Close(Internal + " and more"), "7");
         var error = PostgresGraphQlHost.FirstError(tooLong);
         error.GetProperty("message").GetString().Should().Contain("The reason is too long. It can hold at most 20 characters.");
+        error.GetProperty("extensions").GetProperty("code").GetString().Should().Be("INVALID_VALUE");
         tooLong.RootElement.GetRawText().Should().NotContain(Internal);
         await AssertState(host, 1, "open");
 
@@ -190,8 +191,9 @@ public sealed class StateAuditInTransactionTests
         foreach (var argument in new[] { "", ", _transitionReason: \"  \"" })
         {
             using var reply = await host.PostAsync($$"""mutation { tickets(update: { id: 1, status: "closed" }{{argument}}) }""", "7");
-            PostgresGraphQlHost.FirstError(reply).GetProperty("message").GetString()
-                .Should().Contain("This change needs a reason. Send it in _transitionReason.");
+            var error = PostgresGraphQlHost.FirstError(reply);
+            error.GetProperty("message").GetString().Should().Contain("This change needs a reason. Send it in _transitionReason.");
+            error.GetProperty("extensions").GetProperty("code").GetString().Should().Be("INVALID_VALUE");
         }
         await AssertState(host, 1, "open");
         PostgresGraphQlHost.AssertNoErrors(await host.PostAsync("""mutation { tickets(update: { id: 1, title: "x" }) }""", "7"));

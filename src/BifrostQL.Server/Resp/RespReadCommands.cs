@@ -1,3 +1,4 @@
+using BifrostQL.Core.Auth;
 using BifrostQL.Core.Model;
 using BifrostQL.Core.Resolvers;
 using Microsoft.Extensions.DependencyInjection;
@@ -33,7 +34,7 @@ namespace BifrostQL.Server.Resp
                 var executor = context.Services.GetRequiredService<IQueryIntentExecutor>();
                 var model = await executor.GetModelAsync(context.Endpoint, context.Session.UserContext);
 
-                var keys = ParseKeys(model, context.Arguments, TrailingNonKeyArgumentCount, context.Session.UserContext, out var parseError);
+                var keys = ParseKeys(model, context.Arguments, KeyArgumentEnd(context.Arguments.Count), context.Session.UserContext, out var parseError);
                 if (parseError is not null)
                     return RespValue.Err(parseError);
 
@@ -50,11 +51,11 @@ namespace BifrostQL.Server.Resp
         protected abstract RespValue? ValidateArity(int argumentCount);
 
         /// <summary>
-        /// How many trailing arguments are NOT keys (e.g. HGET's <c>&lt;field&gt;</c>). The key-parsing
-        /// range excludes them, so they are never mis-parsed as a key. Default: none (every argument after
-        /// the command name is a key, as for GET/MGET/EXISTS/TYPE).
+        /// Index just past the last key argument. Arguments from there on (HGET's and HMGET's fields) are
+        /// never parsed as keys. Default: every argument after the command name is a key, as for
+        /// GET/MGET/EXISTS/TYPE.
         /// </summary>
-        protected virtual int TrailingNonKeyArgumentCount => 0;
+        protected virtual int KeyArgumentEnd(int argumentCount) => argumentCount;
 
         /// <summary>Produces the reply from the already-parsed, validated keys.</summary>
         protected abstract Task<RespValue> ExecuteAsync(
@@ -73,14 +74,13 @@ namespace BifrostQL.Server.Resp
             argumentCount >= 2 ? null : RespValue.Err(RespProtocol.WrongArgCount(command));
 
         private static IReadOnlyList<RespKey> ParseKeys(
-            IDbModel model, IReadOnlyList<string> arguments, int trailingNonKeyArgumentCount,
+            IDbModel model, IReadOnlyList<string> arguments, int keyEnd,
             IDictionary<string, object?> readerContext, out string? error)
         {
-            var keyEnd = arguments.Count - trailingNonKeyArgumentCount;
             var keys = new List<RespKey>(Math.Max(0, keyEnd - 1));
             for (var i = 1; i < keyEnd; i++)
             {
-                var parse = RespReadEngine.ParseKey(model, arguments[i], readerContext);
+                var parse = RespReadEngine.ParseKey(model, arguments[i], readerContext, PolicyAction.Read);
                 if (!parse.Ok)
                 {
                     // Fail fast on the first malformed key: honest, and never executes any key.

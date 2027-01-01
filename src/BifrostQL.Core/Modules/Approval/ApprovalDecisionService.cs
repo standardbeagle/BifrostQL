@@ -2,6 +2,7 @@ using System.Data.Common;
 using System.Text.Json;
 using BifrostQL.Core.Auth;
 using BifrostQL.Core.Model;
+using BifrostQL.Core.Modules.Retention;
 using BifrostQL.Core.QueryModel;
 using BifrostQL.Core.Resolvers;
 
@@ -32,6 +33,12 @@ public sealed class ApprovalDecisionService
         _policy = policy ?? new PolicyEvaluator();
     }
 
+    /// <summary>
+    /// Reads whether a row that a retention purge queued is still due. Without it such a change cannot be
+    /// approved; every other change can.
+    /// </summary>
+    public IQueryIntentExecutor? Reader { get; init; }
+
     private const string UnconfirmedMessage =
         "The approval could not be confirmed: the write did not report whether it changed a row. " +
         "Check the row and the pending change before deciding again.";
@@ -54,11 +61,11 @@ public sealed class ApprovalDecisionService
         // pending change's decision (approver, decided_at) and never widens the replay.
         var approver = PolicyIdentity.FromUserContext(approverContext).Id;
         var requesterContext = DeserializeContext(row.RequesterContext);
-        ApprovalInterceptMutationHook.MarkApprovedReplay(requesterContext, pendingChangeId, approver);
 
         var payload = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(row.Payload)
             ?? throw new BifrostExecutionError("Approval payload is invalid.");
         var values = payload.ToDictionary(kv => kv.Key, kv => ToValue(kv.Value), StringComparer.OrdinalIgnoreCase);
+        ApprovalInterceptMutationHook.RestoreTimes(values, requesterContext);
         var action = ParseAction(row.Op);
         IReadOnlyList<object?>? key = null;
         if (action != MutationIntentAction.Insert)
@@ -71,11 +78,34 @@ public sealed class ApprovalDecisionService
             foreach (var column in target.KeyColumns)
                 values.Remove(column.ColumnName);
 
-            // A queued soft-delete payload contains the physical UPDATE's stamped columns.
-            // Replay its logical DELETE with only its predicate: the normal mutation pipeline
-            // re-applies soft-delete, tenant, policy, audit, and encryption transformers.
-            if (action == MutationIntentAction.Delete)
+            // A queued soft-delete payload contains the physical UPDATE's stamped columns. Replay its
+            // logical DELETE with only what its requester sent, the key and any condition beside it:
+            // the normal mutation pipeline re-applies soft-delete, tenant, policy, audit, and encryption
+            // transformers. Without a key the change names no row, so nothing of it is replayed.
+            if (action == MutationIntentAction.Delete && keyValues.Length > 0)
+                ApprovalInterceptMutationHook.KeepDeleteCondition(_model, target, values, requesterContext);
+            else if (action == MutationIntentAction.Delete)
                 values.Clear();
+        }
+        // A purge erases more than an ordinary delete, so the queued mark is not taken at its word: the row
+        // has to be one that the next sweep would purge, and the delete matches only while it is.
+        var purges = action == MutationIntentAction.Delete
+            && requesterContext.TryGetValue(ApprovalInterceptMutationHook.PurgeKey, out var mark) && mark is true;
+        if (purges)
+        {
+            var reader = Reader ?? throw BifrostErrorSink.ServerFault(
+                "The server cannot check whether this row is still due for its purge, so the change was not applied and is still pending.",
+                $"The purge of a row of '{target.TableSchema}.{target.DbName}' cannot be approved: {nameof(ApprovalDecisionService)}.{nameof(Reader)} is not set.",
+                nameof(ApprovalDecisionService));
+            var due = key is not { Count: > 0 } ? null : await RetentionPurgeEngine.FindExpiredByTtlAsync(
+                reader, _model, target, key,
+                requesterContext.TryGetValue(TenantFilterTransformer.ResolveTenantContextKey(_model), out var tenant) ? tenant : null,
+                _endpoint, DateTime.UtcNow, cancellationToken);
+            if (due is null)
+                throw new BifrostExecutionError(ApprovalInterceptMutationHook.PurgeNotDueMessage)
+                { ErrorCode = BifrostExecutionError.ConflictCode };
+            foreach (var (column, value) in due)
+                values[column] = value;
         }
         // The pipeline judged the queued row's file references when it was submitted.
         Storage.FilePointerGuard.TrustStored(target, values);
@@ -93,6 +123,7 @@ public sealed class ApprovalDecisionService
             Data = values,
             PrimaryKey = key,
             UserContext = requesterContext,
+            ApprovedReplay = new ApprovedReplay(pendingChangeId, approver, erasesRow: purges),
             // Replays the queued payload, which holds the columns the pipeline stamped (tenant,
             // audit), hidden or not; the replay re-runs every transformer.
             HiddenColumnWrite = HiddenColumnWrite.Granted,

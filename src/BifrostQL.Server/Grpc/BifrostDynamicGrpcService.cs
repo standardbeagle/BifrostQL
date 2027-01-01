@@ -15,9 +15,8 @@ namespace BifrostQL.Server.Grpc
     ///
     /// <para>Every op class resolves identity through the SHARED <see cref="IBifrostAuthContextFactory"/>
     /// off the HTTP/2 request, executes reads through <see cref="IQueryIntentExecutor"/>, and funnels
-    /// all faults through <see cref="GrpcStatusMapper"/>. Bearer identity is a later slice: until then
-    /// an unauthenticated call yields an empty user context, which the pipeline treats as fail-closed
-    /// (scoped to nothing), never full unfiltered data.</para>
+    /// all faults through <see cref="GrpcStatusMapper"/>. A call with no valid identity is refused as
+    /// UNAUTHENTICATED by <see cref="GrpcIdentityGate"/> before any intent is built.</para>
     /// </summary>
     internal sealed class BifrostDynamicGrpcService
     {
@@ -28,6 +27,7 @@ namespace BifrostQL.Server.Grpc
         /// </summary>
         internal const string TruncatedTrailer = "bifrost-truncated";
 
+        private readonly GrpcContractProvider _contracts;
         private readonly IQueryIntentExecutor _executor;
         private readonly IMutationIntentExecutor _mutations;
         private readonly IBifrostAuthContextFactory _authFactory;
@@ -36,6 +36,7 @@ namespace BifrostQL.Server.Grpc
         private readonly ILogger<BifrostDynamicGrpcService> _logger;
 
         public BifrostDynamicGrpcService(
+            GrpcContractProvider contracts,
             IQueryIntentExecutor executor,
             IMutationIntentExecutor mutations,
             IBifrostAuthContextFactory authFactory,
@@ -43,6 +44,7 @@ namespace BifrostQL.Server.Grpc
             GrpcPageTokenKey pageTokenKey,
             ILogger<BifrostDynamicGrpcService> logger)
         {
+            _contracts = contracts ?? throw new ArgumentNullException(nameof(contracts));
             _executor = executor ?? throw new ArgumentNullException(nameof(executor));
             _mutations = mutations ?? throw new ArgumentNullException(nameof(mutations));
             _authFactory = authFactory ?? throw new ArgumentNullException(nameof(authFactory));
@@ -125,17 +127,17 @@ namespace BifrostQL.Server.Grpc
         public Task<byte[]> InsertAsync(
             IDbTable table, GrpcMessage requestMessage, GrpcMessage responseMessage,
             byte[] request, ServerCallContext context)
-            => WriteAsync(table, requestMessage, responseMessage, request, context, GrpcMutationDispatcher.InsertAsync);
+            => WriteAsync(table, requestMessage, responseMessage, request, context, PolicyAction.Create, GrpcMutationDispatcher.InsertAsync);
 
         public Task<byte[]> UpdateAsync(
             IDbTable table, GrpcMessage requestMessage, GrpcMessage responseMessage,
             byte[] request, ServerCallContext context)
-            => WriteAsync(table, requestMessage, responseMessage, request, context, GrpcMutationDispatcher.UpdateAsync);
+            => WriteAsync(table, requestMessage, responseMessage, request, context, PolicyAction.Update, GrpcMutationDispatcher.UpdateAsync);
 
         public Task<byte[]> DeleteAsync(
             IDbTable table, GrpcMessage requestMessage, GrpcMessage responseMessage,
             byte[] request, ServerCallContext context)
-            => WriteAsync(table, requestMessage, responseMessage, request, context, GrpcMutationDispatcher.DeleteAsync);
+            => WriteAsync(table, requestMessage, responseMessage, request, context, PolicyAction.Delete, GrpcMutationDispatcher.DeleteAsync);
 
         private delegate Task<GrpcMutationOutcome> MutationOp(
             IMutationIntentExecutor executor, IDbTable table,
@@ -144,13 +146,13 @@ namespace BifrostQL.Server.Grpc
 
         private Task<byte[]> WriteAsync(
             IDbTable table, GrpcMessage requestMessage, GrpcMessage responseMessage,
-            byte[] request, ServerCallContext context, MutationOp op)
+            byte[] request, ServerCallContext context, PolicyAction action, MutationOp op)
             => GrpcStatusMapper.GuardAsync(context, _logger, async () =>
             {
-                // A withdrawn opt-in answers like a never-registered method, for every caller, so it
-                // runs before identity (it builds no intent). Identity then fails closed before any intent.
-                var live = await ResolveWritableAsync(table);
+                // Identity first, as for a method that is not registered (GrpcListenerIsolation), so a
+                // withdrawn opt-in answers every caller, anonymous included, like a missing method.
                 var userContext = await ResolveIdentityAsync(context);
+                var live = await ResolveWrittenTableAsync(table, action, userContext);
                 var values = GrpcMessageCodec.DecodeRequest(requestMessage, request);
                 var outcome = await op(
                     _mutations, live, values, userContext, _options.Endpoint,
@@ -160,19 +162,30 @@ namespace BifrostQL.Server.Grpc
 
         /// <summary>
         /// The write methods were mapped for tables that carried <c>grpc-write: enabled</c> when the
-        /// routes were mapped. The opt-in is re-read from the endpoint's live table (same schema and
-        /// name) on every call, so a schema reload that withdraws it, or removes the table, closes
-        /// Insert/Update/Delete at once, answering like a method that was never registered. The
-        /// pipeline then runs on the live table, as reads do.
+        /// routes were mapped. The opt-in is re-read on every call from the live table (same schema and
+        /// name) of both the endpoint's model and the caller's (<see cref="GrpcContractProvider.IsWritable"/>),
+        /// so a schema reload that withdraws it, a removed table, or a profile without it closes
+        /// Insert/Update/Delete, answering like a method that was never registered. The
+        /// pipeline then runs on the table of the caller's own model, as reads do; a table that
+        /// model does not have, or that is closed to the caller, answers the same way before the
+        /// request is decoded (invariant 9). Which rows and columns the caller may write is the
+        /// pipeline's decision (invariant 7).
         /// </summary>
-        private async Task<IDbTable> ResolveWritableAsync(IDbTable registered)
+        private async Task<IDbTable> ResolveWrittenTableAsync(
+            IDbTable registered, PolicyAction action, IDictionary<string, object?> userContext)
         {
-            var model = await _executor.GetModelAsync(_options.Endpoint);
-            if (!model.TryGetTableFromDbName(registered.TableSchema, registered.DbName, out var live)
-                || !GrpcSchemaGenerator.GrpcWriteEnabled(live))
-                throw new RpcException(new Status(StatusCode.Unimplemented, GrpcStatusMapper.UnimplementedMethodMessage));
-            return live;
+            var model = await _contracts.GetModelAsync(userContext);
+            var endpointModel = await _contracts.GetModelAsync(userContext: null);
+            return GrpcContractProvider.IsWritable(endpointModel, model, registered)
+                && model.TryGetTableFromDbName(registered.TableSchema, registered.DbName, out var live)
+                && SchemaReadVisibility.AddressableTables(new[] { live }, action, userContext).Count == 1
+                ? live
+                : throw UnimplementedMethod();
         }
+
+        /// <summary>The answer the gRPC host gives a method that is not registered at all.</summary>
+        private static RpcException UnimplementedMethod()
+            => new(new Status(StatusCode.Unimplemented, GrpcStatusMapper.UnimplementedMethodMessage));
 
         /// <summary>
         /// Compiles a decoded List/Stream request into a programmatic read through the ONE shared
@@ -232,7 +245,8 @@ namespace BifrostQL.Server.Grpc
         /// with the status the gRPC host gives a method that is not registered at all, before the
         /// request is decoded. A missing table has no method, so a denied table must answer the
         /// same way or Get/List/Stream become an existence oracle (invariant 9). Writes resolve
-        /// against the full schema and let the pipeline decide (invariant 7).
+        /// through <see cref="ResolveWrittenTableAsync"/>, which also admits a table the caller may
+        /// write but not read (invariant 7).
         /// <para>The table the method was registered for comes from the model loaded when the routes
         /// were mapped, and the contract stays fixed until a restart. Its metadata does not: the read
         /// runs on the endpoint's live table (same schema and name), so a schema reload that tightens
@@ -243,11 +257,10 @@ namespace BifrostQL.Server.Grpc
             IDbTable registered, ServerCallContext context)
         {
             var userContext = await ResolveIdentityAsync(context);
-            var model = await _executor.GetModelAsync(_options.Endpoint, userContext);
-            if (!model.TryGetTableFromDbName(registered.TableSchema, registered.DbName, out var live)
-                || SchemaReadVisibility.ProjectTable(live, userContext) is null)
-                throw new RpcException(new Status(StatusCode.Unimplemented, GrpcStatusMapper.UnimplementedMethodMessage));
-            return (userContext, live, model);
+            var model = await _contracts.GetModelAsync(userContext);
+            if (GrpcContractProvider.FindReadable(model, registered, userContext) is not { } readable)
+                throw UnimplementedMethod();
+            return (userContext, readable.Table, model);
         }
     }
 }

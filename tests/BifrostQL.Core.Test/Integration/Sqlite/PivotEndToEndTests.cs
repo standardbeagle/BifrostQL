@@ -257,6 +257,7 @@ public sealed class PivotEndToEndTests : IAsyncLifetime
     public async Task Pivot_CardinalityAboveCap_ErrorsWithSteering()
     {
         // events has 101 distinct 'kind' values in tenant-1 scope, one over the cap.
+        // The server stops counting there, so the message must not give 101 as the count.
         var execution = await ExecuteAsTenantAsync(
             """
             { eventsPivot(rowKeys: [grp], pivotColumn: kind, valueColumn: val, aggregate: count) }
@@ -264,7 +265,7 @@ public sealed class PivotEndToEndTests : IAsyncLifetime
 
         execution.Errors.Should().NotBeNullOrEmpty();
         (execution.Errors![0].InnerException?.Message ?? execution.Errors![0].Message)
-            .Should().Contain("exceeding the limit").And.Contain("101");
+            .Should().Contain("has more than 100 distinct values").And.NotContain("101");
     }
 
     [Fact]

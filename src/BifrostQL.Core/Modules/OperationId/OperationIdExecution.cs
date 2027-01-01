@@ -197,6 +197,7 @@ namespace BifrostQL.Core.Modules.OperationId
                         {
                             ErrorCode = ReusedCode,
                         };
+                    Observers.EngineWriteMeasurement.Current?.Replayed();
                     return RecordedResult(recorded.ResultJson);
                 }
                 try
@@ -297,7 +298,7 @@ namespace BifrostQL.Core.Modules.OperationId
                 _ => throw new ArgumentOutOfRangeException(nameof(action), action, null),
             };
             foreach (var check in checks)
-                PolicyMutationTransformer.Refuse(table, typeMapper, check, data, userContext)?.ThrowIfDenied();
+                PolicyMutationTransformer.Refuse(table, typeMapper, check, data, userContext, mutationState: null)?.ThrowIfDenied();
         }
 
         /// <summary>

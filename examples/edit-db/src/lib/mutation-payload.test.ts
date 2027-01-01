@@ -19,6 +19,15 @@ function col(name: string, paramType: string, opts: Partial<Column> = {}): Colum
     } as Column;
 }
 
+// Parsing the text back sent a JSON string "123" as the number 123, and refused "abc".
+describe('coerceDetail on a JSON column', () => {
+    const doc = col('doc', 'JSON', { dbType: 'jsonb', isNullable: true });
+
+    it.each(['"123"', '"abc"', 'null', '{"id": 9007199254740993}'])('sends the edited text %s as it is', (text) => {
+        expect(coerceDetail({ doc: text }, [{ column: doc }], [], null, false)).toEqual({ doc: text });
+    });
+});
+
 describe('buildBulkUpdatePayloads', () => {
     const orderId = col('order_id', 'BigInt!', { isPrimaryKey: true });
     const lineNo = col('line_no', 'Int!', { isPrimaryKey: true });

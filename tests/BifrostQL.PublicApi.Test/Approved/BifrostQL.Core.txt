@@ -256,6 +256,7 @@ namespace BifrostQL.Core.Auth
     }
     public static class SchemaReadVisibility
     {
+        public static System.Collections.Generic.IReadOnlyList<BifrostQL.Core.Model.IDbTable> AddressableTables(System.Collections.Generic.IEnumerable<BifrostQL.Core.Model.IDbTable> candidates, BifrostQL.Core.Auth.PolicyAction action, System.Collections.Generic.IDictionary<string, object?> userContext) { }
         public static string ClientName(System.Collections.Generic.IReadOnlyCollection<BifrostQL.Core.Auth.VisibleTable> visible, BifrostQL.Core.Model.IDbTable table) { }
         public static BifrostQL.Core.Auth.VisibleTable? Find(System.Collections.Generic.IEnumerable<BifrostQL.Core.Auth.VisibleTable> visible, BifrostQL.Core.Model.IDbTable table) { }
         public static BifrostQL.Core.Auth.VisibleTable? FindByClientName(System.Collections.Generic.IReadOnlyCollection<BifrostQL.Core.Auth.VisibleTable> visible, string clientName) { }
@@ -1554,6 +1555,7 @@ namespace BifrostQL.Core.Modules.Approval
     public sealed class ApprovalDecisionService
     {
         public ApprovalDecisionService(BifrostQL.Core.Model.IDbModel model, BifrostQL.Core.Model.IDbConnFactory connections, BifrostQL.Core.Resolvers.IMutationIntentExecutor mutations, BifrostQL.Core.Auth.PolicyEvaluator? policy = null, string? endpoint = null) { }
+        public BifrostQL.Core.Resolvers.IQueryIntentExecutor? Reader { get; init; }
         public System.Threading.Tasks.Task ApproveAsync(long pendingChangeId, System.Collections.Generic.IDictionary<string, object?> approverContext, System.Threading.CancellationToken cancellationToken = default) { }
         public System.Threading.Tasks.Task ExpireAsync(long pendingChangeId, string reason, System.Threading.CancellationToken cancellationToken = default) { }
         public System.Threading.Tasks.Task RejectAsync(long pendingChangeId, string reason, System.Collections.Generic.IDictionary<string, object?> approverContext, System.Threading.CancellationToken cancellationToken = default) { }
@@ -2482,13 +2484,14 @@ namespace BifrostQL.Core.Modules.Cdc
         public string ServerToken { get; }
         public static BifrostQL.Core.Modules.Cdc.PostmarkSinkSettings? FromConfiguration(Microsoft.Extensions.Configuration.IConfiguration configuration) { }
     }
-    public sealed class WebhookEventSink : BifrostQL.Core.Modules.Cdc.IEventSink
+    public sealed class WebhookEventSink : BifrostQL.Core.Modules.Cdc.IEventSink, BifrostQL.Core.Modules.Cdc.IOutcomeEventSink
     {
         public const string EndpointConfigKey = "Cdc:WebhookUrl";
         public const string IdempotencyHeader = "Idempotency-Key";
         public const string SignatureHeader = "X-Bifrost-Signature";
         public WebhookEventSink(System.Net.Http.HttpClient http, System.Uri endpoint, System.Func<System.Threading.CancellationToken, System.Threading.Tasks.ValueTask<System.Collections.Generic.IReadOnlyList<string>>> activeSecrets, Microsoft.Extensions.Logging.ILogger? logger = null) { }
         public System.Threading.Tasks.ValueTask<BifrostQL.Core.Modules.Cdc.EventDeliveryResult> DeliverAsync(System.Text.Json.Nodes.JsonObject envelope, string idempotencyKey, System.Threading.CancellationToken cancellationToken) { }
+        public System.Threading.Tasks.ValueTask<BifrostQL.Core.Modules.Cdc.EventDelivery> DeliverAsync(System.Text.Json.Nodes.JsonObject envelope, string idempotencyKey, BifrostQL.Core.Modules.Cdc.EventDeliveryContext context, System.Threading.CancellationToken cancellationToken) { }
         public static System.Collections.Generic.IReadOnlyList<string> ParseSecrets(string? raw) { }
     }
 }
@@ -3312,6 +3315,13 @@ namespace BifrostQL.Core.Modules.OperationId
 }
 namespace BifrostQL.Core.Modules.Retention
 {
+    public sealed class CascadeErasureHook : BifrostQL.Core.Modules.IBeforeCommitMutationHook, BifrostQL.Core.Modules.IInTransactionMutationHook
+    {
+        public CascadeErasureHook(BifrostQL.Core.Modules.History.HistoryMutationHook history) { }
+        public System.Threading.Tasks.ValueTask AfterWriteInTransactionAsync(BifrostQL.Core.Modules.MutationObserverContext context) { }
+        public bool AppliesTo(BifrostQL.Core.Model.IDbTable table) { }
+        public System.Threading.Tasks.ValueTask<System.Collections.Generic.IReadOnlyList<string>> BeforeCommitAsync(BifrostQL.Core.Modules.MutationObserverContext context) { }
+    }
     public readonly struct RetentionCandidate : System.IEquatable<BifrostQL.Core.Modules.Retention.RetentionCandidate>
     {
         public RetentionCandidate(string Table, BifrostQL.Core.Modules.Retention.RetentionMode Mode, object? Tenant, System.Collections.Generic.IReadOnlyList<object?> PrimaryKey) { }
@@ -3479,12 +3489,15 @@ namespace BifrostQL.Core.Observers
         Mcp = 6,
         S3 = 7,
         Other = 8,
+        Ldap = 9,
+        Binary = 10,
     }
     public sealed class EngineConnectionReading : System.IEquatable<BifrostQL.Core.Observers.EngineConnectionReading>
     {
         public EngineConnectionReading(BifrostQL.Core.Observers.EngineAdapter Adapter, long Active) { }
         public long Active { get; init; }
         public BifrostQL.Core.Observers.EngineAdapter Adapter { get; init; }
+        public bool Reported { get; init; }
     }
     public sealed class EngineHistogramBucket : System.IEquatable<BifrostQL.Core.Observers.EngineHistogramBucket>
     {
@@ -3510,12 +3523,8 @@ namespace BifrostQL.Core.Observers
         public void RecordRequest(BifrostQL.Core.Observers.EngineOperation operation, BifrostQL.Core.Observers.EngineRequestOutcome outcome) { }
         public void RecordSqlDuration(BifrostQL.Core.Observers.EngineOperation operation, double seconds) { }
         public void RecordTransformerDuration(BifrostQL.Core.Observers.EngineOperation operation, double seconds) { }
+        public void ReportsConnections(BifrostQL.Core.Observers.EngineAdapter adapter) { }
         public BifrostQL.Core.Observers.EngineMetricsSnapshot Snapshot() { }
-    }
-    public sealed class EngineMetricsMutationObserver : BifrostQL.Core.Modules.IMutationObserver
-    {
-        public EngineMetricsMutationObserver(BifrostQL.Core.Observers.EngineMetrics metrics) { }
-        public System.Threading.Tasks.ValueTask OnMutationAsync(BifrostQL.Core.Modules.MutationObserverContext context) { }
     }
     public sealed class EngineMetricsQueryObserver : BifrostQL.Core.Modules.IQueryObserver
     {
@@ -5044,6 +5053,7 @@ namespace BifrostQL.Core.Resolvers
     public static class RawSqlExecutor
     {
         public static System.Threading.Tasks.Task<BifrostQL.Core.Resolvers.RawSqlResult> ExecuteAsync(BifrostQL.Core.Model.IDbConnFactory connFactory, string sql, System.Collections.Generic.IReadOnlyDictionary<string, object?>? parameters, int timeoutSeconds, int maxRows, System.Threading.CancellationToken ct = default, Microsoft.Extensions.Logging.ILogger? logger = null) { }
+        public static System.Threading.Tasks.Task<BifrostQL.Core.Resolvers.RawSqlResult> ExecuteOnConnectionAsync(System.Data.Common.DbConnection connection, BifrostQL.Core.QueryModel.ISqlDialect dialect, string sql, System.Collections.Generic.IReadOnlyDictionary<string, object?>? parameters, int timeoutSeconds, int maxRows, bool cancelAtCap, System.Threading.CancellationToken ct) { }
         public static System.Threading.Tasks.Task<BifrostQL.Core.Resolvers.RawSqlResult> ExecuteReadOnlyAsync(BifrostQL.Core.Model.IDbConnFactory connFactory, string sql, System.Collections.Generic.IReadOnlyDictionary<string, object?>? parameters, int timeoutSeconds, int maxRows, System.Threading.CancellationToken ct, Microsoft.Extensions.Logging.ILogger? logger = null) { }
     }
     public enum RawSqlLexicon

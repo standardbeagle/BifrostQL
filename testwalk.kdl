@@ -91,6 +91,20 @@ tier "ui-hook-models" {
   reports "junit"
 }
 
+// The limits on failed sign-ins, driven through the code of the LDAP, Redis and pgwire doors.
+tier "ldap-bind-limit-model" {
+  named-only
+  run "bash" "tests/statewalk/ldap-bind-limit.sh"
+  reports "none"
+}
+
+// What one failing event in the CDC outbox holds up, driven through the dispatcher's loop.
+tier "outbox-backoff-model" {
+  named-only
+  run "bash" "tests/statewalk/outbox-backoff.sh"
+  reports "none"
+}
+
 // A soft-deleting table's row, live, deleted and purged, driven through BifrostQL's GraphQL on SQLite.
 tier "soft-delete-model" {
   named-only

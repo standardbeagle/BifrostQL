@@ -189,12 +189,10 @@ namespace BifrostQL.Core.Modules.History
             {
                 var erasedKey = ResolveKeyData(context.Table, context.Data, context.Result, MutationType.Delete);
                 var erasureScopeColumn = HistoryConfig.ResolveTenantScopeColumn(context.Table);
-                await ResolveWriter(context.Model, context.Table).EraseAsync(new HistoryRecord(
-                    context.Table, RecordedKey(context.Model!.TypeMapper, context.Table, erasedKey), MutationType.Delete,
-                    AuditMutationTransformer.ResolveActor(context.Model, context.UserContext),
-                    DateTime.UtcNow, Before: null, After: null, Array.Empty<string>(),
-                    erasureScopeColumn,
-                    erasureScopeColumn is null ? null : ResolveErasureScopeValue(context)), context);
+                await ResolveWriter(context.Model, context.Table).EraseAsync(
+                    ErasureOf(context, context.Table, erasedKey, erasureScopeColumn,
+                        erasureScopeColumn is null ? null : ResolveErasureScopeValue(context)),
+                    context);
                 return;
             }
 
@@ -431,7 +429,7 @@ namespace BifrostQL.Core.Modules.History
             MutationType operation, Dictionary<string, object?> keyData,
             IReadOnlyDictionary<string, object?>? before, IReadOnlyDictionary<string, object?>? after)
         {
-            var trackedColumns = TrackedColumns(table, config);
+            var trackedColumns = RecordedColumns(table, config);
             var changedColumns = ChangedColumns(operation, trackedColumns, before, after);
 
             // An update that moved no TRACKED column is not a change this table records — the
@@ -444,9 +442,8 @@ namespace BifrostQL.Core.Modules.History
             // delete — copied even when history-columns narrows the tenant column out of
             // the recorded images.
             var scopeColumn = HistoryConfig.ResolveTenantScopeColumn(table);
-            var scopeValue = scopeColumn is null
-                ? null
-                : Lookup((operation == MutationType.Delete ? before : after)!, scopeColumn);
+            var scopeRow = (operation == MutationType.Delete ? before : after)!;
+            var scopeValue = scopeColumn is null ? null : Lookup(scopeRow, scopeColumn);
 
             return new HistoryRecord(
                 table,
@@ -458,8 +455,45 @@ namespace BifrostQL.Core.Modules.History
                 after is null ? null : Project(after, trackedColumns),
                 changedColumns,
                 scopeColumn,
-                scopeValue);
+                scopeValue)
+            {
+                AutoFilterValues = HistoryAutoFilterScope.For(model, table).ValuesOf(scopeRow),
+            };
         }
+
+        /// <summary>
+        /// Erases rows of <paramref name="table"/> that went with the row <paramref name="context"/> deleted, each
+        /// given by its key and tenant column as stored. The built-in writer takes them together, a host's own one by one.
+        /// </summary>
+        internal async ValueTask EraseRowsAsync(
+            MutationObserverContext context, IDbTable table, IReadOnlyList<IReadOnlyDictionary<string, object?>> rows)
+        {
+            var scopeColumn = HistoryConfig.ResolveTenantScopeColumn(table);
+            var erasures = rows.Select(row => ErasureOf(
+                context, table, table.KeyColumns.ToDictionary(key => key.ColumnName, key => row[key.ColumnName], StringComparer.OrdinalIgnoreCase),
+                scopeColumn, scopeColumn is null ? null : row[scopeColumn])).ToList();
+            var writer = ResolveWriter(context.Model!, table);
+            if (writer is HistoryTableWriter)
+            {
+                await HistoryTableWriter.EraseRowsAsync(erasures, context);
+                return;
+            }
+            foreach (var erasure in erasures)
+                await writer.EraseAsync(erasure, context with
+                {
+                    Table = table,
+                    Data = erasure.Key.ToDictionary(StringComparer.OrdinalIgnoreCase),
+                    Result = 1,
+                    AffectedRows = 1,
+                    MutationState = MutationObserverContext.NewMutationState(),
+                });
+        }
+
+        private static HistoryRecord ErasureOf(
+            MutationObserverContext context, IDbTable table, Dictionary<string, object?> key, string? scopeColumn, object? scopeValue)
+            => new(table, RecordedKey(context.Model!.TypeMapper, table, key), MutationType.Delete,
+                AuditMutationTransformer.ResolveActor(context.Model, context.UserContext),
+                DateTime.UtcNow, Before: null, After: null, Array.Empty<string>(), scopeColumn, scopeValue);
 
         // The tenant scope value for an erasure tombstone: the purge synthesizes a per-tenant
         // system context carrying the tenant claim under the model's resolved tenant-context
@@ -513,10 +547,20 @@ namespace BifrostQL.Core.Modules.History
                 ? table.Columns.Select(c => c.ColumnName).ToList()
                 : config.TrackedColumns;
 
+        // The tracked columns a record names: a blind-index column is derived from its encrypted
+        // source and served to no caller, so no image or changed-column list holds it.
+        private static IReadOnlyList<string> RecordedColumns(IDbTable table, HistoryConfig config)
+        {
+            var tracked = TrackedColumns(table, config);
+            var blindIndexes = BlindIndexColumns.TargetsOf(table);
+            return blindIndexes.Count == 0 ? tracked : tracked.Where(c => !blindIndexes.Contains(c)).ToList();
+        }
+
         // Read the tracked columns plus the key — so the images carry the row's identity
         // even when history-columns narrows away the key column — plus the tenant scope
-        // column, so the trail row can materialize the row's tenant value even when
-        // history-columns narrows the tenant column out of the images.
+        // and auto-filter columns, so the trail row can materialize the row's scope values
+        // even when history-columns narrows those columns out of the images. Blind-index
+        // columns stay: a deferred undo restores the whole row from the captured image.
         private static IReadOnlyCollection<string> ReadColumns(IDbTable table, HistoryConfig config)
         {
             var columns = new List<string>(TrackedColumns(table, config));
@@ -530,6 +574,7 @@ namespace BifrostQL.Core.Modules.History
             var scopeColumn = HistoryConfig.ResolveTenantScopeColumn(table);
             if (scopeColumn is not null && seen.Add(scopeColumn))
                 columns.Add(scopeColumn);
+            columns.AddRange(HistoryAutoFilterScope.SourceColumns(table).Where(seen.Add));
 
             return columns;
         }

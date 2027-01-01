@@ -1,19 +1,24 @@
+using System.Collections.Concurrent;
+using System.Runtime.CompilerServices;
+using System.Text;
+using BifrostQL.Core.Auth;
 using BifrostQL.Core.Model;
 using BifrostQL.Core.Resolvers;
+using Google.Protobuf.Reflection;
 
 namespace BifrostQL.Server.Grpc
 {
     /// <summary>
-    /// Resolves — once — the schema artifacts the runtime gRPC front door dispatches against, and
-    /// serves per-identity reflection projections. Both the dynamic dispatch method set and the
-    /// identity-filtered reflection service must agree on every field number; this provider is the
-    /// single place the shared full field-number manifest is reconciled, so they cannot drift.
+    /// Resolves — once — the contract the runtime gRPC front door dispatches against, and answers
+    /// what of it one caller may use now. The data RPCs and server reflection both take the
+    /// caller's model and tables from here, so what reflection describes is what the calls serve.
     ///
     /// <para><b>Full contract vs. reflection projection.</b> <see cref="EnsureBuiltAsync"/> reconciles the
     /// configured manifest against the WHOLE model (<see cref="GrpcSchemaVisibility.ProjectAll"/>) to
-    /// pin every column's number and to enumerate the Get/List/Stream routes. Because the manifest is
-    /// full, a later per-identity reflection projection (<see cref="Generate"/>, which filters via the
-    /// authoritative read policy) keeps the identical numbers for every column it still shows. This is
+    /// pin every column's number and to enumerate the Get/List/Stream routes. The contract stays fixed
+    /// until a restart; the rules it is used under do not. <see cref="DescribeAsync"/> answers the part
+    /// of it the caller's live model (<see cref="GetModelAsync"/>) still serves, under the same
+    /// numbers, so a table or column a reload adds is described after a restart. The build is
     /// also the fail-fast descriptor gate: a PK-less table throws <see cref="GrpcSchemaException"/>
     /// here at startup, aborting host start.</para>
     /// </summary>
@@ -21,6 +26,8 @@ namespace BifrostQL.Server.Grpc
     {
         private readonly IQueryIntentExecutor _executor;
         private readonly GrpcWireOptions _options;
+        // The answers reflection has given, per caller model: a reload replaces the model and drops them.
+        private readonly ConditionalWeakTable<IDbModel, ConcurrentDictionary<string, FileDescriptorSet>> _described = new();
         private Task<Built>? _build;
         private volatile Built? _built;
 
@@ -29,6 +36,12 @@ namespace BifrostQL.Server.Grpc
             _executor = executor ?? throw new ArgumentNullException(nameof(executor));
             _options = options ?? throw new ArgumentNullException(nameof(options));
         }
+
+        /// <summary>
+        /// How many different answers are kept for one model. Callers of one model differ by what
+        /// their roles let them see, so there are few; one more than this starts the collection over.
+        /// </summary>
+        internal const int MaxDescribedPerModel = 8;
 
         private sealed record Built(IDbModel Model, GrpcFieldNumberManifest FullManifest, GrpcContract FullContract);
 
@@ -69,7 +82,7 @@ namespace BifrostQL.Server.Grpc
 
         private async Task<Built> BuildAsync()
         {
-            var model = await _executor.GetModelAsync(_options.Endpoint);
+            var model = await GetModelAsync(userContext: null);
             var fullVisible = GrpcSchemaVisibility.ProjectAll(model);
             var fullManifest = _options.Manifest.Reconcile(fullVisible);
             // Include the write RPCs (for allow-listed tables) in the full dispatch contract only
@@ -98,17 +111,94 @@ namespace BifrostQL.Server.Grpc
         public string ServiceFullName => $"{GrpcSchemaGenerator.Package}.{GrpcSchemaGenerator.ServiceName}";
 
         /// <summary>
-        /// The schema artifacts VISIBLE to <paramref name="userContext"/> — filtered by the same read
-        /// policy the query path enforces, numbered from the shared full manifest. This is what
-        /// reflection serves, so a denied table/column is absent from what a caller can discover
-        /// (invariant 4) while its field numbers stay stable for callers who can see it.
+        /// The model a caller's requests run on now: the endpoint's live model under the caller's
+        /// profile, or the endpoint's own model for a null <paramref name="userContext"/>.
         /// </summary>
-        public GrpcSchemaArtifacts Generate(IDictionary<string, object?> userContext)
+        public Task<IDbModel> GetModelAsync(IDictionary<string, object?>? userContext)
+            => userContext is null
+                ? _executor.GetModelAsync(_options.Endpoint)
+                : _executor.GetModelAsync(_options.Endpoint, userContext);
+
+        /// <summary>
+        /// What the caller may read of a <paramref name="mapped"/> table in
+        /// <paramref name="callerModel"/>, or null when that model does not have it or the caller
+        /// may not read it.
+        /// </summary>
+        public static VisibleTable? FindReadable(
+            IDbModel callerModel, IDbTable mapped, IDictionary<string, object?> userContext)
+            => callerModel.TryGetTableFromDbName(mapped.TableSchema, mapped.DbName, out var live)
+                ? SchemaReadVisibility.ProjectTable(live, userContext)
+                : null;
+
+        /// <summary>
+        /// Whether a <paramref name="mapped"/> table takes writes from the caller now: both the
+        /// endpoint's own live model and the caller's model opt it in. A profile can therefore
+        /// close the write RPCs for its callers and never open them.
+        /// </summary>
+        public static bool IsWritable(IDbModel endpointModel, IDbModel callerModel, IDbTable mapped)
+            => OptsIn(endpointModel, mapped) && OptsIn(callerModel, mapped);
+
+        private static bool OptsIn(IDbModel model, IDbTable mapped)
+            => model.TryGetTableFromDbName(mapped.TableSchema, mapped.DbName, out var live)
+                && GrpcSchemaGenerator.GrpcWriteEnabled(live);
+
+        /// <summary>
+        /// The part of the mapped contract the caller may use now. This is what reflection serves,
+        /// so a table or column the caller's model withholds is absent from what they can discover
+        /// (invariant 4), and every field described has the number and type the data RPCs use.
+        /// <para>What the caller may use is worked out on every call; only the descriptors built from it
+        /// are kept, under a key that holds all of it. The returned set is shared: do not change it.</para>
+        /// </summary>
+        public async Task<FileDescriptorSet> DescribeAsync(IDictionary<string, object?> userContext)
         {
             var built = RequireBuilt();
-            // Reflection mirrors dispatch: the mutation RPCs appear in a caller's reflected surface
-            // only when writes are globally enabled and the table is allow-listed (and visible).
-            return GrpcSchemaGenerator.Generate(built.Model, built.FullManifest, userContext, _options.EnableWrites);
+            var callerModel = await GetModelAsync(userContext);
+            var endpointModel = await GetModelAsync(userContext: null);
+
+            var visible = new List<VisibleTable>();
+            var addressable = new HashSet<IDbTable>();
+            var writable = new HashSet<IDbTable>();
+            // One character per mapped table and, for a visible one, one per column, in the mapped
+            // order, which is fixed until a restart.
+            var key = new StringBuilder();
+            foreach (var mapped in built.Model.Tables)
+            {
+                if (FindReadable(callerModel, mapped, userContext) is not { } readable)
+                {
+                    key.Append('-');
+                    continue;
+                }
+                // By database name alone: a column's GraphQL name can be another column's database name.
+                var readableNames = readable.Columns.Select(c => c.DbName).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                if (KeyNames(mapped).SetEquals(KeyNames(readable.Table)))
+                    addressable.Add(mapped);
+                if (_options.EnableWrites && GrpcSchemaGenerator.GrpcWriteEnabled(mapped)
+                    && IsWritable(endpointModel, callerModel, mapped))
+                    writable.Add(mapped);
+                key.Append((addressable.Contains(mapped), writable.Contains(mapped)) switch
+                {
+                    (false, false) => 'r', (true, false) => 'k', (false, true) => 'w', (true, true) => 'b',
+                });
+                foreach (var column in mapped.Columns)
+                    key.Append(readableNames.Contains(column.DbName) ? '1' : '0');
+                visible.Add(new VisibleTable(mapped, mapped.Columns.Where(c => readableNames.Contains(c.DbName)).ToList())
+                {
+                    TypeMapper = built.Model.TypeMapper,
+                });
+            }
+
+            var described = _described.GetOrCreateValue(callerModel);
+            var view = key.ToString();
+            if (described.TryGetValue(view, out var known))
+                return known;
+            var set = GrpcDescriptorSetWriter.Build(GrpcSchemaGenerator.BuildContract(
+                visible, built.FullManifest, writable.Contains, addressable.Contains));
+            if (described.Count >= MaxDescribedPerModel)
+                described.Clear();
+            return described.GetOrAdd(view, set);
         }
+
+        private static HashSet<string> KeyNames(IDbTable table)
+            => table.Columns.Where(c => c.IsPrimaryKey).Select(c => c.DbName).ToHashSet(StringComparer.OrdinalIgnoreCase);
     }
 }

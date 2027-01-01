@@ -47,6 +47,13 @@ public static class DbaStatementGuard
         "CREATE", "ALTER", "GRANT", "REVOKE", "LOCK", "REPLACE", "UPSERT", "COPY", "SET", "DO",
     };
 
+    // Words that give a statement starting with SELECT or WITH an effect a cancel would undo.
+    private static readonly HashSet<string> EffectWords = new(StringComparer.Ordinal)
+    {
+        "INSERT", "UPDATE", "DELETE", "MERGE", "INTO", "EXEC", "EXECUTE", "CREATE", "ALTER", "DROP", "TRUNCATE",
+        "BEGIN", "COMMIT", "ROLLBACK", "SET",
+    };
+
     /// <summary>The statements in <paramref name="text"/>, trailing <c>;</c> and whitespace stripped.</summary>
     public static IReadOnlyList<string> Split(string text, BifrostDbProvider engine)
     {
@@ -155,11 +162,51 @@ public static class DbaStatementGuard
     /// </summary>
     public static bool IsPlainRead(string statement, BifrostDbProvider engine)
     {
-        var words = Tokenize(statement, engine).Where(t => t.Kind == Kind.Word).Select(t => t.Upper).ToList();
+        var words = Words(statement, engine);
         if (words.Count == 0 || words[0] is not ("SELECT" or "WITH" or "TABLE" or "VALUES"))
             return false;
         return !words.Any(WriteWords.Contains);
     }
+
+    /// <summary>
+    /// True when <paramref name="statement"/> only reads: a SELECT, WITH, TABLE or VALUES with no
+    /// word that writes, runs a procedure or ends a transaction. Such a statement can be cancelled
+    /// partway, and cannot open a transaction. Looser than <see cref="IsPlainRead"/>, which also
+    /// refuses words that are function names (<c>REPLACE</c>) because it guards a promise to the user.
+    /// </summary>
+    public static bool CanCancelPartway(string statement, BifrostDbProvider engine)
+    {
+        var words = Words(statement, engine);
+        return words.FirstOrDefault() is "SELECT" or "WITH" or "TABLE" or "VALUES" && !words.Any(EffectWords.Contains);
+    }
+
+    /// <summary>
+    /// How <paramref name="statement"/> moves the session's transaction: true when it opens one and
+    /// leaves it open, false when it ends one, null when it does neither. A batch that holds both
+    /// (T-SQL needs no <c>;</c> between statements) is null: only the database knows how it ended.
+    /// </summary>
+    public static bool? OpensTransaction(string statement, BifrostDbProvider engine)
+    {
+        var words = Words(statement, engine);
+        if (words.Count == 0) return null;
+        var opens = words[0] == "BEGIN" && (words.Count == 1 || TransactionBeginFollowers.Contains(words[1]))
+            || words[0] == "START" && words.Count > 1 && words[1] == "TRANSACTION";
+        if (opens) return EndsTransaction(words) ? null : true;
+        return words[0] is "COMMIT" or "ROLLBACK" or "END" ? false : null;
+    }
+
+    /// <summary>
+    /// True when a T-SQL batch carries a COMMIT or ROLLBACK of its own. "Explain (run)" promises to
+    /// roll the statement back, and such a batch would end the transaction that does it. Both words
+    /// are reserved in T-SQL; the other engines run a single statement, which cannot hold one.
+    /// </summary>
+    public static bool EndsItsOwnTransaction(string statement, BifrostDbProvider engine)
+        => engine == BifrostDbProvider.SqlServer && EndsTransaction(Words(statement, engine));
+
+    private static bool EndsTransaction(List<string> words) => words.Contains("COMMIT") || words.Contains("ROLLBACK");
+
+    private static List<string> Words(string statement, BifrostDbProvider engine)
+        => Tokenize(statement, engine).Where(t => t.Kind == Kind.Word).Select(t => t.Upper).ToList();
 
     private static bool IsGoSeparator(string source, Token token)
     {

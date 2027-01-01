@@ -13,6 +13,7 @@ import {
   writeSearchToUrl,
   type UrlStateCodec,
 } from '../../utils/url-state';
+import { canAccessUrl } from '../../utils/dom-env';
 import { useSearchTerm, type SearchTerm } from './use-table-search';
 import { useTableSearchVia, type SearchViaState } from './use-table-search-via';
 import { useTableSearchLinks } from './use-table-search-links';
@@ -72,7 +73,7 @@ export function useTableSearchFilter({
   const parentKeyPending = searchVia !== undefined && parentKey === undefined;
   // Read once, on mount: the URL seeds the term, then follows it.
   const [seed] = useState(() =>
-    urlSync?.enabled && typeof window !== 'undefined'
+    urlSync?.enabled && canAccessUrl()
       ? (readFromUrl(urlSync.prefix, urlSync.codec).search ?? '')
       : '',
   );

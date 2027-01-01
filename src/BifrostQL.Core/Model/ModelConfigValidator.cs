@@ -187,6 +187,7 @@ namespace BifrostQL.Core.Model
                     ValidateColumnRules(table, column, columnRef, errors);
                     ValidateDescription(columnRef, () => MetadataDescriptions.Of(column), errors);
                 }
+                ValidateBlindIndexesAreSeparate(table, errors);
             }
 
             // A hidden table is withheld from every surface, but the retention purge still sweeps
@@ -893,6 +894,15 @@ namespace BifrostQL.Core.Model
                     $"requires '{MetadataKeys.SoftDelete.HardDeleteRole}': retain hard-deletes soft-deleted rows, and " +
                     "hard delete is refused on a table that names no hard-delete role, so nothing would ever be purged"));
             }
+
+            // An approved delete is replayed as a plain one, which finds no live row to soft-delete.
+            bool requiresApproval;
+            try { requiresApproval = ApprovalConfig.FromTable(table).RequiresApproval; }
+            catch (InvalidOperationException) { return; } // Reported by the approval validation.
+            if (requiresApproval && config.PurgesSoftDeleted)
+                errors.Add(Problem(table, MetadataKeys.Retention.Retain, table.GetMetadataValue(MetadataKeys.Retention.Retain),
+                    $"cannot be combined with '{MetadataKeys.Approval.Marker}': an approved delete is a soft delete, and " +
+                    "the rows retain purges are already soft-deleted, so nothing would ever be purged"));
         }
 
         /// <summary>
@@ -1489,12 +1499,13 @@ namespace BifrostQL.Core.Model
         /// the key-rotation sweep, the chat store): every such write would be refused. A hidden
         /// table cannot opt in (only <see cref="MetadataKeys.OperationId.None"/> is accepted, so
         /// a wildcard rule can be undone on it): no client can address it, so no write to it
-        /// could ever carry an id, and its engine writes bypass the guard.
+        /// could ever carry an id, and its engine writes bypass the guard. An engine table is hidden by
+        /// default, so the mode a wildcard rule gives it is ignored, not refused.
         /// </summary>
         private static void ValidateOperationIdStore(IDbModel model, List<string> errors)
         {
             var optedIn = new List<IDbTable>();
-            foreach (var table in model.HiddenTables)
+            foreach (var table in model.HiddenTables.Where(t => EngineTables.KindOf(model, t) is null))
             {
                 // 'none' is how a hidden table leaves a wildcard rule; any other value opts it in.
                 OperationIdMode hiddenMode;
@@ -1869,6 +1880,16 @@ namespace BifrostQL.Core.Model
                     configs.Add((table, config));
             }
 
+            var requireScope = false;
+            try
+            {
+                requireScope = RequiresHistoryScope(model);
+            }
+            catch (InvalidOperationException ex)
+            {
+                errors.Add($"  :root [{MetadataKeys.History.RequireScope}]: {ex.Message}");
+            }
+
             if (configs.Count == 0)
                 return; // History not in use — a model-level history-table is simply unused.
 
@@ -1994,8 +2015,110 @@ namespace BifrostQL.Core.Model
                         $"'{scopeColumn}' column to '{targetName}', or point this table at its own " +
                         $"'{MetadataKeys.History.Table}' override."));
                 }
+
+                if (requireScope && UnscopedTrail(model, table) is { } unscoped)
+                    errors.Add(Problem(table, MetadataKeys.Security.AutoFilter,
+                        table.GetMetadataValue(MetadataKeys.Security.AutoFilter), unscoped));
             }
         }
+
+        /// <summary>
+        /// Why <paramref name="table"/>'s <c>auto-filter</c> does not scope its trail, or null when
+        /// it does, the history table declares its own row filter, or there is nothing to scope.
+        /// </summary>
+        private static string? UnscopedTrail(IDbModel model, IDbTable table)
+        {
+            IReadOnlyList<string> missing;
+            try { missing = HistoryAutoFilterScope.For(model, table).MissingColumns; }
+            catch (BifrostExecutionError) { return null; } // ValidateAutoFilter reports a value that does not parse.
+            if (missing.Count == 0)
+                return null;
+
+            var historyTable = HistoryConfig.FromTable(table).ResolveTargetName(model);
+            return $"does not scope '{Schema.HistorySurface.HistoryFieldName(table)}': the history table '{historyTable}' " +
+                   $"carries no scope column for {string.Join(", ", missing.Select(c => $"'{c}'"))}. Give it a nullable column of " +
+                   "the same name, type and size for each, and every entry records the row's value there. A name the history contract uses " +
+                   $"({string.Join(", ", MetadataKeys.History.HistoryColumns)}) cannot be one: rename the column, or set " +
+                   $"'{MetadataKeys.Security.AutoFilter}' or '{MetadataKeys.Policy.RowScope}' on the history table itself.";
+        }
+
+        /// <summary>
+        /// The tracked tables whose <c>auto-filter</c> does not scope their trail, for a model
+        /// without <c>history-require-scope</c>, which refuses them instead. Logged at Warning by
+        /// <c>DbModelLoader.BuildModel</c>.
+        /// </summary>
+        internal static IReadOnlyList<string> HistoryScopeAdvisories(IDbModel model)
+            => model.Tables
+                .Select(table => (Table: table, Reason: UnscopedTrail(model, table)))
+                .Where(entry => entry.Reason is not null)
+                .Select(entry => $"{entry.Table.TableSchema}.{entry.Table.DbName} [{MetadataKeys.Security.AutoFilter}] {entry.Reason} " +
+                                 $"':root {{ {MetadataKeys.History.RequireScope}: enabled }}' makes this a load error.")
+                .ToList();
+
+        /// <summary>
+        /// The tracked tables that a host's own <see cref="IFilterTransformer"/> applies to while it
+        /// does not apply to the history table: its predicate is code over the tracked table's rows, so
+        /// the trail cannot repeat it. Keyed by the qualified table name.
+        /// <para>Asked without a caller, as there is none at model load: a transformer that throws
+        /// counts as applying to the tracked table and as not applying to the history table.</para>
+        /// </summary>
+        internal static IReadOnlyDictionary<string, string> HistoryRowFilterAdvisories(
+            IDbModel model, IReadOnlyCollection<IFilterTransformer> transformers)
+        {
+            var hostOwned = transformers.Where(IsHostOwned).ToList();
+            var advisories = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            if (hostOwned.Count == 0)
+                return advisories;
+
+            foreach (var table in model.Tables)
+            {
+                if (Schema.HistorySurface.ResolveReadTarget(model, table) is not { } historyTable)
+                    continue;
+                var unscoped = hostOwned
+                    .Where(t => Applies(t, table, whenItThrows: true) && !Applies(t, historyTable, whenItThrows: false))
+                    .Select(t => $"'{t.GetType().Name}'")
+                    .Distinct()
+                    .ToList();
+                if (unscoped.Count == 0)
+                    continue;
+                advisories[$"{table.TableSchema}.{table.DbName}"] =
+                    $"{table.TableSchema}.{table.DbName} [{MetadataKeys.History.Enabled}] the filter transformer(s) " +
+                    $"{string.Join(", ", unscoped)} apply to this table and not to its history table " +
+                    $"'{historyTable.TableSchema}.{historyTable.DbName}', so they do not scope " +
+                    $"'{Schema.HistorySurface.HistoryFieldName(table)}'. Make each one apply to the history table too, " +
+                    $"turn '{MetadataKeys.History.Enabled}' off on this table, or store its changes with a " +
+                    $"'{MetadataKeys.History.Writer}' plugin.";
+            }
+            return advisories;
+
+            bool Applies(IFilterTransformer transformer, IDbTable table, bool whenItThrows)
+            {
+                try
+                {
+                    return transformer.AppliesTo(table, new QueryTransformContext
+                    {
+                        Model = model,
+                        UserContext = new Dictionary<string, object?>(),
+                        QueryType = QueryModel.QueryType.Standard,
+                        Path = table.GraphQlName,
+                        IsNestedQuery = false,
+                    });
+                }
+                catch (Exception)
+                {
+                    return whenItThrows;
+                }
+            }
+        }
+
+        /// <summary>Whether <paramref name="transformer"/> is the host's own code, not one this library ships.</summary>
+        internal static bool IsHostOwned(IFilterTransformer transformer)
+            => transformer.GetType().Assembly != typeof(IFilterTransformer).Assembly;
+
+        /// <summary>Whether <c>history-require-scope</c> is on. <see cref="Validate"/> reports a value that is not a switch.</summary>
+        internal static bool RequiresHistoryScope(IDbModel model)
+            => MetadataSwitch.ParseStrict(
+                model.GetMetadataValue(MetadataKeys.History.RequireScope), defaultValue: false, MetadataKeys.History.RequireScope);
 
         private static bool HistoryRecords(IDbTable table)
         {
@@ -2601,6 +2724,24 @@ namespace BifrostQL.Core.Model
         }
 
         /// <summary>
+        /// A <c>blind-index</c> column holds the token of one encrypted column. Two sources
+        /// naming the same one would overwrite each other's token on every write.
+        /// </summary>
+        private static void ValidateBlindIndexesAreSeparate(IDbTable table, List<string> errors)
+        {
+            var shared = table.Columns
+                .Where(Modules.Crypto.EncryptOnWriteMutationTransformer.IsEncrypted)
+                .Select(c => (c.ColumnName, Index: c.GetMetadataValue(MetadataKeys.Crypto.BlindIndex)?.Trim()))
+                .Where(c => !string.IsNullOrEmpty(c.Index))
+                .GroupBy(c => c.Index!, StringComparer.OrdinalIgnoreCase)
+                .Where(g => g.Count() > 1);
+            foreach (var group in shared)
+                errors.Add(Problem(table, MetadataKeys.Crypto.BlindIndex, group.Key,
+                    $"columns {string.Join(", ", group.Select(c => $"'{c.ColumnName}'"))} name the same blind-index column; " +
+                    "it holds the token of one encrypted column, so give each its own"));
+        }
+
+        /// <summary>
         /// Fail-fast validation for the Prometheus business-metric contract
         /// (<c>metric-*</c>). A metric is exported over an operational wire, so every
         /// structural assumption the later collection query and exposition endpoint will
@@ -2738,7 +2879,7 @@ namespace BifrostQL.Core.Model
         /// invalid or non-unique DN template, a naming/attribute/credential column that does not
         /// exist, an attribute mapped onto a column whose type is incompatible with the
         /// attribute's LDAP syntax, a group-membership relationship that names no relationship,
-        /// is composite (explicitly unsupported in this slice), or points at a non-mapped table,
+        /// is composite (explicitly unsupported), or points at a non-mapped table,
         /// and — the security crux, enforced in the parser — a credential (password-hash) column
         /// exposed as a returned attribute. Reuses <see cref="LdapMappingConfig.FromTable"/> so
         /// validation cannot drift from the runtime parse.
@@ -2859,7 +3000,7 @@ namespace BifrostQL.Core.Model
 
         // The group-membership relationship must name a real to-many relationship (a multi-link
         // or a many-to-many) whose target table is itself LDAP-mapped, so a member DN can be
-        // constructed. A composite-key relationship is explicitly unsupported in this slice —
+        // constructed. A composite-key relationship is explicitly unsupported —
         // rejected by name rather than silently taking the first key column.
         private static void ValidateLdapMembership(IDbTable table, string relationship, List<string> errors)
         {
@@ -2869,7 +3010,7 @@ namespace BifrostQL.Core.Model
                 {
                     errors.Add(Problem(table, MetadataKeys.Ldap.Member, relationship,
                         "names a composite-key relationship; composite group-membership relationships are not " +
-                        "supported in this slice. Use a single-column relationship."));
+                        "supported. Use a single-column relationship."));
                     return;
                 }
                 RequireMappedMemberTarget(table, relationship, multiLink.ChildTable, errors);
@@ -2887,7 +3028,7 @@ namespace BifrostQL.Core.Model
                 {
                     errors.Add(Problem(table, MetadataKeys.Ldap.Member, relationship,
                         "names a composite-key many-to-many relationship; composite group-membership " +
-                        "relationships are not supported in this slice. Use a single-column relationship."));
+                        "relationships are not supported. Use a single-column relationship."));
                     return;
                 }
                 RequireMappedMemberTarget(table, relationship, m2mLink.TargetTable, errors);
@@ -3237,6 +3378,96 @@ namespace BifrostQL.Core.Model
                         "If the table has a tenant column, correct the name.");
             }
             return advisories;
+        }
+
+        /// <summary>
+        /// The <c>ON DELETE CASCADE</c> keys through which a purge removes rows the model does not know, so their
+        /// change history and undo records, and those of the rows below them, stay. Empty for a model that keeps
+        /// neither. Logged at Warning by <c>DbModelLoader.BuildModel</c>.
+        /// </summary>
+        internal static IReadOnlyList<string> RetentionCascadeAdvisories(IDbModel model)
+        {
+            if (model is not DbModel { UnfollowedCascades: { Count: > 0 } unfollowed })
+                return Array.Empty<string>();
+            var tables = model.Tables.Concat(model.HiddenTables).ToList();
+            if (!tables.Any(Modules.Retention.RetentionCascades.IsTracked))
+                return Array.Empty<string>();
+
+            var reached = tables.Where(Modules.Retention.RetentionCascades.IsErasedFrom)
+                .Select(table => (Purged: table, Tables: Modules.Retention.RetentionCascades.Reached(table))).ToList();
+            var advisories = new List<string>();
+            foreach (var key in unfollowed)
+            {
+                // A child the model does have, with a column it does not, matters only where its rows' values are kept.
+                if (Named(key.ChildTableSchema, key.ChildTableName) is { } child
+                    && !Modules.Retention.RetentionCascades.Reached(child).Any(Modules.Retention.RetentionCascades.IsTracked))
+                    continue;
+                var parent = Named(key.ParentTableSchema, key.ParentTableName);
+                var purged = reached.Where(entry => parent is not null && entry.Tables.Contains(parent))
+                    .Select(entry => $"{entry.Purged.TableSchema}.{entry.Purged.DbName}").ToList();
+                if (purged.Count > 0)
+                    advisories.Add(
+                        $"a retention purge of {string.Join(", ", purged)} also removes rows of " +
+                        $"{key.ChildTableSchema}.{key.ChildTableName}, through the foreign key '{key.ConstraintName}' (ON DELETE CASCADE), " +
+                        "but the model does not have that table or one of the key's columns. The change history and undo records of those " +
+                        "rows, and of rows removed with them, are not erased. If the table is in this database, let the server's login read it.");
+            }
+            return advisories;
+
+            IDbTable? Named(string schema, string name) => tables.FirstOrDefault(table =>
+                string.Equals(table.TableSchema, schema, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(table.DbName, name, StringComparison.OrdinalIgnoreCase));
+        }
+
+        /// <summary>
+        /// The file columns whose uploads, and the folder columns whose listings, cannot work: no bucket is
+        /// configured for them, or their bucket's provider is not registered. An advisory and not an error:
+        /// the rest of such a model works, hosts run with it, and a host may give a
+        /// <see cref="FileStorageService"/> of its own a bucket or a provider the model does not know.
+        /// Logged at Warning by <c>DbModelLoader.BuildModel</c>.
+        /// </summary>
+        internal static IReadOnlyList<string> FileStorageAdvisories(IDbModel model)
+        {
+            var advisories = new List<string>();
+            var storage = new FileStorageService();
+            foreach (var table in model.Tables)
+            {
+                foreach (var column in table.Columns.Where(FileStorageService.IsFileColumn))
+                {
+                    var bucket = storage.GetBucketConfig(table, column, model);
+                    Check(table, column.ColumnName, bucket?.BucketName, bucket?.ProviderType, "file column", "uploads to it fail");
+                }
+                foreach (var folder in FileFolderComputedColumnCollector.FromTable(table))
+                {
+                    var provider = folder.ExpressionOrProvider switch
+                    {
+                        FileFolderComputedColumnCollector.LocalProviderName => "local",
+                        FileFolderComputedColumnCollector.S3ProviderName => "s3",
+                        _ => null, // A provider of the host's own, which finds its store itself.
+                    };
+                    if (provider is null)
+                        continue;
+                    string bucket;
+                    try { bucket = FileFolderComputedColumnProviderBase.BucketFor(table, model, folder.Options).BucketName; }
+                    catch (InvalidOperationException) { continue; } // An option that does not parse is the read's own error.
+                    Check(table, folder.Name, bucket, provider, "folder column", "reading it fails");
+                }
+            }
+            return advisories;
+
+            void Check(IDbTable table, string column, string? bucket, string? provider, string kind, string effect)
+            {
+                var name = $"{table.TableSchema}.{table.DbName}.{column}";
+                if (string.IsNullOrWhiteSpace(bucket))
+                    advisories.Add(
+                        $"{name} is a {kind}, but no '{MetadataKeys.Storage.Config}' names a bucket for it, its table or ':root', " +
+                        $"so {effect}. Add one, e.g. ':root {{ {MetadataKeys.Storage.Config}: `bucket:<name>;provider:local` }}'.");
+                else if (!StorageProviderRegistry.IsAvailable(provider!))
+                    advisories.Add(
+                        $"{name} is a {kind} kept by the storage provider '{provider}', which is not registered, so {effect}. " +
+                        "Correct the name, or register the provider before the host is built " +
+                        "(for 's3': AwsStorageRegistration.Register() of BifrostQL.Aws).");
+            }
         }
 
         private static string Problem(IDbTable table, string metadataKey, string? value, string reason)

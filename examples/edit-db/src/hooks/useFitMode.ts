@@ -30,6 +30,7 @@ export interface UseFitModeResult {
 export function useFitMode(
     scrollRef: RefObject<HTMLDivElement | null>,
     onPageSizeChange: (pageSize: number) => void,
+    bodyShown = true,
 ): UseFitModeResult {
     const [fitMode, setFitMode] = useState(true);
     const lastFitSize = useRef(0);
@@ -41,7 +42,9 @@ export function useFitMode(
     }, [scrollRef]);
 
     useEffect(() => {
-        if (!fitMode) return;
+        // `bodyShown` is false while the grouped summary stands in for the grid: there is no
+        // container to measure, and the one that comes back is a new element.
+        if (!fitMode || !bodyShown) return;
         const el = scrollRef.current;
         if (!el) return;
         const apply = () => {
@@ -63,7 +66,7 @@ export function useFitMode(
             if (debounce) clearTimeout(debounce);
             ro.disconnect();
         };
-    }, [fitMode, computeFitSize, onPageSizeChange, scrollRef]);
+    }, [fitMode, bodyShown, computeFitSize, onPageSizeChange, scrollRef]);
 
     return { fitMode, setFitMode, computeFitSize };
 }

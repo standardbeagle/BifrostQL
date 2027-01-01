@@ -1,3 +1,4 @@
+using System.Text;
 using Google.Protobuf;
 using Google.Protobuf.Reflection;
 using Google.Protobuf.WellKnownTypes;
@@ -18,7 +19,10 @@ namespace BifrostQL.Server.Grpc
         private const string TimestampFile = "google/protobuf/timestamp.proto";
         private const string TimestampType = ".google.protobuf.Timestamp";
 
-        public static byte[] Write(GrpcContract contract)
+        public static byte[] Write(GrpcContract contract) => Build(contract).ToByteArray();
+
+        /// <summary>The descriptor set <see cref="Write"/> serializes.</summary>
+        internal static FileDescriptorSet Build(GrpcContract contract)
         {
             if (contract is null) throw new ArgumentNullException(nameof(contract));
 
@@ -54,7 +58,53 @@ namespace BifrostQL.Server.Grpc
                 set.File.Add(Timestamp.Descriptor.File.ToProto());
             set.File.Add(file);
 
-            return set.ToByteArray();
+            foreach (var message in set.File.SelectMany(f => f.MessageType))
+                FillJsonNames(message);
+
+            return set;
+        }
+
+        /// <summary>
+        /// Writes each field's <c>json_name</c>, as protoc does for every descriptor it emits: a
+        /// descriptor-driven client (grpcurl) prints and reads proto3 JSON by that name, and one that
+        /// finds none falls back to the field name. Numbers, names and types are untouched.
+        ///
+        /// <para>Two fields whose JSON names would be the same (<c>customer_id</c> and
+        /// <c>customerId</c>) keep their field names: a JSON object cannot hold both under one key.</para>
+        /// </summary>
+        private static void FillJsonNames(DescriptorProto message)
+        {
+            foreach (var sameName in message.Field.GroupBy(f => ToJsonName(f.Name), StringComparer.Ordinal))
+            {
+                var collides = sameName.Count() > 1;
+                foreach (var field in sameName)
+                    field.JsonName = collides ? field.Name : sameName.Key;
+            }
+
+            foreach (var nested in message.NestedType)
+                FillJsonNames(nested);
+        }
+
+        /// <summary>
+        /// protobuf's own rule (<c>ToJsonName</c> in descriptor.cc): drop each underscore and
+        /// upper-case the ASCII letter after it. Every other character stays as it is, a capital
+        /// first letter included.
+        /// </summary>
+        private static string ToJsonName(string fieldName)
+        {
+            var json = new StringBuilder(fieldName.Length);
+            var upperNext = false;
+            foreach (var c in fieldName)
+            {
+                if (c == '_')
+                {
+                    upperNext = true;
+                    continue;
+                }
+                json.Append(upperNext && char.IsAsciiLetterLower(c) ? (char)(c - 'a' + 'A') : c);
+                upperNext = false;
+            }
+            return json.ToString();
         }
 
         private static DescriptorProto ToDescriptor(GrpcMessage message, string package)

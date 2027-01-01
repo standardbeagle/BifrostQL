@@ -3,6 +3,7 @@ using System.Net.Security;
 using System.Security.Cryptography;
 using System.Security.Authentication;
 using System.Text;
+using BifrostQL.Server.Logging;
 using Microsoft.AspNetCore.Connections;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
@@ -37,6 +38,7 @@ namespace BifrostQL.Server.Pgwire
         private readonly PgCancellationRegistry _cancelRegistry;
         private readonly PgwireSessionHost _sessions;
         private readonly PgAuthRateLimiter _authRateLimiter;
+        private readonly byte[] _decoySaltKey;
         private readonly ILogger<PgConnectionHandler> _logger;
         private readonly Func<Stream, CancellationToken, Task<Stream>> _tlsUpgrade;
         private readonly TimeProvider _timeProvider;
@@ -73,8 +75,14 @@ namespace BifrostQL.Server.Pgwire
             _sessions = sessionHost ?? new PgwireSessionHost(options, connectionLimiter, _timeProvider);
             _authRateLimiter = authRateLimiter
                 ?? new PgAuthRateLimiter(
-                    options.MaxAuthAttemptsPerSource, options.MaxAuthAttemptsPerAccount, options.AuthRateLimitWindow);
+                    options.MaxAuthAttemptsPerSource, options.MaxAuthAttemptsPerAccount,
+                    options.MaxAuthAttemptsPerAccountAcrossSources, options.AuthRateLimitWindow,
+                    () => _timeProvider.GetUtcNow());
+            _decoySaltKey = PgScramVerifier.DecoySaltKey(options.DecoySaltSecret);
         }
+
+        /// <summary>The limits this door holds sign-ins to, for the state model's driver.</summary>
+        internal PgAuthRateLimiter RateLimiter => _authRateLimiter;
 
         public override async Task OnConnectedAsync(ConnectionContext connection)
         {
@@ -162,58 +170,11 @@ namespace BifrostQL.Server.Pgwire
                     return;
                 }
 
-                // Per-source and per-account throttle, checked BEFORE any credential lookup or
-                // hash work. SCRAM and cleartext both verify through PBKDF2(4096), so an
-                // unbounded attempt rate is an unauthenticated CPU-exhaustion vector, and a free
-                // reconnect per guess makes the account axis necessary too. It runs after the
-                // cleartext-needs-TLS refusal, which reads no credential and costs nothing. The
-                // refusal answers with the SAME invalid_password wire shape as a wrong password
-                // (no throttle-state oracle).
-                if (!_authRateLimiter.TryAcquire(string.IsNullOrEmpty(source) ? "unknown" : source, username))
+                var (userContext, refusal) = await SignInAsync(
+                    stream, string.IsNullOrEmpty(source) ? "unknown" : source, username, handshakeToken);
+                if (userContext is null)
                 {
-                    await RejectAsync(stream, PgWireProtocol.SqlStateInvalidPassword,
-                        "password authentication failed.", ct);
-                    return;
-                }
-
-                var login = await _credentials.FindAsync(username, handshakeToken);
-                bool verified;
-                try
-                {
-                    verified = _options.AuthMethod == PgAuthMethod.Cleartext
-                        ? await AuthenticateCleartextAsync(stream, username, login, handshakeToken)
-                        : await AuthenticateScramAsync(stream, username, login, handshakeToken);
-                }
-                catch (PgScramProtocolException ex)
-                {
-                    // Malformed SCRAM from an unauthenticated peer is a protocol violation,
-                    // not a wrong password: answer with a protocol_violation ErrorResponse
-                    // and close cleanly on the (possibly TLS-wrapped) stream. The exception
-                    // also derives from PgProtocolException, so even outside this guard it
-                    // can never escape to Kestrel as unhandled.
-                    await RejectAsync(stream, PgWireProtocol.SqlStateProtocolViolation, ex.Message, ct);
-                    return;
-                }
-                if (!verified || login is null)
-                {
-                    await RejectAsync(stream, PgWireProtocol.SqlStateInvalidPassword,
-                        "password authentication failed.", ct);
-                    return;
-                }
-
-                // ---- Fail-closed identity gate ----
-                // The password proved the caller holds the secret; it does NOT by itself
-                // grant a Bifrost identity. Project the candidate principal through the
-                // shared auth seam — the same one every HTTP/binary gate uses — and refuse
-                // the connection unless it yields a real (non-empty) user context. Any
-                // projection failure (subject-less principal, unmapped OIDC issuer) is a
-                // rejection, never a fall-through to an anonymous session.
-                var _userContext = await AdapterIdentityProjection.TryProjectAsync(
-                    _authFactory, _services, login.Principal, _logger, "pgwire", ct);
-                if (_userContext is null)
-                {
-                    await RejectAsync(stream, PgWireProtocol.SqlStateInvalidAuthorization,
-                        "authenticated login does not map to an authorized identity.", ct);
+                    await RejectAsync(stream, refusal.SqlState, refusal.Message, ct);
                     return;
                 }
 
@@ -240,10 +201,10 @@ namespace BifrostQL.Server.Pgwire
                 // The session is authenticated and ReadyForQuery has been sent. The loop drives
                 // both the simple query ('Q') path and the extended query protocol
                 // (Parse/Bind/Describe/Execute/Sync/Close). Reads run through
-                // IQueryIntentExecutor under _userContext (the transformer pipeline is
+                // IQueryIntentExecutor under userContext (the transformer pipeline is
                 // unskippable); query errors surface as non-fatal ErrorResponses that leave the
                 // autocommit session usable. An in-flight query is cancelable via CancelRequest.
-                await RunQueryLoopAsync(stream, _userContext, cancellation, ct, closeRequested);
+                await RunQueryLoopAsync(stream, userContext, cancellation, ct, closeRequested);
             }
             catch (PgProtocolException ex) when (sessionStream is not null)
             {
@@ -400,8 +361,95 @@ namespace BifrostQL.Server.Pgwire
             }
         }
 
+        private static readonly (string SqlState, string Message) PasswordRefusal =
+            (PgWireProtocol.SqlStateInvalidPassword, "password authentication failed.");
+
+        /// <summary>
+        /// One sign-in, held to the limits. Returns the identity of the session, or null and the
+        /// refusal to answer.
+        ///
+        /// <para>The limits are checked BEFORE any credential lookup or hash work. SCRAM and cleartext
+        /// both verify through PBKDF2, so an unbounded attempt rate is an unauthenticated CPU-exhaustion
+        /// vector, and a free reconnect per guess makes the account axes necessary too. That refusal has
+        /// the SAME invalid_password wire shape as a wrong password (no throttle-state oracle).</para>
+        /// </summary>
+        private async Task<(IDictionary<string, object?>? UserContext, (string SqlState, string Message) Refusal)> SignInAsync(
+            Stream stream, string source, string username, CancellationToken ct)
+        {
+            if (!_authRateLimiter.TryBegin(source, username, out var attempt))
+                return (null, PasswordRefusal);
+
+            // Without an answer from the store no password is checked, so the attempt does not count.
+            var outcome = PgAuthRateLimiter.Outcome.NotChecked;
+            try
+            {
+                var found = await _credentials.FindAsync(username, ct);
+                outcome = PgAuthRateLimiter.Outcome.Failed;
+                var login = WithDeclaredScramSettings(username, found);
+                var verified = _options.AuthMethod == PgAuthMethod.Cleartext
+                    ? await AuthenticateCleartextAsync(stream, username, login, ct)
+                    : await AuthenticateScramAsync(stream, username, login, ct);
+                if (!verified || login is null)
+                    return (null, PasswordRefusal);
+
+                // ---- Fail-closed identity gate ----
+                // The password proved the caller holds the secret; it does NOT by itself
+                // grant a Bifrost identity. Project the candidate principal through the
+                // shared auth seam — the same one every HTTP/binary gate uses — and refuse
+                // the connection unless it yields a real (non-empty) user context. Any
+                // projection failure (subject-less principal, unmapped OIDC issuer) is a
+                // rejection, never a fall-through to an anonymous session.
+                var userContext = await AdapterIdentityProjection.TryProjectAsync(
+                    _authFactory, _services, login.Principal, _logger, "pgwire", ct);
+                if (userContext is null)
+                    return (null, (PgWireProtocol.SqlStateInvalidAuthorization,
+                        "authenticated login does not map to an authorized identity."));
+
+                outcome = PgAuthRateLimiter.Outcome.SignedIn;
+                return (userContext, default);
+            }
+            catch (PgScramProtocolException ex)
+            {
+                // Malformed SCRAM from an unauthenticated peer is a protocol violation,
+                // not a wrong password: answer with a protocol_violation ErrorResponse
+                // and close cleanly on the (possibly TLS-wrapped) stream. The exception
+                // also derives from PgProtocolException, so even outside this guard it
+                // can never escape to Kestrel as unhandled.
+                return (null, (PgWireProtocol.SqlStateProtocolViolation, ex.Message));
+            }
+            finally
+            {
+                _authRateLimiter.Complete(attempt, outcome);
+            }
+        }
+
+        /// <summary>
+        /// The login, or null when its verifier does not have the declared iteration count and salt
+        /// length. An unknown name is answered with the declared settings, so every login that is
+        /// served must have them too; one that differs is answered like an unknown name, and the
+        /// operator is told in the log.
+        /// </summary>
+        private PgLogin? WithDeclaredScramSettings(string username, PgLogin? login)
+        {
+            if (login is null
+                || (login.Verifier.Iterations == _options.ScramIterations
+                    && login.Verifier.Salt.Length == _options.ScramSaltLength))
+                return login;
+            _logger.LogError(
+                "pgwire: login {Username} is refused: its verifier has {Iterations} iterations and a {SaltLength}-byte salt, " +
+                "but PgWireOptions declares {DeclaredIterations} and {DeclaredSaltLength}. Set ScramIterations and " +
+                "ScramSaltLength to what the credential store uses, or derive this login's verifier again.",
+                LogText.Escape(username), login.Verifier.Iterations, login.Verifier.Salt.Length,
+                _options.ScramIterations, _options.ScramSaltLength);
+            return null;
+        }
+
+        /// <summary>The verifier an unknown name is checked against: the declared settings, and keys nothing matches.</summary>
+        private PgScramVerifier Decoy(string username) =>
+            PgScramVerifier.Decoy(_decoySaltKey, username, _options.ScramIterations, _options.ScramSaltLength);
+
         /// <summary>AuthenticationCleartextPassword challenge; constant-time secret compare.</summary>
-        private static async Task<bool> AuthenticateCleartextAsync(Stream stream, string username, PgLogin? login, CancellationToken ct)
+        private async Task<bool> AuthenticateCleartextAsync(Stream stream, string username, PgLogin? login, CancellationToken ct)
         {
             await PgProtocolIO.WriteMessageAsync(stream, PgWireProtocol.AuthenticationRequest,
                 PgBackend.AuthenticationCleartextPassword(), ct);
@@ -416,7 +464,7 @@ namespace BifrostQL.Server.Pgwire
             // enumeration): both sides run one PBKDF2 with the same iteration count. Run the
             // verify unconditionally BEFORE the null check — short-circuiting on
             // `login is null` would skip the PBKDF2 and leak existence by timing.
-            var verifier = login?.Verifier ?? PgScramVerifier.Decoy(username);
+            var verifier = login?.Verifier ?? Decoy(username);
             var matches = verifier.VerifyPassword(Encoding.UTF8.GetString(supplied));
             return login is not null && matches;
         }
@@ -439,7 +487,7 @@ namespace BifrostQL.Server.Pgwire
             // identical, with a salt derived from the username so it is stable across
             // connections) so it fails at the proof step like a wrong password, not with an
             // earlier, distinguishable error or a salt that changes per connection.
-            var scram = ScramSha256Server.Create(login?.Verifier ?? PgScramVerifier.Decoy(username));
+            var scram = ScramSha256Server.Create(login?.Verifier ?? Decoy(username));
             try
             {
                 var serverFirst = scram.HandleClientFirst(clientFirst);

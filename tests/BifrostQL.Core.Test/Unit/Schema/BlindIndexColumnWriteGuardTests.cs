@@ -111,9 +111,9 @@ public class BlindIndexColumnWriteGuardTests
         // An approved replay re-applies the post-transformer payload verbatim —
         // ciphertext plus the ORIGINAL token — so the guard must not veto it.
         var table = SecretsModel().Tables.Single(t => t.GraphQlName == "secrets");
-        var userContext = new Dictionary<string, object?>();
-        ApprovalInterceptMutationHook.MarkApprovedReplay(userContext, 1, "approver");
-        var (transformer, ctx) = BuildTransformer(userContext);
+        var (transformer, ctx) = BuildTransformer();
+        foreach (var (key, value) in new ApprovedReplay(1, "approver").ToMutationState())
+            ctx.MutationState[key] = value;
 
         var data = new Dictionary<string, object?>
         {
@@ -124,6 +124,20 @@ public class BlindIndexColumnWriteGuardTests
 
         result.Errors.Should().BeEmpty();
         result.Data["ssn_bidx"].Should().Be("original-token");
+    }
+
+    /// <summary>The replay is one write, so nothing in the user context, which later writes copy, stands for it.</summary>
+    [Fact]
+    public async Task Transformer_RejectsBlindIndexWrite_WhenOnlyTheUserContextHoldsTheReplay()
+    {
+        var table = SecretsModel().Tables.Single(t => t.GraphQlName == "secrets");
+        var (transformer, ctx) = BuildTransformer(
+            new Dictionary<string, object?>(new ApprovedReplay(1, "approver").ToMutationState()));
+
+        var result = await transformer.TransformAsync(
+            table, MutationType.Update, new Dictionary<string, object?> { ["ssn_bidx"] = "forged-token" }, ctx);
+
+        result.Errors.Should().ContainSingle(e => e.Contains("ssn_bidx"));
     }
 
     [Fact]

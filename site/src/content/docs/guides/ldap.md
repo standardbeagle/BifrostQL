@@ -59,15 +59,18 @@ builder.Services.AddSingleton<ILdapBindObserver, MyBindAuditor>();
 
 ### Authentication limits
 
+The three `MaxBindAttempts…` limits count as described here in versions after NuGet `0.4.1326`; `MaxBindAttemptsPerAccountAcrossSources` is new there.
+
 | Option | Type | Default | Meaning |
 |--------|------|---------|---------|
 | `AllowInsecureSimpleBind` | `bool` | `false` | **Development only.** Admits a credentialed bind on a cleartext connection. Enabling it logs a startup warning; it is never inferred from a missing certificate. |
 | `AnonymousBindEnabled` | `bool` | `false` | Whether an anonymous bind is admitted at all. Off by default; even when on, the session reaches only the RootDSE and the subschema. |
 | `AuthenticationTimeout` | `TimeSpan` | `30 s` | Session deadline fixed at accept. A connection that has not completed a credentialed bind by then is closed, including one stalled writing to a peer that does not read. An anonymous session lives only until this same deadline, and re-binding anonymously never extends it. A failed re-bind on a credentialed session drops it to anonymous and re-arms one window. |
 | `MaxPasswordLength` | `int` | `4096` | A longer presented password is refused **before** the adaptive hasher runs, so an oversized password cannot be used as a hash-DoS. |
-| `MaxBindAttemptsPerSource` | `int` | `100` | Bind attempts admitted per connection source per window. |
-| `MaxBindAttemptsPerAccount` | `int` | `10` | Bind attempts admitted per bind DN per window. |
-| `BindRateLimitWindow` | `TimeSpan` | `1 min` | The fixed window both bind caps are counted over. |
+| `MaxBindAttemptsPerSource` | `int` | `100` | Failed binds admitted from one address per window, over all accounts. |
+| `MaxBindAttemptsPerAccount` | `int` | `10` | Failed binds admitted from one address to one bind DN per window. |
+| `MaxBindAttemptsPerAccountAcrossSources` | `int` | `100` | Failed binds admitted to one bind DN per window, from all addresses together. An address that signed in to the DN in the last 24 hours is not refused by it. |
+| `BindRateLimitWindow` | `TimeSpan` | `1 min` | The fixed window the three limits are counted over. |
 
 ### Search limits
 
@@ -236,7 +239,29 @@ Anonymous binds are off by default. An anonymous bind (empty DN and empty passwo
 
 ### Rate limiting and the bind audit
 
-Two independent caps apply per `BindRateLimitWindow`: per connection source (`MaxBindAttemptsPerSource`, bounding credential spraying across accounts) and per bind DN (`MaxBindAttemptsPerAccount`, bounding brute-force attempts against one account). A tripped cap refuses the attempt **before** any hash work and returns the same `invalidCredentials` wire code as a wrong password.
+This section describes versions after NuGet `0.4.1326`.
+
+Three limits apply per `BindRateLimitWindow`: per address (`MaxBindAttemptsPerSource`), per address and bind DN (`MaxBindAttemptsPerAccount`), and per bind DN over all addresses (`MaxBindAttemptsPerAccountAcrossSources`). A reached limit refuses the bind **before** any hash work and returns the same `invalidCredentials` wire code as a wrong password.
+
+Only failed binds count. A successful bind does not, and neither does one the credential store gave no answer for. A bind still being verified holds its place until it ends; once the address has signed in to the DN, it holds it in the per-address limit only. So `MaxBindAttemptsPerSource` is also the number of binds one address can have in progress at once.
+
+An address that signed in to a DN in the last 24 hours is not refused by the limit over all addresses. The server remembers this in memory: after a restart the address has to sign in once more.
+
+#### A login page in front of the directory
+
+When a web application binds for its visitors, all of them reach the directory from the application's address and share its limits. At the defaults, 100 wrong passwords in a minute, whoever typed them, refuse every visitor until the window ends.
+
+Set `MaxBindAttemptsPerSource` above the number of failed sign-ins the page can have in a busy minute, plus the binds it has in progress at once:
+
+```csharp
+builder.Services.AddBifrostLdap(o =>
+{
+    // ...
+    o.MaxBindAttemptsPerSource = 2000;   // the login page binds for about 10,000 people
+});
+```
+
+The option applies to every address, so each of them may then try that many accounts per window. Keep the listener reachable only from the application and the other clients you know, and limit failed sign-ins per visitor in the application, which sees the visitor's own address. `MaxBindAttemptsPerAccount` can stay as it is: through the page, each account still has its own 10 failures per window.
 
 The optional `ILdapBindObserver` receives every bind attempt as an `LdapBindAuditRecord`:
 
@@ -256,9 +281,10 @@ The `Outcome` classification is finer than the wire code so it can drive server-
 | `Success` | Credentialed simple bind verified and projected to a real identity. |
 | `AnonymousSuccess` | Anonymous bind admitted because `AnonymousBindEnabled` is true. |
 | `InvalidCredentials` | Unknown DN, wrong password, disabled account, subject-less principal, or unmapped issuer. |
-| `RateLimited` | Refused before any hash work because a per-source or per-account rate limit tripped. |
+| `RateLimited` | Refused before any hash work because one of the three limits on failed binds was reached. |
 | `PasswordTooLong` | Refused before any hash work because the presented password exceeded `MaxPasswordLength`. |
 | `AnonymousDisabled` | Anonymous bind refused because `AnonymousBindEnabled` is false. |
+| `StoreUnavailable` | Refused because the credential store gave no answer. No password was checked, so a lockout policy should not count it. |
 
 ## Transport security
 

@@ -255,6 +255,7 @@ namespace BifrostQL.Core.Resolvers
             DbConnection conn, DbTransaction? transaction, ISqlDialect dialect, string insertInto, string? returning,
             Dictionary<string, object?> data, CancellationToken cancellationToken = default, IdentityInsertSyntax? identityInsert = null)
         {
+            using var sqlTime = Observers.EngineWriteMeasurement.TimeSql();
             await using var cmd = conn.CreateCommand();
             cmd.Transaction = transaction;
             AddParameters(cmd, data);
@@ -426,6 +427,7 @@ namespace BifrostQL.Core.Resolvers
             var returning = string.Join(",", keyColumns.Concat(imageColumns).Select(c => ImageColumn(dialect, c)));
             var rowsPerStatement = Math.Max(1, parameterLimit / columns.Count);
 
+            using var sqlTime = Observers.EngineWriteMeasurement.TimeSql();
             var keys = new object?[rows.Count];
             var images = new IReadOnlyDictionary<string, object?>[imageColumns.Count == 0 ? 0 : rows.Count];
             for (var start = 0; start < rows.Count; start += rowsPerStatement)
@@ -469,6 +471,7 @@ namespace BifrostQL.Core.Resolvers
         {
             if (rows.Count == 0)
                 return;
+            using var sqlTime = Observers.EngineWriteMeasurement.TimeSql();
             var columns = rows[0].Keys.ToList();
             var rowsPerStatement = Math.Max(1, parameterLimit / columns.Count);
             for (var start = 0; start < rows.Count; start += rowsPerStatement)
@@ -528,6 +531,9 @@ namespace BifrostQL.Core.Resolvers
                 ? ""
                 : $" ORDER BY {string.Join(",", keyColumns.Select(c => dialect.EscapeIdentifier(c.ColumnName)))}";
             var keysPerStatement = Math.Max(1, (parameterLimit - scopeValues.Count) / keyColumns.Count);
+            // A composite key is one OR term, and SQLite refuses an expression deeper than 1000.
+            if (keyColumns.Count > 1)
+                keysPerStatement = Math.Min(keysPerStatement, 500);
             var loaded = new List<IReadOnlyDictionary<string, object?>>(keys.Count);
             for (var start = 0; start < keys.Count; start += keysPerStatement)
             {
@@ -585,6 +591,7 @@ namespace BifrostQL.Core.Resolvers
         public static async Task ExecuteNonQuery(DbConnection conn, DbTransaction? transaction, string sql,
             Dictionary<string, object?> data, CancellationToken cancellationToken = default)
         {
+            using var sqlTime = Observers.EngineWriteMeasurement.TimeSql();
             await using var cmd = conn.CreateCommand();
             cmd.CommandText = sql;
             cmd.Transaction = transaction;

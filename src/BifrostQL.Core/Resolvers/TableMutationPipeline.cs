@@ -60,8 +60,9 @@ namespace BifrostQL.Core.Resolvers
 
         /// <summary>
         /// Entries an operation hands its write (<c>BifrostOperationContext.InsertAsync</c>'s
-        /// <c>state</c>): copied into the write's <see cref="MutationTransformContext.MutationState"/>
-        /// before the chain runs, so the transformers and both hook phases start from them.
+        /// <c>state</c>), or the <see cref="ApprovedReplay"/> of an approved change: copied into the
+        /// write's <see cref="MutationTransformContext.MutationState"/> before the chain runs, so
+        /// the transformers and both hook phases start from them.
         /// </summary>
         public IReadOnlyDictionary<string, object?>? InitialMutationState { get; init; }
 
@@ -198,10 +199,18 @@ namespace BifrostQL.Core.Resolvers
         /// Shared with the batch resolver and the TreeSync executor so every write
         /// seam raises the same typed access-denied error. The same holds for the
         /// other module-owned stores: the deferred-effects change sets, and the
-        /// approval queue, which only the approval gate and its decisions write.
+        /// approval queue, which only the approval gate and its decisions write, and
+        /// for the <see cref="EngineTables"/>, whose rows are acted on: no rule opens one for writing.
+        /// <paramref name="enginePurge"/> is the retention sweep, which may trim one.
         /// </summary>
-        internal static void GuardNotHistoryTarget(IDbTable table, IDbModel model)
+        internal static void GuardNotHistoryTarget(IDbTable table, IDbModel model, bool enginePurge = false)
         {
+            if (!enginePurge && EngineTables.KindOf(model, table) is { } kind)
+                throw new BifrostExecutionError(
+                    $"Table '{table.TableSchema}.{table.DbName}' is {kind.Name} and is not writable. " +
+                    $"Its rows are written only by {kind.Writers} and the database itself.")
+                { ErrorCode = BifrostExecutionError.AccessDeniedCode };
+
             if (Schema.HistorySurface.IsHistoryTarget(model, table))
                 throw new BifrostExecutionError(
                     $"Table '{table.TableSchema}.{table.DbName}' is a change-history table and is not writable. " +
@@ -355,6 +364,7 @@ namespace BifrostQL.Core.Resolvers
             object? result = null;
             var affectedRows = 0;
             string? pendingApproval = null;
+            var workflowKey = Workflows.WorkflowInsertedKey.In(ctx.UserContext);
             await RunInTransactionAsync(ctx, async (conn, transaction) =>
             {
                 if (ctx.StoredContent is { } content)
@@ -379,7 +389,9 @@ namespace BifrostQL.Core.Resolvers
                     ? MutationCommandExecutor.IdentityInsertFor(dialect, table, tableRef, data.Keys)
                     : null;
                 var insertInto = MutationCommandExecutor.BuildInsertInto(dialect, table, tableRef, data.Keys, identityInsert);
-                var returning = dialect.ReturningIdentityClauseFor(table.KeyColumns.Select(k => k.ColumnName).ToList());
+                var returning = dialect.ReturningIdentityClauseFor(workflowKey is null
+                    ? table.KeyColumns.Select(k => k.ColumnName).ToList()
+                    : Workflows.WorkflowInsertedKey.ReadBack(table));
 
                 var hookContext = HookContext(table, MutationType.Insert, data, ctx, conn, transaction, dialect, mutationState);
                 await MutationNotifier.RunBeforeCommitHooksAsync(ctx.Services, hookContext);
@@ -417,6 +429,7 @@ namespace BifrostQL.Core.Resolvers
             if (affectedRows > 0)
                 await AfterCommitAsync(ctx, () => MutationNotifier.NotifyMutationAsync(
                     ctx.Services, ctx.Model, table, MutationType.Insert, data, result, ctx.UserContext, affectedRows));
+            workflowKey?.Report(dialect, table, data, result, affectedRows);
             return (result, affectedRows);
         }
 
@@ -598,7 +611,7 @@ namespace BifrostQL.Core.Resolvers
         public static async Task<object?> DeleteAsync(
             IDbTable table, Dictionary<string, object?> data, MutationPipelineContext ctx)
         {
-            GuardNotHistoryTarget(table, ctx.Model);
+            GuardNotHistoryTarget(table, ctx.Model, enginePurge: ctx.EnginePredicate);
 
             var dialect = ctx.ConnFactory.Dialect;
 

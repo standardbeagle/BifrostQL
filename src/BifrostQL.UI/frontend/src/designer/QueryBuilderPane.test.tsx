@@ -229,6 +229,46 @@ describe("delete", () => {
   });
 });
 
+describe("removing tables", () => {
+  it("detaches the saved query once the last table is removed, so Save cannot overwrite it", async () => {
+    bridge.getBuilderSchema.mockResolvedValue(schema());
+    const onActiveChange = vi.fn();
+    render(<QueryBuilderPane openRequest={savedQuery()} onActiveChange={onActiveChange} />);
+    await screen.findByText("Orders by customer");
+
+    fireEvent.click(button("Remove Customers"));
+    expect(screen.queryByText("Orders by customer")).not.toBeNull();
+    fireEvent.click(button("Remove Orders"));
+
+    expect(screen.queryByText("Orders by customer")).toBeNull();
+    expect(onActiveChange).toHaveBeenLastCalledWith(null);
+    expect(button("Save").disabled).toBe(true);
+    expect(button(/delete/i).disabled).toBe(true);
+
+    fireEvent.click(button("Add Customers"));
+    fireEvent.click(button("Save"));
+    await screen.findByRole("dialog", { name: "Save query as" });
+    expect(store.put).not.toHaveBeenCalled();
+  });
+
+  it("drops a join offer that names a removed table", async () => {
+    const live = schema();
+    live.columns.push({ table: "dbo.orders", name: "billed_to", graphQlName: "billed_to", type: "int", nullable: true, isPrimaryKey: false });
+    live.relationships = ["customer_id", "billed_to"].map((column) => ({
+      leftTable: "dbo.orders", leftColumns: [column], rightTable: "dbo.customers", rightColumns: ["id"],
+    }));
+    bridge.getBuilderSchema.mockResolvedValue(live);
+    render(<QueryBuilderPane />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Add Customers" }));
+    fireEvent.click(button("Add Orders"));
+    expect(screen.queryByText("Multiple join paths — pick one:")).not.toBeNull();
+    fireEvent.click(button("Remove Orders"));
+
+    expect(screen.queryByText("Multiple join paths — pick one:")).toBeNull();
+  });
+});
+
 describe("degraded mode", () => {
   it("blocks every action that would run or store a drifted design", async () => {
     await openPane(savedQuery(), withoutOrdersTotal());

@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using BifrostQL.Core.Model;
 using Microsoft.Extensions.Configuration;
 
 namespace BifrostQL.Server.Hooks
@@ -191,6 +192,26 @@ namespace BifrostQL.Server.Hooks
             if (!section.Exists())
                 return null;
             return Parse(section);
+        }
+
+        /// <summary>The inbox as a table BifrostQL writes, with the columns <see cref="HookDatabase"/> requires of it.</summary>
+        internal static readonly EngineTable Inbox = new(
+            "the hook inbox", "the hook routes", ["source", "received_at", "delivery_id", "payload", "processed_at", "error"]);
+
+        /// <summary>
+        /// What <c>Hooks:Inbox:Table</c> means to the endpoint <paramref name="endpointPath"/>, or null when it is not
+        /// set. It holds without routes too: rows an earlier configuration stored stay closed.
+        /// </summary>
+        internal static EngineTableReference? InboxReferenceFor(
+            string endpointPath, IConfiguration? configuration, int endpointCount)
+        {
+            var section = configuration?.GetSection(SectionKey);
+            if (section?["Inbox:Table"] is not { Length: > 0 } table)
+                return null;
+            var isOwn = section["Endpoint"] is { Length: > 0 } endpoint
+                ? string.Equals(endpoint, endpointPath, StringComparison.OrdinalIgnoreCase)
+                : endpointCount == 1;
+            return new EngineTableReference(Inbox, table, isOwn);
         }
 
         /// <summary>Parses a <c>Hooks</c> section; see <see cref="FromConfiguration"/>.</summary>

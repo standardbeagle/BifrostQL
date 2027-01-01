@@ -46,9 +46,7 @@ namespace BifrostQL.Server
             services.AddSingleton<IReadOnlyDictionary<string, WorkflowDefinition>>(
                 new Dictionary<string, WorkflowDefinition>(StringComparer.OrdinalIgnoreCase));
             services.AddSingleton<IWorkflowDataExecutor>(sp => sp.GetRequiredService<IBifrostWorkflowExecutor>());
-            services.AddSingleton<IWorkflowRunner>(sp => new WorkflowRunner(
-                sp.GetRequiredService<IReadOnlyDictionary<string, WorkflowDefinition>>(),
-                sp.GetRequiredService<IWorkflowDataExecutor>()));
+            services.AddSingleton<IWorkflowRunner>(sp => new ConfiguredWorkflowRunner(sp));
             services.AddSingleton<WorkflowTriggerHost>();
             services.AddSingleton<WorkflowScheduler>();
             services.AddSingleton<MutationObservers>(sp =>
@@ -73,6 +71,13 @@ namespace BifrostQL.Server
                 sp.GetRequiredService<BifrostQL.Core.Modules.History.HistoryMutationHook>());
             services.AddSingleton<IInTransactionMutationHook>(sp =>
                 sp.GetRequiredService<BifrostQL.Core.Modules.History.HistoryMutationHook>());
+            // Erases the rows a purge removes by ON DELETE CASCADE. Like the history writer it spans both
+            // phases: it reads the rows before the delete and erases those that are gone after it.
+            services.AddSingleton<BifrostQL.Core.Modules.Retention.CascadeErasureHook>();
+            services.AddSingleton<IBeforeCommitMutationHook>(sp =>
+                sp.GetRequiredService<BifrostQL.Core.Modules.Retention.CascadeErasureHook>());
+            services.AddSingleton<IInTransactionMutationHook>(sp =>
+                sp.GetRequiredService<BifrostQL.Core.Modules.Retention.CascadeErasureHook>());
             // The approval write-gate. On a table opted into `approval`, it enqueues the
             // (post-transformer, tenant/policy-scoped) intended change into a pending_changes
             // row on its OWN committed connection, then vetoes the target write so the change
@@ -405,6 +410,15 @@ namespace BifrostQL.Server
                     return handler;
                 });
             services.TryAddSingleton<BifrostQL.Core.Modules.Cdc.CdcSinkHealth>();
+            // Its own registration, built only when the selector picks NATS, so the container
+            // disposes the connection although the event sink handed out is the guard around it.
+            services.TryAddSingleton(sp => new BifrostQL.Core.Modules.Cdc.NatsEventSink(
+                new BifrostQL.Core.Modules.Cdc.NatsConnectionPublisher(new NATS.Client.Core.NatsConnection(
+                    new NATS.Client.Core.NatsOpts
+                    {
+                        Url = sp.GetRequiredService<IConfiguration>()[BifrostQL.Core.Modules.Cdc.NatsEventSink.UrlConfigKey]!,
+                    })),
+                logger: sp.GetService<ILogger<BifrostQL.Core.Modules.Cdc.NatsEventSink>>()));
             services.TryAddSingleton<BifrostQL.Core.Modules.Cdc.IEventSink>(sp =>
             {
                 var config = sp.GetRequiredService<IConfiguration>();
@@ -423,13 +437,7 @@ namespace BifrostQL.Server
                     // emails are not each sent into the same refusal; other sinks keep draining.
                     // A rejected token, sender or account pauses it instead, holding every email until
                     // the configuration is fixed; the health registry reports both states.
-                    var guardedPostmark = new BifrostQL.Core.Modules.Cdc.GuardedEventSink(
-                        "postmark",
-                        postmarkSink,
-                        BifrostQL.Core.Modules.Cdc.OutboxDeliverySettings.FromConfiguration(config),
-                        sp.GetService<TimeProvider>(),
-                        logger: sp.GetService<ILogger<BifrostQL.Core.Modules.Cdc.GuardedEventSink>>());
-                    sp.GetRequiredService<BifrostQL.Core.Modules.Cdc.CdcSinkHealth>().Register(guardedPostmark);
+                    var guardedPostmark = Guarded(sp, "postmark", postmarkSink);
                     WatchPostmarkReload(config, postmarkSink, guardedPostmark,
                         sp.GetService<ILogger<BifrostQL.Core.Modules.Cdc.PostmarkEventSink>>());
                     sink = new BifrostQL.Core.Modules.Cdc.AggregatePrefixRoutingSink(
@@ -544,15 +552,8 @@ namespace BifrostQL.Server
 
             return BifrostQL.Core.Modules.Cdc.CdcSinkSelector.Select(
                 natsUrl,
-                buildNats: () =>
-                {
-                    var connection = new NATS.Client.Core.NatsConnection(
-                        new NATS.Client.Core.NatsOpts { Url = natsUrl! });
-                    var publisher = new BifrostQL.Core.Modules.Cdc.NatsConnectionPublisher(connection);
-                    return new BifrostQL.Core.Modules.Cdc.NatsEventSink(
-                        publisher,
-                        logger: sp.GetService<ILogger<BifrostQL.Core.Modules.Cdc.NatsEventSink>>());
-                },
+                buildNats: () => Guarded(sp, BifrostQL.Core.Modules.Cdc.NatsEventSink.SinkName,
+                    sp.GetRequiredService<BifrostQL.Core.Modules.Cdc.NatsEventSink>()),
                 webhookUrl,
                 buildWebhook: () =>
                 {
@@ -561,12 +562,13 @@ namespace BifrostQL.Server
                             $"'{BifrostQL.Core.Modules.Cdc.WebhookEventSink.EndpointConfigKey}' is not an absolute URL: '{webhookUrl}'.");
 
                     var pathCache = sp.GetRequiredService<Core.Schema.PathCache<GraphQL.Inputs>>();
-                    return new BifrostQL.Core.Modules.Cdc.WebhookEventSink(
-                        new System.Net.Http.HttpClient(),
+                    return Guarded(sp, BifrostQL.Core.Modules.Cdc.WebhookEventSink.SinkName, new BifrostQL.Core.Modules.Cdc.WebhookEventSink(
+                        // A redirect is a failed delivery: it was counted as delivered and the event was lost.
+                        new System.Net.Http.HttpClient(new System.Net.Http.SocketsHttpHandler { AllowAutoRedirect = false }),
                         endpoint,
                         // Awaited, never blocked: the first delivery after a cache reset
                         // triggers the endpoint's full model load here. Resolves from the
-                        // FIRST endpoint — the same one the OutboxDispatcher drains, which
+                        // first endpoint by path — the same one the OutboxDispatcher drains, which
                         // warns when more than one endpoint is registered (CDC is
                         // single-endpoint; secret and outbox stay coupled to that one).
                         activeSecrets: async cancellationToken =>
@@ -581,8 +583,48 @@ namespace BifrostQL.Server
                             return BifrostQL.Core.Modules.Cdc.WebhookEventSink.ParseSecrets(
                                 model?.GetMetadataValue(BifrostQL.Core.Model.MetadataKeys.Cdc.WebhookSecret));
                         },
-                        logger: sp.GetService<ILogger<BifrostQL.Core.Modules.Cdc.WebhookEventSink>>());
+                        logger: sp.GetService<ILogger<BifrostQL.Core.Modules.Cdc.WebhookEventSink>>()));
                 }); // null when neither URL is set.
+        }
+
+        // Every built-in sink but the HTTP connector (whose requests go to many hosts) is guarded
+        // and shown in the host's health check.
+        private static BifrostQL.Core.Modules.Cdc.GuardedEventSink Guarded(
+            IServiceProvider sp, string name, BifrostQL.Core.Modules.Cdc.IEventSink sink)
+        {
+            var guarded = new BifrostQL.Core.Modules.Cdc.GuardedEventSink(
+                name,
+                sink,
+                BifrostQL.Core.Modules.Cdc.OutboxDeliverySettings.FromConfiguration(sp.GetRequiredService<IConfiguration>()),
+                sp.GetService<TimeProvider>(),
+                logger: sp.GetService<ILogger<BifrostQL.Core.Modules.Cdc.GuardedEventSink>>());
+            sp.GetRequiredService<BifrostQL.Core.Modules.Cdc.CdcSinkHealth>().Register(guarded);
+            return guarded;
+        }
+
+        /// <summary>
+        /// Refuses an endpoint's load when its outbox drains to the host's webhook and its model
+        /// has no active <c>webhook-secret</c>: a delivery is never sent unsigned, so none would
+        /// ever go. Checked here and not by the model's own validation, because the webhook is the
+        /// host's configuration. Only the outbox of the first endpoint by path is drained, so only it is asked.
+        /// </summary>
+        internal static void RequireWebhookSecret(
+            IServiceProvider sp, Core.Schema.PathCache<GraphQL.Inputs> endpoints, string endpointPath, BifrostQL.Core.Model.IDbModel model)
+        {
+            if (endpoints.Paths[0] != endpointPath
+                || string.IsNullOrWhiteSpace(model.GetMetadataValue(BifrostQL.Core.Model.MetadataKeys.Cdc.OutboxTable))
+                || BifrostQL.Core.Modules.Cdc.WebhookEventSink.ParseSecrets(
+                    model.GetMetadataValue(BifrostQL.Core.Model.MetadataKeys.Cdc.WebhookSecret)).Count > 0)
+                return;
+            // Building the sink registers it; a host's own sink, or NATS, leaves the webhook out.
+            sp.GetService<BifrostQL.Core.Modules.Cdc.IEventSink>();
+            var webhook = sp.GetService<BifrostQL.Core.Modules.Cdc.CdcSinkHealth>()?.Statuses
+                .Any(s => s.Name == BifrostQL.Core.Modules.Cdc.WebhookEventSink.SinkName);
+            if (webhook == true)
+                throw new BifrostQL.Core.Model.ModelConfigValidationException(
+                    $":root [{BifrostQL.Core.Model.MetadataKeys.Cdc.WebhookSecret}]: no secret is set, but " +
+                    $"'{BifrostQL.Core.Modules.Cdc.WebhookEventSink.EndpointConfigKey}' sends the outbox's events to a webhook, and a " +
+                    "delivery is never sent unsigned. Set the secret the receiver checks signatures with.");
         }
 
         /// <summary>

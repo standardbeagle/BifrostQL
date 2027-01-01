@@ -87,6 +87,8 @@ public sealed class WorkflowExecutorTransactionTests : IAsyncLifetime
                     entity_id TEXT NOT NULL,
                     summary TEXT
                 );
+                CREATE TABLE invoices ([invoice-no] INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL);
+                CREATE TABLE lines (invoice INTEGER NOT NULL, position INTEGER NOT NULL, text TEXT NOT NULL, PRIMARY KEY (invoice, position));
                 CREATE TABLE gated (id INTEGER PRIMARY KEY, name TEXT NOT NULL);
                 CREATE TABLE receipts (id INTEGER PRIMARY KEY, name TEXT NOT NULL);
                 CREATE TABLE strict (id INTEGER PRIMARY KEY, name TEXT NOT NULL);
@@ -99,7 +101,8 @@ public sealed class WorkflowExecutorTransactionTests : IAsyncLifetime
             await ddl.ExecuteNonQueryAsync();
 
             var seed = new SqliteCommand(
-                @"INSERT INTO memberships VALUES (1, 1, 'expired'), (2, 2, 'expired');", conn);
+                @"INSERT INTO memberships VALUES (1, 1, 'expired'), (2, 2, 'expired');
+                  INSERT INTO invoices VALUES (6, 'December'); DELETE FROM invoices;", conn);
             await seed.ExecuteNonQueryAsync();
         }
 
@@ -522,6 +525,79 @@ public sealed class WorkflowExecutorTransactionTests : IAsyncLifetime
         (await RenewedAsync()).Should().Be(succeeds ? 1 : 0);
         (await PaymentsAsync()).Should().Be(succeeds ? 2 : 0);
         (await AuditRowsAsync()).Should().Be(succeeds ? 1 : 0);
+    }
+
+    /// <summary>
+    /// The branches of a <c>parallel</c> step share the run's transaction, so once one fails the others are
+    /// turned away. The trace tells the one that failed from the ones that never ran.
+    /// </summary>
+    [Fact]
+    public async Task AWorkflowRun_WhoseParallelBranchFails_TracesWhichBranchItWas()
+    {
+        var (executor, user, provider) = BuildExecutor("member", 1);
+        await using var _ = provider;
+        var workflow = new WorkflowDefinition
+        {
+            Name = "charge",
+            Trigger = new WorkflowTrigger { Type = "manual" },
+            Steps = new[]
+            {
+                new WorkflowStep
+                {
+                    Name = "charge",
+                    Type = "parallel",
+                    Payload = Json("""
+                        { "steps": [
+                          { "name": "fee", "type": "mutation", "payload": { "table": "payments", "action": "insert", "values": { "tenant_id": 1, "membership_id": 1, "amount": 99 } } },
+                          { "name": "audit", "type": "mutation", "payload": { "table": "audit_log", "action": "insert", "values": { "tenant_id": 1, "action": "refused", "entity_type": "payments", "entity_id": "1" } } },
+                          { "name": "tax", "type": "mutation", "payload": { "table": "payments", "action": "insert", "values": { "tenant_id": 1, "membership_id": 1, "amount": 9 } } }
+                        ] }
+                        """),
+                },
+            },
+        };
+
+        var result = await new WorkflowRunner(new Dictionary<string, WorkflowDefinition>(), executor)
+            .RunAsync(workflow, new Dictionary<string, object?>(), user);
+
+        result.Trace.Select(t => (t.StepName, t.Error)).Should().Equal(
+            ("fee", null),
+            ("audit", "Workflow step failed."),
+            ("tax", "Workflow step did not run, because another step failed."),
+            ("charge", "Workflow step failed."));
+        (await PaymentsAsync()).Should().Be(0);
+    }
+
+    /// <summary>
+    /// The output of an insert held only the values sent, so a workflow could not write a parent and then
+    /// its children. It names the key as a query step does, by its GraphQL field.
+    /// </summary>
+    [Fact]
+    public async Task AWorkflowRun_AnInsertStepsOutput_CarriesTheNewRowsKey()
+    {
+        var (executor, user, provider) = BuildExecutor("member", 1);
+        await using var _ = provider;
+        var workflow = new WorkflowDefinition
+        {
+            Name = "invoice",
+            Trigger = new WorkflowTrigger { Type = "manual" },
+            Steps = new[]
+            {
+                new WorkflowStep { Name = "invoice", Type = "mutation", Output = "invoice", Payload = Json("""{ "table": "invoices", "action": "insert", "values": { "title": "January" } }""") },
+                new WorkflowStep { Name = "line", Type = "mutation", Output = "line", Payload = Json("""{ "table": "lines", "action": "insert", "values": { "invoice": "{{ steps.invoice.invoice_no }}", "position": 0, "text": "dues" } }""") },
+                new WorkflowStep { Name = "read", Type = "query", Output = "read", Payload = Json("""{ "table": "invoices", "id": "{{ steps.invoice.invoice_no }}", "required": true }""") },
+            },
+        };
+
+        var result = await new WorkflowRunner(new Dictionary<string, WorkflowDefinition>(), executor)
+            .RunAsync(workflow, new Dictionary<string, object?>(), user);
+
+        result.Error.Should().BeNull();
+        (await CountAsync("SELECT invoice FROM lines")).Should().Be(7, "the line names the invoice the step before it wrote");
+        result.Outputs["invoice"].Should().BeEquivalentTo(new Dictionary<string, object?> { ["title"] = "January", ["invoice_no"] = 7L });
+        result.Outputs["line"].Should().BeEquivalentTo(new Dictionary<string, object?> { ["invoice"] = 7L, ["position"] = 0L, ["text"] = "dues" },
+            "a key the caller chose stays as sent, 0 included");
+        result.Outputs["read"].Should().BeAssignableTo<IDictionary<string, object?>>().Which["title"].Should().Be("January");
     }
 
     [Fact]

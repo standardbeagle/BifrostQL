@@ -47,7 +47,12 @@ export function readGroupField(
     if (value === null || value === undefined) return undefined;
     if (Array.isArray(value)) throw listGroupError(field);
     if (typeof value !== 'object') return undefined;
-    value = (value as Record<string, unknown>)[segment];
+    const link = value as Record<string, unknown>;
+    // The server answers a to-many link as a page: `{ total, data: [...] }`.
+    if (!(segment in link) && Array.isArray(link.data)) {
+      throw listGroupError(field);
+    }
+    value = link[segment];
   }
   if (Array.isArray(value)) throw listGroupError(field);
   return value;

@@ -46,6 +46,26 @@ public sealed class CoveringAdvisorTests
     }
 
     [Fact]
+    public void A_table_kept_in_the_order_a_statement_asks_for_needs_no_index_for_its_sort()
+    {
+        // ORDER BY the clustered key: the table is read in that order, without a sort.
+        var c = CoveringAdvisor.Candidate(
+            Read(Orders(), [], ["id", "total"], order: [new DbaIndexKeyColumn("id", false)]), SqlServer, out var served);
+        c.Should().BeNull();
+        served.Should().BeTrue();
+    }
+
+    [Fact]
+    public void A_sort_the_table_is_not_kept_in_still_gets_an_index()
+    {
+        // Control for the test above: the clustered key is id, so this statement does sort.
+        var c = CoveringAdvisor.Candidate(
+            Read(Orders(), [], ["id", "total"], order: [new DbaIndexKeyColumn("created_at", false)]), SqlServer, out var served)!;
+        served.Should().BeFalse();
+        c.Keys.Select(k => k.Column).Should().Equal("created_at");
+    }
+
+    [Fact]
     public void An_existing_covering_index_already_serves_the_family()
     {
         var orders = Orders(BifrostDbProvider.SqlServer, Index("ix_cust_total", 5, ["customer_id"], ["total"]));

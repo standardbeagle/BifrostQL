@@ -185,7 +185,7 @@ namespace BifrostQL.Core.Modules.History
             // cleared. Gated on MutationType.Delete so a ttl expiry that the pipeline turned
             // into a SOFT delete (surfaced here as an Update, the row still present) records
             // normally; only an actual physical removal erases. See IHistoryWriter.EraseAsync.
-            if (context.MutationType == MutationType.Delete && HistoryErasure.IsErasurePurge(context.UserContext))
+            if (HistoryErasure.Erases(context))
             {
                 var erasedKey = ResolveKeyData(context.Table, context.Data, context.Result, MutationType.Delete);
                 var erasureScopeColumn = HistoryConfig.ResolveTenantScopeColumn(context.Table);

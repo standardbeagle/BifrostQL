@@ -520,7 +520,7 @@ With `customers.email` hidden, searching `{"term": "ada"}` matches Ada Park on `
 
 ### Write tools
 
-See [Opt-in writes](#opt-in-writes) for when these tools appear and how `operation_id` works.
+See [Opt-in writes](#opt-in-writes) for when these tools appear and how `operation_id` works. A write tool finds a table the caller can read or one the table's policy lets the caller write with that operation, and returns the `Unknown table` prompt when neither holds. A caller who can only read the table gets `access_denied` on a write.
 
 | Tool | Arguments | Returns |
 |------|-----------|---------|

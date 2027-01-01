@@ -222,6 +222,8 @@ export function consolePage({title = 'Console'} = {}) {
         const hc = cfg.hero && cfg.hero.column;
         $('res').innerHTML = '<table><tr>' + a.columns.map((c) => '<th>' + esc(c) + '</th>').join('') + '</tr>'
           + a.rows.map((row, i) => '<tr>' + a.columns.map((c) => {
+            // A row given as a list has no column names: every cell would read NULL.
+            if (Array.isArray(row)) throw new Error('console: a row must be an object keyed by column, got ' + JSON.stringify(row));
             const tint = cfg.tint && cfg.tint.column === c && cfg.tint.colors[row[c]];
             const v = esc(row[c] ?? 'NULL');
             return tint ? '<td class="tint" style="color:' + tint + '"><span>' + v + '</span></td>'

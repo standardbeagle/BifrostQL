@@ -1,0 +1,99 @@
+{
+  "name": "missing-index",
+  "posterAt": 97,
+  "setup": {
+    "upstream": "./upstream.mjs",
+    "waitFor": "http://127.0.0.1:5371/",
+    "upstreamReadyMs": 420000
+  },
+  "segments": [
+    {
+      "id": "film",
+      "type": "browser",
+      "raw": true,
+      "contentFrame": "app",
+      "url": "http://127.0.0.1:5371/",
+      "script": "./segments/film.mjs",
+      "endAt": "mark:tagline-0.7"
+    },
+    {
+      "id": "card-outro",
+      "title": "See which index is missing",
+      "sub": "BifrostQL is a .NET library that serves your SQL database as an API, with a desktop app for queries, plans, and index advice."
+    }
+  ],
+  "narration": {
+    "segments": [
+      {
+        "id": "n1",
+        "text": "Sam's shop has a busy orders page. SQL Server goes through <#0.2#> about 93 megabytes of its pages just for Ada Park's 51 orders. Why?"
+      },
+      {
+        "id": "n2",
+        "text": "BifrostQL serves your SQL database as an API, and this is its desktop app. The SQL editor shows the page's query: 101 rows, one per product ordered. Beside it is SQL Server's own read count."
+      },
+      {
+        "id": "n2b",
+        "text": "It's <#0.2#> almost 12,000 pages of 8 kilobytes. That's the 93 megabytes."
+      },
+      {
+        "id": "n3",
+        "text": "The shop has a million orders. SQL Server doesn't index a foreign key by itself, so it reads orders and order_items end to end."
+      },
+      {
+        "id": "n4",
+        "text": "To check, Sam clicks Explain. The plan's two scans are nearly all the estimated cost, <#0.2#> and the notes above name an index for each table."
+      },
+      {
+        "id": "n5",
+        "text": "A plan only knows one query, so Sam opens the Advisor under Performance and clicks Analyze. It checks what the server really ran."
+      },
+      {
+        "id": "n5b",
+        "text": "It shows <#0.15#> two indexes, each with the pages it should save and its size on disk."
+      },
+      {
+        "id": "n6",
+        "text": "Before changing anything, Sam clicks Preview DDL, and nothing runs yet. This index takes <#0.15#> about 50 megabytes of disk, and every insert, update, and delete has to keep it current.",
+        "minimax": {
+          "emotion": "calm"
+        }
+      },
+      {
+        "id": "n7",
+        "text": "It's worth the trade-off, so Sam creates the first index."
+      },
+      {
+        "id": "n7a",
+        "text": "Then Sam adds the second one, for orders, so both tables in the query are covered."
+      },
+      {
+        "id": "n7b",
+        "text": "Now the advisor says, <#0.2#> \"No index would help the statements analysed.\""
+      },
+      {
+        "id": "n8",
+        "text": "Sam reruns Ada's query unchanged, and the same 101 rows come back in a fraction of the time."
+      },
+      {
+        "id": "n8b",
+        "text": "The page counter drops from almost 12,000 <#0.25#> to under 200. That's about one and a half megabytes instead of 93.",
+        "minimax": {
+          "emotion": "happy"
+        }
+      },
+      {
+        "id": "n8c",
+        "text": "In the plan, two whole-table scans are now two index seeks, <#0.2#> straight to Ada's rows.",
+        "minimax": {
+          "emotion": "happy"
+        }
+      },
+      {
+        "id": "n10",
+        "at": "card-outro+0.35",
+        "text": "Ada's orders load fast now, and Sam never touched the query."
+      }
+    ]
+  }
+}

@@ -59,6 +59,10 @@ try {
   }
   browser = await chromium.launch({args: ['--disable-gpu']});
   page = await (await browser.newContext({viewport})).newPage();
+  // What the browser itself complains about: a blank frame has its reason here.
+  page.on('pageerror', (e) => console.log(`[dry ${stamp()}] page error: ${String(e.stack || e).slice(0, 600)}`));
+  page.on('console', (m) => { if (m.type() === 'error') console.log(`[dry ${stamp()}] console error: ${m.text().slice(0, 400)}`); });
+  page.on('requestfailed', (r) => console.log(`[dry ${stamp()}] request failed: ${r.url()} ${r.failure()?.errorText}`));
   await page.goto(frameUrl);
   const contentFrame = seg.contentFrame || 'app';
   const cf = () => page.frames().find((f) => f.name() === contentFrame);
@@ -106,10 +110,18 @@ try {
       await page.waitForTimeout(opts.after ?? 250);
     },
     async type(t, text, {delay = 38, ...opts} = {}) { await d.click(t, opts); await page.keyboard.type(text, {delay: 5}); },
-    focus: noop, frame: noop, push: noop, unfocus: noop, label: async (t) => { await box(t); }, clearLabels: noop,
+    focus: async (t) => { await box(t); }, frame: async (ts) => { for (const t of [ts].flat()) await box(t); }, push: noop, unfocus: noop, label: async (t) => { await box(t); }, clearLabels: noop,
     badge: noop, unbadge: noop, hud: async (lines) => { console.log(`[dry ${stamp()}] hud: ${JSON.stringify(lines[lines.length - 1])}`); },
     unhud: noop, hudAppend: noop, term: noop, termLine: noop, unterm: noop, pill: noop, unpill: noop, score: noop,
-    lane: noop, snapshot: async () => 'data:image/jpeg;base64,' + (await page.screenshot({type: 'jpeg'})).toString('base64'), wipe: noop, compare: noop, uncompare: noop, drag: noop,
+    lane: noop, snapshot: async () => 'data:image/jpeg;base64,' + (await page.screenshot({type: 'jpeg'})).toString('base64'), wipe: noop, compare: noop, uncompare: noop,
+    async drag(points) {
+      const at = [];
+      for (const p of points) { if (typeof p.x === 'number' && !('width' in p)) at.push(p); else { const b = await box(p); at.push({x: b.x + b.width / 2, y: b.y + b.height / 2}); } }
+      await page.mouse.move(at[0].x, at[0].y);
+      await page.mouse.down();
+      for (const p of at.slice(1)) await page.mouse.move(p.x, p.y, {steps: 8});
+      await page.mouse.up();
+    },
   };
   const after = (process.env.DRY_AFTER || '').split(',').filter(Boolean);
   for (const [i, s] of segs.entries()) {

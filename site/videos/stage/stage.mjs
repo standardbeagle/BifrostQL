@@ -243,12 +243,15 @@ export class Stage {
       const r = spawnSync(cmd, args, {cwd: root, stdio: 'inherit', ...opts});
       if (r.status !== 0) throw new Error(`${cmd} ${args.join(' ')} failed (exit ${r.status})`);
     };
-    if (pnpm && !spa) run('pnpm', ['install', '--frozen-lockfile', '--prefer-offline']);
+    // CI: after a change of packages pnpm replaces node_modules, and without a
+    // terminal it refuses to unless told that nobody is there to answer.
+    const unattended = {env: {...process.env, CI: 'true'}};
+    if (pnpm && !spa) run('pnpm', ['install', '--frozen-lockfile', '--prefer-offline'], unattended);
     if (spa) {
       // The repo's one SPA build (skips itself when its inputs are unchanged).
       // A stale bundle records a grid of NULLs. It hashes inputs with git
       // ls-files, so a synced copy needs `git init` once (remote.sh does it).
-      run('bash', ['scripts/build-ui-spa.sh']);
+      run('bash', ['scripts/build-ui-spa.sh'], unattended);
     }
     for (const p of projects) {
       const [proj, tfm] = Array.isArray(p) ? p : [p, 'net10.0'];

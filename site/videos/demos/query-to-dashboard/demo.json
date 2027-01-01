@@ -1,0 +1,108 @@
+{
+  "name": "query-to-dashboard",
+  "posterAt": 96,
+  "setup": {
+    "upstream": "./upstream.mjs",
+    "waitFor": "http://127.0.0.1:5406/",
+    "upstreamReadyMs": 420000
+  },
+  "segments": [
+    {
+      "id": "film",
+      "type": "browser",
+      "raw": true,
+      "contentFrame": "app",
+      "url": "http://127.0.0.1:5406/",
+      "script": "./segments/film.mjs",
+      "endAt": "mark:tagline-0.7"
+    },
+    {
+      "id": "card-outro",
+      "title": "From query to dashboard",
+      "sub": "BifrostQL serves your SQL database as an API, with a desktop app for queries, charts, and dashboards."
+    }
+  ],
+  "narration": {
+    "segments": [
+      {
+        "id": "n1",
+        "text": "Here are 240 orders, a page at a time. Mondays, shop owner Sam asks Dana how many are open and where, <#0.15#> then, \"And just the west?\""
+      },
+      {
+        "id": "n2",
+        "text": "BifrostQL serves your SQL database as an API, and this is its desktop app. Dana opens Query builder, types open under status, and hits Run."
+      },
+      {
+        "id": "n2b",
+        "text": "That's <#0.15#> 73 open orders, though the list doesn't count them by region."
+      },
+      {
+        "id": "n3",
+        "text": "Dana clicks Visualize, and the same query becomes a chart by Region, filter and all."
+      },
+      {
+        "id": "n3b",
+        "text": "West is highest with <#0.15#> 29."
+      },
+      {
+        "id": "n3c",
+        "text": "So it's ready Monday, Dana saves it as \"Open orders by region.\""
+      },
+      {
+        "id": "n4",
+        "text": "Does west fall behind, or just get more orders? Dana opens a Sankey, where band width is the order count, drawing all 240 orders from Region to Status."
+      },
+      {
+        "id": "n4b",
+        "text": "West got <#0.15#> 96 orders, 29 open, about three in ten, the same share as the whole shop. West isn't behind. It gets more orders. Dana saves it as \"Region to status.\"",
+        "minimax": {
+          "emotion": "happy"
+        }
+      },
+      {
+        "id": "n5",
+        "text": "Dana starts a dashboard called \"Monday\" and puts both charts on it."
+      },
+      {
+        "id": "n5a",
+        "text": "Next, Dana adds a count of orders, plus the orders themselves in a table for Sam."
+      },
+      {
+        "id": "n6",
+        "text": "Dana adds a slicer on Status, a dropdown that filters the whole board."
+      },
+      {
+        "id": "n6b",
+        "text": "Dana saves it and clicks View dashboard."
+      },
+      {
+        "id": "n7",
+        "text": "Next Monday, without touching a query, Dana just picks open."
+      },
+      {
+        "id": "n7b",
+        "text": "The count drops to <#0.15#> 73."
+      },
+      {
+        "id": "n8",
+        "text": "Right on cue, Sam asks, \"And just the west?\" Dana clicks the west bar."
+      },
+      {
+        "id": "n8b",
+        "text": "That leaves <#0.2#> 29, and the flow chart, count, and table all follow."
+      },
+      {
+        "id": "n9",
+        "text": "Sam gets the answer before the coffee cools.",
+        "minimax": {
+          "emotion": "happy"
+        }
+      },
+      {
+        "id": "n10",
+        "at": "card-outro+0.35",
+        "text": "One dashboard now answers Sam's Monday question."
+      }
+    ]
+  }
+}

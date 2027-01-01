@@ -124,6 +124,12 @@ apply each breaking or behaviour-change step on the way.
 
 ### Fixed
 
+- **gRPC write requests keep their field numbers when a column is added or dropped.** With a checked-in manifest, the
+  fields of `Insert<Table>Request` and `Update<Table>Request` follow the numbers of `<Table>Row`, and a dropped column's
+  number stays unused. A table that never lost a column keeps the numbers it had. A table whose manifest already
+  lists reserved numbers gets new ones once: generate the clients that write to it again. Changing a primary key
+  still renumbers the key fields.
+
 - **A SQLite table whose column names differ only in characters GraphQL does not allow loads.** `first-name` and
   `first_name` become `first_name` and `first_name_1`, as on the other engines.
 - **Aggregates over a composite foreign key count only the row's own relations.** A declarative MCP include's

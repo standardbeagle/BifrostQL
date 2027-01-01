@@ -1,0 +1,312 @@
+---
+title: "Field Encryption and Blind Indexes"
+description: "How BifrostQL encrypts SQL columns with AES-256-GCM, masks values by role, runs exact-match blind-index lookups, and what that protects."
+---
+
+import DemoVideo from '../../../components/DemoVideo.astro';
+
+Anyone who can query your `customers` table, open a backup, or read an export can see every customer's email address and tax ID. BifrostQL encrypts marked columns with AES-256-GCM on write, reveals plaintext only to allowed roles while masking everyone else, and supports exact-match lookup through a keyed sibling column called a blind index. Leave a column unencrypted if you need substring, range, or sorted queries, or use a column read-deny rule if you only want to block API reads without encrypting bytes in SQL. For full setup and key rotation steps, see the [Field Encryption guide](/BifrostQL/guides/field-encryption/).
+
+<DemoVideo
+  scene="encrypted-lookup"
+  title="Encrypted columns with an exact-match blind-index lookup"
+  description="Encrypting customers.email in the shop database, running an exact-match lookup as Dana (support) and Sam (warehouse), and seeing what SQL Server stores and rejects."
+/>
+
+## Smallest working setup
+
+Start from a running BifrostQL host wired to SQL Server with the seeded `shop` database from the [Quickstart](/BifrostQL/getting-started/) (which already holds plaintext rows for Ada, Ben, and Chloe in `customers`) and JWT roles from [Authentication](/BifrostQL/guides/authentication/).
+
+On `shop`, Dana (`support`) needs to read `customers.email`, while Sam (`warehouse`) only needs to find a customer by exact-match email without seeing the address. Widen `email` to `NVARCHAR(400)` (holds up to 267 bytes of text), add an indexed 64-character `email_bidx` sibling column for the exact-match lookup, and add `tax_id`. This SQL uses SQL Server syntax:
+
+```sql
+ALTER TABLE customers ALTER COLUMN email NVARCHAR(400) NOT NULL;
+ALTER TABLE customers ADD email_bidx CHAR(64) NULL, tax_id NVARCHAR(256) NULL;
+CREATE INDEX IX_customers_email_bidx ON customers (email_bidx);
+```
+
+Add these rules under `BifrostQL:Metadata` in `appsettings.json` (see the [Field Encryption guide](/BifrostQL/guides/field-encryption/) for the full configuration file layout). The `:root` block sets rules for the whole database model (the schema BifrostQL loads from SQL), and `policy-admin-role` names the administrator role (`owner`) that bypasses masks and read-deny rules. Here `email` has a blind index for exact-match lookups, while `tax_id` does not:
+
+```json
+{
+  "BifrostQL": {
+    "Metadata": [
+      ":root { policy-admin-role: owner }",
+      "dbo.customers.email { encrypt: aes-256-gcm; key-ref: config:pii; mask: email; unmask-role: support; blind-index: email_bidx }",
+      "dbo.customers.tax_id { encrypt: aes-256-gcm; key-ref: config:pii; mask: last4; unmask-role: compliance }"
+    ]
+  }
+}
+```
+
+Generate a 32-byte base64 root key and store it in your secret manager or environment:
+
+```bash
+openssl rand -base64 32
+```
+
+A host configured with `BindStandardConfig` (the default from the Quickstart) needs no C# code to turn encryption on. Set `Encryption:RootKey` to that base64 key and `Encryption:KeyDirectory` to a persistent folder (for example, through `Encryption__RootKey` and `Encryption__KeyDirectory`), then restart the host. Back up both the root key and the key directory, because losing either one makes your encrypted data permanently unreadable.
+
+Before you rewrite them, the seeded rows from `shop.sql` stay plaintext in SQL, return `••••••` even for Dana, and miss exact-match lookups. Write Ada, Ben, and Chloe back through GraphQL so BifrostQL encrypts each address, fills `email_bidx`, and stores a sample `tax_id` on Ada's row (see [Migrating existing plaintext rows](#migrating-existing-plaintext-rows) for production data):
+
+```graphql
+mutation {
+  a: customers(update: { id: 1, email: "ada@example.com", tax_id: "123-45-6789" })
+  b: customers(update: { id: 2, email: "ben@example.com" })
+  c: customers(update: { id: 3, email: "chloe@example.com" })
+}
+```
+
+That returns `{"data":{"a":1,"b":2,"c":3}}`, where each number is the primary key (`id`) of the updated row. Querying `customers` directly in SQL Server now shows a base64 ciphertext envelope in `email` and a 64-character lowercase hex hash in `email_bidx`:
+
+```text
+1  Ada Park  AgEAAACkBOSGtoItKjn0m5/V48TfJw2oY/jSNwx/...  7da7208951a327d0880a50bfa008701f...
+```
+
+The ciphertext in `email` changes on every write because each write uses a fresh random 12-byte nonce (a number used once). The keyed hash in `email_bidx` stays the same whenever the same address is written under the same key.
+
+Now Dana (`support`) and Sam (`warehouse`) run the same exact-match `_eq` filter (see [Queries](/BifrostQL/guides/queries/) for filter syntax):
+
+```graphql
+{
+  customers(filter: { email: { _eq: "ada@example.com" } }) {
+    data {
+      id
+      name
+      email
+    }
+  }
+}
+```
+
+Dana holds `support`, the column's `unmask-role`, so she gets the decrypted address:
+
+```json
+{
+  "data": {
+    "customers": {
+      "data": [
+        { "id": 1, "name": "Ada Park", "email": "ada@example.com" }
+      ]
+    }
+  }
+}
+```
+
+Sam holds `warehouse`, so he gets Ada's row with the address masked:
+
+```json
+{
+  "data": {
+    "customers": {
+      "data": [
+        { "id": 1, "name": "Ada Park", "email": "a••••@example.com" }
+      ]
+    }
+  }
+}
+```
+
+Under the hood, BifrostQL computes the keyed hash of `"ada@example.com"` and runs an exact-match lookup against `email_bidx`. SQL Server's plan cache shows the query it ran:
+
+```sql
+SELECT [id] [id],[name] [name],[email] [email] FROM [dbo].[customers] WHERE [customers].[email_bidx] = @p0 ORDER BY [id] asc OFFSET 0 ROWS FETCH NEXT 100 ROWS ONLY
+```
+
+The exact-match lookup also works across a single-link join. When Sam runs this query on `orders`:
+
+```graphql
+{
+  orders(filter: { customers: { email: { _eq: "ada@example.com" } } }) {
+    data {
+      id
+      status
+      customers {
+        name
+        email
+      }
+    }
+  }
+}
+```
+
+he receives orders 1 and 4 (both `open`) with `email` masked as `a••••@example.com`.
+
+When querying `{ customers { data { id tax_id } } }`, a caller with the `compliance` role or `policy-admin-role` sees `"123-45-6789"` for customer 1, while everyone else sees `••••6789`. Customers 2 and 3 return `null` for everyone because their `tax_id` is `NULL`.
+
+### An exact-match lookup still confirms guesses
+
+Look closely at what Sam just learned. Sam has no unmask role and gets the address masked, yet his exact-match `_eq` filter for `"ada@example.com"` returned Ada's row. A guess that belongs to no customer the caller may read returns no rows.
+
+Whenever an encrypted column has a `blind-index` and doesn't have `policy-read-deny` (a column rule that blocks reading and filtering for everyone except `policy-admin-role`), any API caller who may read the table can confirm a value they already suspect. That risk is highest for values with few possibilities. If you pair `mask: last4` with a `blind-index` on a tax ID, a caller sees the last four digits and can test candidate prefixes one after another, packing many guesses into one exact-match `_in` filter.
+
+Adding `policy-read-deny` to an encrypted column blocks everyone except `policy-admin-role` from both reading the column and running exact-match `_eq` or `_in` filters on it, which overrides `unmask-role` on that column. Leave `policy-read-deny` off when a role like `support` must still read the column. When `compliance` needs to read a sensitive column like `tax_id` without letting callers test guesses, leave `blind-index` off that column.
+
+## What is protected, and what is not
+
+Field encryption protects different parts of your data depending on who has access and where they look:
+
+- **SQL readers, backups, and exports**: Anyone with read-only database access sees AES-256-GCM ciphertext in the encrypted column, where fresh nonces give equal plaintexts different ciphertext. On a column with a `blind-index`, equal plaintexts produce the same hash, so anyone reading the table sees which rows share a value and how often. Inserting "Ada Park (work)" with `ada@example.com` stores a new ciphertext alongside the same `email_bidx`.
+- **Database administrators and host operators**: Database access alone keeps values unreadable only while `Encryption:RootKey` and `Encryption:KeyDirectory` stay out of reach of the database login. Someone who gets the table, the wrapped key files, and the root key can decrypt every row and hash guesses against the blind index.
+- **Anyone with SQL write access**: BifrostQL authenticates each ciphertext with Additional Authenticated Data (AAD, unencrypted context checked by GCM) bound to length-prefixed `(schema, table, column)`. Copying a ciphertext into another column or table breaks authentication, so decrypting reads return `••••••`. AAD is column-scoped rather than row-scoped because a database-generated primary key doesn't exist yet when encryption runs before `INSERT`. Someone who can run `UPDATE` in SQL can copy Ben's encrypted `email` into Chloe's row, and Chloe's row will decrypt as `ben@example.com` while her `email_bidx` keeps its old token.
+- **API callers without `unmask-role` or `policy-admin-role`**: A normal read of an encrypted column never returns raw ciphertext through table fields, `_table` (generic table-query field), pivot queries (cross-tabulation summaries), or `IQueryIntentExecutor` (C# read interface). Those callers still see what the mask reveals: `email` exposes the first character and full domain, and `last4` exposes the last four characters on values longer than four characters.
+- **Raw SQL and database views**: `_rawQuery` runs caller-supplied `SELECT` statements and returns the stored envelope and blind-index token (it stays off unless you set `raw-sql: enabled`, and requires `raw-sql-role`). A database view over an encrypted table appears as its own table with no `encrypt` metadata, so the base table's rule doesn't cover it.
+- **Old backups and transaction logs**: Turning encryption on doesn't erase plaintext already recorded in earlier backups or database logs.
+
+## How keys and envelopes work
+
+BifrostQL uses envelope encryption (a two-level key hierarchy) so you can rotate the root key without re-encrypting every row:
+
+```text
+root key (32 bytes, IRootKeyProvider)       <- wraps DEKs; never encrypts field values
+   └─ data-encryption key (DEK, per key-ref)  <- encrypts field values
+        └─ blind-index key (HKDF-SHA-256)     <- keyed hash for exact-match lookups
+```
+
+- **Root key**: `IRootKeyProvider.GetRootKey()` supplies a 32-byte AES-256 key that only wraps and unwraps data-encryption keys. `ConfigRootKeyProvider` is the only shipped provider, and it rejects any other length with `ArgumentException` (`The root key must be 32 bytes (AES-256).`). `kms:` is only a name in the key store; writing it doesn't connect to a KMS. One `IRootKeyProvider` serves every `key-ref`, so KMS or HSM backing needs a custom provider.
+- **Data-encryption key (DEK)**: BifrostQL generates a random 32-byte DEK on first use of a `key-ref` and stores it wrapped with AES-256-GCM. Wrapping binds the stored key name (`key-ref` plus version) as AAD so a wrapped key can't be renamed to another `key-ref` or version. BifrostQL writes only wrapped DEKs to your key store and caches unwrapped DEKs in process memory.
+- **Blind-index key**: BifrostQL derives this key with HKDF-SHA-256 (a key derivation function) from DEK version 1, folding `(schema, table, column)` into the derivation. Each column gets its own exact-match lookup key even when two columns share a `key-ref`, preventing cross-column correlation. Because the key derives from DEK version 1, rotating the DEK never changes the blind-index column; it also means the blind-index key can't be rotated, and DEK version 1 must stay in your key store for as long as the column has a blind index.
+
+### Key configuration and custom stores
+
+With `BindStandardConfig`, the host behaves differently depending on which encryption settings are present (unless you register both `IRootKeyProvider` and `IDataEncryptionKeyStore` in code, which wins over configuration):
+
+- **Neither setting configured**: The host starts without an encryption key manager. Writes to an encrypted column fail closed, decrypting reads return `••••••` with a warning, and exact-match lookups fail with `ACCESS_DENIED`.
+- **Only one of `Encryption:RootKey` or `Encryption:KeyDirectory` set**: The host exits at startup with `Encryption needs both RootKey (base64, 32 bytes) and KeyDirectory (where the wrapped data keys are kept).`
+- **Both settings configured**: BifrostQL wires `ConfigRootKeyProvider` and `FileDataEncryptionKeyStore` automatically. If `Encryption:RootKey` doesn't decode to 32 bytes, the host exits at startup with `Encryption:RootKey must be 32 bytes, base64-encoded (openssl rand -base64 32).` Unusable keys answer `The server's encryption keys are unavailable; an operator must correct them. The server log names the key.` (`BIFROST_EXECUTION_ERROR`) on reads, blind-index lookups, and writes. With a wrong 32-byte root key, the host starts and serves unencrypted tables, refusing queries touching tables under that key (any columns or joins). A missing DEK version refuses writes, rotation, and (if version 1) lookups; reads return `••••••` for lost-version values, and restoring the file needs no restart. Losing version 1 with no later version makes a new key like first use; a lost newest version goes unnoticed.
+
+When you need a KMS, HSM, or database-backed key store, register your own two types in `Program.cs` in place of the shipped ones shown here:
+
+```csharp
+using BifrostQL.Core.Crypto;
+
+builder.Services.AddSingleton<IRootKeyProvider>(
+    ConfigRootKeyProvider.FromBase64(builder.Configuration["Encryption:RootKey"]!));
+builder.Services.AddSingleton<IDataEncryptionKeyStore>(
+    new FileDataEncryptionKeyStore("/var/lib/bifrost/keys"));
+```
+
+`IDataEncryptionKeyStore` exposes async `LoadAsync`, `StoreAsync`, and optional `ListAsync(prefix)` (without it, gaps are noticed only up to three versions past the first missing one).
+
+:::danger
+`InMemoryDataEncryptionKeyStore` loses its wrapped DEKs on restart, which makes all data encrypted under them **permanently unreadable**. Use it only for tests or throwaway dev. Production hosts must register a durable `IDataEncryptionKeyStore` (such as `FileDataEncryptionKeyStore`, or a custom store backed by a database table or KMS). BifrostQL never auto-registers an in-memory store.
+:::
+
+<details>
+<summary>Column sizing, key file naming, multi-process cache timing, and ciphertext envelope formats</summary>
+
+- **Column sizing**: BifrostQL stores ciphertext as base64 text, taking `4 * ceil((n + 33) / 3)` characters for an `n`-byte UTF-8 value. `NVARCHAR(400)` fits up to 267 UTF-8 bytes of plaintext, and an 11-byte tax ID encodes to 60 characters.
+- **File naming and version slots**: `FileDataEncryptionKeyStore` writes one file per stored key version, named as the lowercase hex of the stored key name. Version 1 uses the `key-ref` itself (such as `config:pii`), and versions 2 and above append `v<n>` (such as `config:piiv2`). The first writer wins, and wrapped key files survive restarts.
+- **Multi-process DEK rotation**: Unwrapped DEKs stay cached in process memory. When one process mints a new DEK version, another writes with it at once because every write asks the store for the highest version. Its reads look new versions up in the store, at most about once a second, and return `••••••` until then.
+- **Ciphertext envelope formats**: BifrostQL stores each encrypted value as a base64 string whose leading byte identifies the envelope format (rather than the key version). Every new write produces format `2`, and readers inspect the first byte to accept both formats, so you don't need separate IV or version columns.
+
+| Format byte | Binary layout (before base64) | Raw overhead | Used for |
+| --- | --- | --- | --- |
+| `1` (`FormatLegacy`) | `[1][nonce:12][tag:16][ciphertext:n]` | 29 bytes + UTF-8 plaintext | Older rows can use this format and decrypt under DEK version 1. |
+| `2` (`FormatVersioned`) | `[2][keyVersion:4 LE][nonce:12][tag:16][ciphertext:n]` | 33 bytes + UTF-8 plaintext | Every new write uses this format and embeds the 4-byte little-endian DEK version. |
+
+</details>
+
+## Writing, reading, and masking
+
+### Encrypting and validating on write
+
+During inserts and updates, BifrostQL encrypts marked columns and populates any `blind-index` sibling column in the mutation pipeline (the ordered chain of transformers that processes each write; see [Module System](/BifrostQL/guides/modules/)). Encryption runs after access policy, tenant, auto-filter, and state machine steps, and before audit, concurrency, soft-delete, and server validation. As a result, any custom `IMutationTransformer` that runs after encryption sees ciphertext.
+
+Because server validation runs later in the pipeline, the encryption step first checks declared column rules (`required`, `pattern`, `min-length`/`max-length`, `min`/`max`/`step`, `input-type`, and the accepted-values list) against the caller's plaintext while honoring `server-validation: off`. The late validator then skips those declared rules on the ciphertext while still checking the encoded envelope against the column's SQL type and length, rejecting envelopes that don't fit. Numbers and dates are converted to text with invariant culture before encryption.
+
+In versions after NuGet `0.4.1326`, undo on a `deferrable` table restores encrypted columns: stored ciphertext goes back unchanged, plaintext is encrypted, the blind index is derived from plaintext, and undecryptable ciphertext is refused.
+
+If a column is marked `encrypt` and no key manager is configured, writes fail closed with:
+
+```text
+Column '<schema>.<table>.<column>' is marked for encryption but no encryption key manager is configured; the write is refused to avoid storing plaintext.
+```
+
+### Reading, masking, and decryption failures
+
+On read, `policy-admin-role` or `unmask-role` holders receive decrypted plaintext (role names compare case-insensitively), unless `policy-read-deny` blocks everyone except `policy-admin-role`. Other permitted callers receive the masked value. `NULL` always returns `null` regardless of role or mask mode. `last4` and `email` decrypt server-side to build the masked string, so only the masked value leaves the process.
+
+| Mask mode | Sample plaintext | Returned value | Edge cases |
+| --- | --- | --- | --- |
+| `redact` (default) | `123-45-6789` | `••••••` | The projector returns six bullets without decrypting the stored value. |
+| `last4` | `123-45-6789` | `••••6789` | Plaintexts of 4 characters or fewer (such as `1234`) return `••••••` so short values stay hidden. |
+| `email` | `ada@example.com` | `a••••@example.com` | Values with no `@` after the first character return `••••••`. |
+
+When a read attempts to decrypt (`unmask-role`, `policy-admin-role`, or `last4`/`email` masking) and no key manager is configured, a ciphertext is damaged, or a ciphertext was moved to another column, the read returns `••••••` and logs one warning per column per read. Because `redact` never decrypts, it returns `••••••` without noticing damaged data or logging a warning.
+
+## Exact-match lookup through a blind index
+
+A `blind-index` sibling column stores a 64-character lowercase hex HMAC-SHA-256 (keyed hash) token of the plaintext. Define the sibling column as `CHAR(64)` or `VARCHAR(64)`, make it nullable whenever the encrypted column is nullable, and index it. In versions after NuGet `0.4.1326`, each `blind-index` column belongs to one encrypted column; model load refuses two encrypted columns sharing one. Setting the encrypted column to `null` clears its blind-index column to `NULL` too, and needs no key.
+
+Only two filter operators route to the blind index for exact-match lookup: a non-null `_eq` filter rewrites to `_eq` on the sibling column, and `_in` rewrites to `_in` with one hashed token per supplied value. Routing walks nested `and` and `or` groups and single-link joins, so exact-match lookups work in compound filters and across related tables.
+
+Tokens are computed from the value exactly as written, with no case or whitespace normalization. Even though SQL Server's default collation treats case and trailing spaces as equal, an exact-match lookup for `Ada@Example.com` or `"ada@example.com "` returns no rows. Normalize values in your application before writing and before filtering.
+
+### Hidden sibling columns and refused operations
+
+BifrostQL hides `blind-index` sibling columns from GraphQL object types, filter inputs, sort enums, and mutation inputs. Selecting `email_bidx` returns `Cannot query field 'email_bidx' on type 'customers'.`, and filtering, sorting, or writing it fails as an unknown field or invalid enum value. Direct selects or filters from host code or non-GraphQL protocol adapters fail with `A requested column may not be read.` (`ACCESS_DENIED`), and direct writes are refused.
+
+On an encrypted column, every filter, sort, or aggregate other than an exact-match `_eq` or `_in` routed to a blind index fails closed at run time, including for `policy-admin-role`. Refused operations include `_contains`, `_starts_with`, `_ends_with`, `_like`, `_neq`, `_nin`, `_gt`, `_lt`, `_between`, `_eq: null`, `_neq: null`, `_null: true`, sorting, `groupBy`, `_countDistinct`, and pivot queries. Exact-match lookups also fail closed when the column has no `blind-index` sibling or when no key manager is configured.
+
+The GraphQL schema still advertises those operators on the column, and the server rejects them when the query runs. For example, a `_contains` filter on `email`:
+
+```graphql
+{ customers(filter: { email: { _contains: "ada" } }) { data { id } } }
+```
+
+returns HTTP 200 with:
+
+```json
+{
+  "errors": [
+    {
+      "message": "A requested column may not be used in a filter, sort, or aggregate.",
+      "locations": [{ "line": 1, "column": 3 }],
+      "path": ["customers"],
+      "extensions": {
+        "code": "ACCESS_DENIED",
+        "codes": ["ACCESS_DENIED", "BIFROST_EXECUTION_ERROR"]
+      }
+    }
+  ],
+  "data": {
+    "customers": null
+  }
+}
+```
+
+## Key rotation and migrating existing rows
+
+- **Root key rotation**: Re-wrapping each stored DEK under a new root key leaves encrypted column data untouched. BifrostQL ships no tool or API for root key rotation (`EnvelopeKeyManager.RotateAsync` rotates DEKs only), so you re-wrap stored DEKs directly against your `IDataEncryptionKeyStore`.
+- **DEK rotation**: Rotating a DEK creates a new key version for new writes and leaves existing rows encrypted under the old version. Because format `2` envelopes embed their key version, old and new DEKs serve reads side by side. Rewriting existing rows under the new DEK is a separate step; for rotation and the online re-encryption sweep, see the [Field Encryption guide](/BifrostQL/guides/field-encryption/).
+
+### Migrating existing plaintext rows
+
+When you enable `encrypt` on a column that already holds plaintext, widen the column first so it can hold the base64 envelope. Existing plaintext rows stay plaintext in SQL until they are written back; until then, decrypting reads return `••••••` (logging a warning), and exact-match lookups don't find them.
+
+`CryptoReEncryptionSweep` only re-encrypts values already stored in a format `1` or format `2` envelope, and it throws on unencrypted plaintext. Read existing plaintext directly (before enabling `encrypt` or outside the BifrostQL read path), then write each row back through GraphQL updates or programmatic writes (`IMutationIntentExecutor`) so BifrostQL stores both the ciphertext envelope and the blind-index token.
+
+## Metadata reference
+
+Configure encryption rules at the column level (and `policy-admin-role` in `:root`):
+
+| Key | Meaning |
+| --- | --- |
+| `encrypt` | Setting this to `aes-256-gcm` (the only supported value) enables encryption on the column. |
+| `key-ref` | This required DEK name uses `provider:id` form (`config:` or `kms:`, both plain key-store names). Ids can't end in `v` followed by a number of 2 or more (such as `config:piiv2`), because DEK versions reserve those names. |
+| `mask` | This controls what callers without an unmask role see: `redact` (default), `last4`, or `email`. |
+| `unmask-role` | Holders read plaintext unless `policy-read-deny` blocks everyone except `policy-admin-role`; when omitted, only `policy-admin-role` reads plaintext (or nobody if the model names none). |
+| `blind-index` | This names the sibling column on the same table that holds the exact-match lookup token. The column must exist and must be nullable when the encrypted column is nullable. |
+| `policy-read-deny` | Setting this on an encrypted column blocks reading and exact-match filtering for everyone except `policy-admin-role`, overriding `unmask-role`. |
+| `policy-admin-role` | This `:root` role reads plaintext on every encrypted column and bypasses masks and `policy-read-deny`. |
+
+Invalid encryption metadata is caught when the model loads: an unsupported algorithm, a missing or malformed `key-ref` (or one colliding with another key-ref's version slot), an unknown `mask`, a `blind-index` naming a missing column, a `NOT NULL` `blind-index` paired with a nullable encrypted column, or any encryption key set on a column without `encrypt`. The host process stays running, every request receives `The server's BifrostQL configuration is invalid; an operator must correct it. The server log names the problem.`, and the server log names the invalid key.
+
+## Related
+
+- [Field Encryption Guide](/BifrostQL/guides/field-encryption/): step-by-step configuration, durable key stores, key rotation, and the online re-encryption sweep.
+- [Quickstart](/BifrostQL/getting-started/): set up a SQL Server host with the `shop` database used in the examples above.
+- [Authentication](/BifrostQL/guides/authentication/): configure JWT roles used by `unmask-role` and `policy-admin-role`.
+- [Module System](/BifrostQL/guides/modules/): see the full mutation and query pipeline order, including where encryption sits.
+- [Queries](/BifrostQL/guides/queries/): filter operators, sorting, and joins on unencrypted columns.

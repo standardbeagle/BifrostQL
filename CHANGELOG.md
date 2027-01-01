@@ -151,6 +151,13 @@ apply each breaking or behaviour-change step on the way.
   (`HttpServerTransportOptions`, after `AddBifrostMcpHttp`) gets the same identity rule; a session no longer refuses a
   second valid token. The refusal text is now `Authentication failed: this request did not present a valid identity.`
 
+- **`SqlExprBuilder.DateDiff` works on two `date` operands on PostgreSQL.** `date - date` is an integer there, so the
+  lowered SQL had no epoch to extract and failed. Dates with a time give
+  the answer they gave before.
+
+- **`SqlExprBuilder.DatePart(DateUnit.Second, …)` is a whole number on PostgreSQL**, as on the other engines. It kept
+  the fraction (`30.750000`); it is now floored (`30`).
+
 - **The document is checked against what the MCP front door serves.** Declarative tools now work on a host with
   several GraphQL endpoints (the host failed to start), the pinned `McpAuthOptions.Profile`'s model is checked too,
   and a schema reload of an endpoint the tools are not served from is not refused because of them.

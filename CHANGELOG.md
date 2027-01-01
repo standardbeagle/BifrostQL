@@ -72,6 +72,13 @@ apply each breaking or behaviour-change step on the way.
 
 ## Unreleased
 
+- **`_canCreate`, `_fileUploadTarget`, `_fileUpload` and `_fileDelete` answer for the tables `_dbSchema` lists to the
+  caller.** Where one of them would refuse or answer `false` for a table it does not list, the answer is `The requested
+  table was not found.` A write the caller may make still succeeds, and a listed table keeps its messages. A bare name
+  that several schemas have is the one table of them the caller is shown.
+- **The gRPC door settles the caller and the method before it reads the request message.** A method that is not
+  available to the caller is `UNIMPLEMENTED`, or `UNAUTHENTICATED` without a credential, whatever message is sent.
+
 - **Breaking: the sign-in limits of the Redis and PostgreSQL doors count failures, as the LDAP door's do.** A sign-in
   does not count. `MaxAuthAttemptsPerAccount` is per address and account, with a default of 10 at both doors. The new `MaxAuthAttemptsPerAccountAcrossSources` (100) limits one account over all addresses, and
   an address that signed in to the account in the last 24 hours is not refused by it. Raise `MaxAuthAttemptsPerAccount` for

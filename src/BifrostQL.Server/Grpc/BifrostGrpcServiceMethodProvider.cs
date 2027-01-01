@@ -1,3 +1,4 @@
+using BifrostQL.Core.Auth;
 using BifrostQL.Core.Model;
 using Grpc.AspNetCore.Server.Model;
 using Grpc.Core;
@@ -11,7 +12,8 @@ namespace BifrostQL.Server.Grpc
     /// table + row message; the contract-driven <see cref="GrpcMessageCodec"/> does the protobuf
     /// encode/decode inside <see cref="BifrostDynamicGrpcService"/>.
     ///
-    /// <para>The method SET is the full model (routing is not authorization); every call is scoped by
+    /// <para>The method SET is the full model (routing is not authorization); each method's endpoint
+    /// carries the <see cref="GrpcTableRpc"/> that <see cref="GrpcListenerIsolation"/> checks for the caller, every call is scoped by
     /// the caller's identity through the pipeline, and reflection advertises only the permitted subset.
     /// This is Grpc.AspNetCore's supported dynamic-service seam
     /// (<see cref="IServiceMethodProvider{TService}"/>).</para>
@@ -38,6 +40,8 @@ namespace BifrostQL.Server.Grpc
             foreach (var rpc in contract.Service.Methods)
             {
                 var table = tables[TableNameOf(rpc)];
+                // What GrpcListenerIsolation checks before the request message is read.
+                var metadata = new object[] { new GrpcTableRpc(table, ActionOf(rpc)) };
                 if (rpc.ServerStreaming)
                 {
                     // Streaming output type is the row message itself; the input type carries the
@@ -47,9 +51,9 @@ namespace BifrostQL.Server.Grpc
                     var method = new Method<byte[], byte[]>(
                         MethodType.ServerStreaming, serviceName, rpc.Name, BytesMarshaller, BytesMarshaller);
                     context.AddServerStreamingMethod(
-                        method, Array.Empty<object>(),
+                        method, metadata,
                         (service, request, responseStream, callContext) =>
-                            service.StreamAsync(table, requestMessage, rowMessage, request, responseStream, callContext));
+                            service.StreamAsync(requestMessage, rowMessage, request, responseStream, callContext));
                 }
                 else if (rpc.Name.StartsWith("Get", StringComparison.Ordinal))
                 {
@@ -58,9 +62,9 @@ namespace BifrostQL.Server.Grpc
                     var method = new Method<byte[], byte[]>(
                         MethodType.Unary, serviceName, rpc.Name, BytesMarshaller, BytesMarshaller);
                     context.AddUnaryMethod(
-                        method, Array.Empty<object>(),
+                        method, metadata,
                         (service, request, callContext) =>
-                            service.GetAsync(table, requestMessage, rowMessage, request, callContext));
+                            service.GetAsync(requestMessage, rowMessage, request, callContext));
                 }
                 else if (rpc.Name.StartsWith("List", StringComparison.Ordinal))
                 {
@@ -69,9 +73,9 @@ namespace BifrostQL.Server.Grpc
                     var method = new Method<byte[], byte[]>(
                         MethodType.Unary, serviceName, rpc.Name, BytesMarshaller, BytesMarshaller);
                     context.AddUnaryMethod(
-                        method, Array.Empty<object>(),
+                        method, metadata,
                         (service, request, callContext) =>
-                            service.ListAsync(table, requestMessage, rowMessage, request, callContext));
+                            service.ListAsync(requestMessage, rowMessage, request, callContext));
                 }
                 else // Insert / Update / Delete — the write surface, present only for allow-listed
                 {    // tables when writes are globally enabled (contract-driven; unregistered otherwise).
@@ -80,17 +84,17 @@ namespace BifrostQL.Server.Grpc
                     var method = new Method<byte[], byte[]>(
                         MethodType.Unary, serviceName, rpc.Name, BytesMarshaller, BytesMarshaller);
                     if (rpc.Name.StartsWith("Insert", StringComparison.Ordinal))
-                        context.AddUnaryMethod(method, Array.Empty<object>(),
+                        context.AddUnaryMethod(method, metadata,
                             (service, request, callContext) =>
-                                service.InsertAsync(table, requestMessage, responseMessage, request, callContext));
+                                service.InsertAsync(requestMessage, responseMessage, request, callContext));
                     else if (rpc.Name.StartsWith("Update", StringComparison.Ordinal))
-                        context.AddUnaryMethod(method, Array.Empty<object>(),
+                        context.AddUnaryMethod(method, metadata,
                             (service, request, callContext) =>
-                                service.UpdateAsync(table, requestMessage, responseMessage, request, callContext));
+                                service.UpdateAsync(requestMessage, responseMessage, request, callContext));
                     else // Delete
-                        context.AddUnaryMethod(method, Array.Empty<object>(),
+                        context.AddUnaryMethod(method, metadata,
                             (service, request, callContext) =>
-                                service.DeleteAsync(table, requestMessage, responseMessage, request, callContext));
+                                service.DeleteAsync(requestMessage, responseMessage, request, callContext));
                 }
             }
         }
@@ -103,6 +107,12 @@ namespace BifrostQL.Server.Grpc
                     return rpc.Name[verb.Length..];
             return rpc.Name;
         }
+
+        private static PolicyAction ActionOf(GrpcMethod rpc)
+            => rpc.Name.StartsWith("Insert", StringComparison.Ordinal) ? PolicyAction.Create
+                : rpc.Name.StartsWith("Update", StringComparison.Ordinal) ? PolicyAction.Update
+                : rpc.Name.StartsWith("Delete", StringComparison.Ordinal) ? PolicyAction.Delete
+                : PolicyAction.Read;
 
         /// <summary>Maps a <c>Get&lt;Table&gt;Response</c> output type to the <c>&lt;Table&gt;Row</c> message name.</summary>
         private static string RowMessageOf(string getResponseType)

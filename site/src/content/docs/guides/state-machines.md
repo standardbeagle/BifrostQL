@@ -83,7 +83,7 @@ mutation {
 }
 ```
 
-An illegal transition (such as `pending` to `deceased`) or a transition requested without a qualifying grant fails with the generic message and the default `extensions.code`, `BIFROST_EXECUTION_ERROR`:
+An illegal transition (such as `pending` to `deceased`) or a transition requested without a qualifying grant fails with the generic message and `extensions.code: "VALIDATION_FAILED"`:
 
 ```graphql
 mutation {
@@ -98,7 +98,7 @@ mutation {
     {
       "message": "State transition is not permitted.",
       "extensions": {
-        "code": "BIFROST_EXECUTION_ERROR"
+        "code": "VALIDATION_FAILED"
       }
     }
   ]
@@ -184,7 +184,7 @@ main.week_submissions {
 }
 ```
 
-The sentence answers only a caller whom a listed column names: the stored author, or an actor the record lists. Every other refusal keeps `State transition is not permitted.`: an undeclared transition, a missing grant, an unknown author, an empty or missing record, and a caller with no audit actor. The error code stays `BIFROST_EXECUTION_ERROR`.
+The sentence answers only a caller whom a listed column names: the stored author, or an actor the record lists. Every other refusal keeps `State transition is not permitted.`: an undeclared transition, a missing grant, an unknown author, an empty or missing record, and a caller with no audit actor. The error code is `VALIDATION_FAILED` for every one of these refusals.
 
 ## Query the allowed next states
 

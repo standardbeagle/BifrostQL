@@ -135,6 +135,7 @@ demos, the stage that runs BifrostQL behind them, and two thin wrappers:
 | `stage/dry-run.mjs <name>` | Run a segment against its live stage without the engine (minutes, not a render) |
 | `stage/doors.mjs` | A host's front doors through real clients: the take's certificate and login secrets, psql, redis-cli and curl on OData |
 | `stage/schema-page.mjs` | A dark SSMS-style page of a SQL Server schema (tables, keys, row counts) |
+| `stage/queries.mjs` | What SQL Server ran for one request, from its own statistics (`countQueries`), and the page that shows it, a line per query |
 | `stage/console-page.mjs` | Pages in large type: a GraphQL/SQL console whose Run button sends the real request, a settings file and a source excerpt read from disk |
 | `stage/shop-assistant.mjs` | The Shop database behind `hosts/McpHost`, and real coding-assistant sessions over its MCP server, one per person |
 | `stage/assistant.mjs` | One headless Claude Code session with a single MCP server, and the page that shows its steps |
@@ -162,7 +163,8 @@ demos/<name>/
 Start from `demos/build-from-legacy-db/`. `demo.json` holds only the
 story: `name`, `posterAt`, `setup`, the segments and the narration lines. The
 rest comes from `house.json`: `viewport` 1920x1080, `uiZoom` 1.5 (apps render
-at 1280x720 CSS px, legible at 1080p), `fps` 30, `captionBand` 100,
+at 1280x653 CSS px, legible at 1080p: the caption band takes the rest), `fps`
+30, `captionBand` 100,
 `lint.strict`, the band `brand`, `cardBrand`, the voice, and the end card's
 length, kicker and `cta` (for the segment with id `card-outro`). A demo that
 needs another value sets just that key. The film is one `raw` browser
@@ -315,9 +317,9 @@ it). Do not render fake apps: a legacy app on screen is a real program,
 recorded running, and the narration says it is a sample.
 
 Iterate on the take with the dry run before rendering. It brings the stage
-up, opens the frame page at 1280x720 and runs the segment with a stand-in
-driver whose clicks are real mouse clicks at the target's centre; narration
-and stagecraft are skipped, a screenshot is saved at each `d.say`
+up, opens the frame page at 1280x653 (the film's picture less the caption
+band) and runs the segment with a stand-in driver whose clicks are real mouse
+clicks at the target's centre; narration and stagecraft are skipped, a screenshot is saved at each `d.say`
 (`out/dry-run/`), and a failure saves the frame and its aria snapshot:
 
 ```bash

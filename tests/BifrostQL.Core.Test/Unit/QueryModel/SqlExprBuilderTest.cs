@@ -87,9 +87,8 @@ public sealed class SqlExprBuilderTest
     {
         var b = SqlExprBuilder.For(UsersTable());
 
-        // ROUND requires the portable (value, digits) form; the one-argument form is disallowed
-        // because SQL Server's ROUND mandates the length argument.
-        var act = () => b.Fn("ROUND", b.Col("Id"));
+        // ROUND takes a value and an optional digit count, never a third argument.
+        var act = () => b.Fn("ROUND", b.Col("Id"), b.Lit(1), b.Lit(2));
 
         act.Should().Throw<SqlExprBuildException>().WithMessage("*ROUND*");
     }

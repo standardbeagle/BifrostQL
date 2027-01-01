@@ -1,0 +1,92 @@
+{
+  "name": "prometheus-metrics",
+  "posterAt": 90.0,
+  "setup": {
+    "upstream": "./upstream.mjs",
+    "waitFor": "http://127.0.0.1:5391/",
+    "upstreamReadyMs": 180000
+  },
+  "segments": [
+    {
+      "id": "film",
+      "type": "browser",
+      "raw": true,
+      "contentFrame": "app",
+      "url": "http://127.0.0.1:5391/",
+      "script": "./segments/film.mjs",
+      "keep": [
+        [
+          "mark:open",
+          "end"
+        ]
+      ],
+      "endAt": "mark:tagline-0.7"
+    },
+    {
+      "id": "card-outro",
+      "title": "Business numbers in Prometheus",
+      "sub": "BifrostQL is a .NET library that serves APIs and Prometheus metrics from your SQL database."
+    }
+  ],
+  "narration": {
+    "segments": [
+      {
+        "id": "n1",
+        "text": "On Tuesday, checkout stopped taking orders. Sam's servers stayed green because they were up, and nothing was watching orders. <#0.2#> BifrostQL adds the numbers from the orders table."
+      },
+      {
+        "id": "n2",
+        "text": "Prometheus can't read a table by itself, so usually somebody writes or runs another program in between. It's called an exporter."
+      },
+      {
+        "id": "n3",
+        "text": "BifrostQL is a .NET library in front of the SQL database you already have. This metadata block on dbo.orders counts orders, adds up totals, and splits by region and status."
+      },
+      {
+        "id": "n4",
+        "text": "Order numbers shouldn't be public, so /metrics needs a bearer token. Without it, curl gets 401. <#0.2#> With it, shop_orders gives counts and shop_orders_sum gives dollars."
+      },
+      {
+        "id": "n5",
+        "text": "Prometheus has that token, and its page of targets lists the shop as up."
+      },
+      {
+        "id": "n6",
+        "text": "Sam asks Prometheus for the order total, then asks SQL Server. Both say <#0.2#> 852 dollars.",
+        "minimax": {
+          "emotion": "happy"
+        }
+      },
+      {
+        "id": "n7",
+        "text": "Split by region, it's two orders in east and three in west, and each region gets its own line."
+      },
+      {
+        "id": "n8",
+        "text": "Here's a graph of the dollar total. A hundred-dollar order lands in SQL Server. A few seconds later, <#0.25#> the line steps up to 952 dollars.",
+        "minimax": {
+          "emotion": "happy"
+        }
+      },
+      {
+        "id": "n9",
+        "text": "Prometheus asks every few seconds, so orders that land in between show up as one step.",
+        "minimax": {
+          "emotion": "calm"
+        }
+      },
+      {
+        "id": "n10",
+        "text": "That's the same screen from Tuesday, and now it shows <#0.2#> six orders beside the servers. When that number stays flat on a busy afternoon, Sam sees it.",
+        "minimax": {
+          "emotion": "happy"
+        }
+      },
+      {
+        "id": "n11",
+        "at": "card-outro+0.35",
+        "text": "Sam has orders in Prometheus now, and didn't write an exporter."
+      }
+    ]
+  }
+}

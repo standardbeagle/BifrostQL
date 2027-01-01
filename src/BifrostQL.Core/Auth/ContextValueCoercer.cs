@@ -64,7 +64,7 @@ internal static class ContextValueCoercer
         }
     }
 
-    private static bool IsCoercionFailure(Exception ex) =>
+    internal static bool IsCoercionFailure(Exception ex) =>
         ex is FormatException or InvalidCastException or OverflowException or ArgumentException;
 
     internal static object ConvertToClrType(ITypeMapper typeMapper, object value, ColumnDto column)

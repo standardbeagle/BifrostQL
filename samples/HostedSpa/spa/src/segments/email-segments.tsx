@@ -1,12 +1,12 @@
 import { useMemo, useState } from 'react';
 import {
   buildColumns,
-  entityKeyToQueryName,
   useAppMetadata,
 } from '@bifrostql/app-shell';
 import { BifrostTable } from '@bifrostql/react';
 import { getEmailSegmentOptions } from './segment-definitions';
 import type { AppMetadataWithSegments } from './segment-definitions';
+import { useQueryNames, withQueryNames } from '../common/query-names';
 
 /** Stable test id prefix for the screen and its sub-states. */
 const TEST_ID = 'email-segments';
@@ -32,7 +32,8 @@ const TEST_ID = 'email-segments';
  * Must be mounted within an `AppShellProvider`, inside `AppLayout` /
  * `ProtectedRoute`.
  */
-export function EmailSegments() {
+function EmailSegmentsScreen() {
+  const resolveName = useQueryNames();
   const { data, entities, isLoading, isError, error } = useAppMetadata();
 
   // `emailSegments` is an additive top-level overlay key not modeled on the
@@ -57,8 +58,8 @@ export function EmailSegments() {
   }, [selected, entities]);
 
   const queryName = useMemo(
-    () => (selected ? entityKeyToQueryName(selected.entityKey) : ''),
-    [selected],
+    () => (selected ? resolveName(selected.entityKey) : ''),
+    [selected, resolveName],
   );
 
   if (isLoading) {
@@ -127,3 +128,5 @@ export function EmailSegments() {
     </section>
   );
 }
+
+export const EmailSegments = withQueryNames(EmailSegmentsScreen);

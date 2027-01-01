@@ -154,7 +154,7 @@ Both checks run before `ExecuteAsync`. A grant denial returns
 | `Task<int> DeleteAsync(string table, IReadOnlyDictionary<string, object?> key, IReadOnlyDictionary<string, object?>? state = null)` | Deletes one row (soft where the table declares it) and returns the rows affected. Optional `state` seeds `MutationState`, as on `InsertAsync`. | `ACCESS_DENIED`, `OPERATION_ID_REQUIRED`, `PARTIAL_PRIMARY_KEY`, `FOREIGN_KEY_VIOLATION`, `INVALID_VALUE`, `STATEMENT_TIMEOUT`, `DATABASE_ERROR` |
 | `Task LockRowAsync(string table, IReadOnlyDictionary<string, object?> key)` | Locks one row until the transaction ends. See [Serializing on a row](#serializing-on-a-row). | `LOCK_ROW_NOT_FOUND`, `ROW_LOCK_UNSUPPORTED`, `PARTIAL_PRIMARY_KEY`, `ACCESS_DENIED`, `INVALID_VALUE`, `STATEMENT_TIMEOUT`, `DATABASE_ERROR` |
 
-Data-access methods can also throw an uncoded `BifrostExecutionError` (the client sees `extensions.code` `BIFROST_EXECUTION_ERROR`) for an unknown table or column, an invalid sort token, a write or lock called from a query operation, an approval-gated table, or validation and state-machine refusals.
+Data-access methods can also throw an uncoded `BifrostExecutionError` (the client sees `extensions.code` `BIFROST_EXECUTION_ERROR`) for an unknown table or column, an invalid sort token, a write or lock called from a query operation, an approval-gated table, or validation refusals; state-machine refusals carry `VALIDATION_FAILED`.
 
 Passing `state` to `InsertAsync`, `UpdateAsync`, or `DeleteAsync` copies those entries into that write's `MutationTransformContext.MutationState` and `MutationObserverContext.MutationState`, so transformers and hooks can reuse a row the operation already read without querying it again.
 
@@ -188,8 +188,9 @@ var latestStopped = await context.QueryAsync(
   `LessThan(null)` is refused with `INVALID_VALUE` before any SQL runs, because nothing is less than
   null and the read would quietly find nothing; catching it leaves a mutation transaction usable.
   A value the column cannot read at execution time, such as a malformed date, fails with
-  `INVALID_VALUE` on PostgreSQL and ends a mutation operation even if caught (see
-  [One transaction per mutation operation](#one-transaction-per-mutation-operation)).
+  `INVALID_VALUE` on PostgreSQL, SQL Server, and MySQL and ends a mutation operation even if caught
+  (see [One transaction per mutation operation](#one-transaction-per-mutation-operation)). MySQL
+  compares text with a number leniently, so that comparison is no error, while a bad date is.
 
   To find a person's latest date before a target:
 
@@ -375,7 +376,7 @@ it before the statement rather than catching the failure.
 
 | Failure | Error code | Ends the operation if caught? |
 |---|---|---|
-| A read, write, or lock SQL statement fails (constraint violation, timeout, database conversion error such as a malformed PostgreSQL date or `uuid`) | `CONFLICT`, `EXCLUSION_VIOLATION`, `FOREIGN_KEY_VIOLATION`, `INVALID_VALUE`, `STATEMENT_TIMEOUT`, `DATABASE_ERROR` | Yes |
+| A read, write, or lock SQL statement fails (constraint violation, timeout, database conversion error such as a malformed date or `uuid`) | `CONFLICT`, `EXCLUSION_VIOLATION`, `FOREIGN_KEY_VIOLATION`, `INVALID_VALUE`, `STATEMENT_TIMEOUT`, `DATABASE_ERROR` | Yes |
 | A write is refused inside its transaction by policy, the validator, the state machine, a concurrency token, an invalid update/delete key shape, or a table that requires an operation id | `ACCESS_DENIED`, `CONFLICT`, `PARTIAL_PRIMARY_KEY`, `NO_UPDATE_COLUMNS`, `OPERATION_ID_REQUIRED`, or none | Yes |
 | `LockRowAsync` finds no row in the caller's tenant, gets a partial/missing key, runs on a dialect with no row lock, or targets a forbidden table or missing tenant | `LOCK_ROW_NOT_FOUND`, `PARTIAL_PRIMARY_KEY`, `ROW_LOCK_UNSUPPORTED`, `ACCESS_DENIED` | No (on MySQL, finish quickly after `LOCK_ROW_NOT_FOUND`) |
 | A read is refused before SQL runs: read-denied column in `columns`, `where`, or `sort`, a change-history table, an unknown table or column, an invalid sort token, or `LessThan(null)` | `ACCESS_DENIED`, `INVALID_VALUE` (`LessThan(null)`), or none | No |

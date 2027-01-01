@@ -23,7 +23,8 @@ namespace BifrostQL.Server.Resp
         /// <see cref="IRespCredentialStore"/> (the identity source AUTH authenticates against) —
         /// a hard requirement, resolved fail-fast at startup, so an auth-required port can never
         /// come up without an identity source. It also registers the built-in command handlers: GET,
-        /// MGET, EXISTS, TYPE, HGETALL, HGET, SCAN, and the SET, HSET, DEL and MSET write commands.
+        /// MGET, EXISTS, TYPE, HGETALL, HGET, HMGET, SCAN, and the SET, HSET, HMSET, DEL and MSET write
+        /// commands.
         /// Any other <see cref="IRespCommandHandler"/> registered in DI joins the connection
         /// handler's dispatch table.
         /// </summary>

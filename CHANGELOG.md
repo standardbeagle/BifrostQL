@@ -72,6 +72,13 @@ apply each breaking or behaviour-change step on the way.
 
 ## Unreleased
 
+- **`_canCreate`, `_fileUploadTarget`, `_fileUpload` and `_fileDelete` answer for the tables `_dbSchema` lists to the
+  caller.** Where one of them would refuse or answer `false` for a table it does not list, the answer is `The requested
+  table was not found.` A write the caller may make still succeeds, and a listed table keeps its messages. A bare name
+  that several schemas have is the one table of them the caller is shown.
+- **The gRPC door settles the caller and the method before it reads the request message.** A method that is not
+  available to the caller is `UNIMPLEMENTED`, or `UNAUTHENTICATED` without a credential, whatever message is sent.
+
 - **Breaking: the sign-in limits of the Redis and PostgreSQL doors count failures, as the LDAP door's do.** A sign-in
   does not count. `MaxAuthAttemptsPerAccount` is per address and account, with a default of 10 at both doors. The new `MaxAuthAttemptsPerAccountAcrossSources` (100) limits one account over all addresses, and
   an address that signed in to the account in the last 24 hours is not refused by it. Raise `MaxAuthAttemptsPerAccount` for
@@ -175,6 +182,18 @@ apply each breaking or behaviour-change step on the way.
 
 ### Changed
 
+- **Behavior change: only the approval engine writes `pending_changes`, on every endpoint.** The rule held on an endpoint
+  whose own metadata sets `approval: enabled`. It now holds on every endpoint that serves the table, also where no table
+  requires approval: inserts, updates and deletes through BifrostQL are refused with `ACCESS_DENIED`, a `retain` or `ttl`
+  purge of that table included, and a read returns the changes the caller may see there. `approve` and `reject` work as
+  before, and so does your own SQL. A table named `pending_changes` without all of the queue's columns is not affected
+  on an endpoint without `approval`.
+
+- **Breaking: a workflow trigger that could never start is refused when the configuration loads.** An `on-state-transition`
+  trigger needs `table`, `from` and `to`, an `on-mutation` trigger needs `table` and an `action` of `insert`, `update`
+  or `delete`, and a `scheduled` trigger needs `runOnTick: true` or a positive `intervalSeconds`. Without one of
+  these the workflow loaded and never ran, and nothing said so. The error detail names the workflow and the key. A
+  configuration with such a trigger has to be completed or the workflow removed.
 - **Breaking: WordPress and Drupal account data is hidden unless you publish it.** In versions after NuGet
   `0.4.1326`, the columns `user_pass` and `user_activation_key` of `wp_users`, `activation_key` of `wp_signups` and
   `pass` of Drupal's `users_field_data`, and the tables `wp_usermeta` and Drupal's `sessions`, have
@@ -309,6 +328,35 @@ apply each breaking or behaviour-change step on the way.
 
 ### Fixed
 
+- **A change to a hidden table that requires approval can be found and decided.** A `ttl` purge of a table with
+  `visibility: hidden` and `approval: enabled` queues its deletes, and `approve` and `reject` answered that the table is
+  unavailable. They now work for a caller with the table's `approver-role`, and `pending_changes` lists the table's
+  changes for that caller, with their values, as it does for a published table. Any other caller still gets that answer
+  and sees no more changes than before. The table itself stays out of the schema. Both fields are in the schema also
+  when the only table with `approval` is hidden.
+- **The HostedSpa sample's login page signs you in.** The page posted `username` where `/auth/login` reads `login`,
+  so every attempt was refused; after a sign-in it would have stayed on the login screen; and every screen asked
+  for a permission, `main.members.read`, that no login holds. The field is now labelled Email, a sign-in opens the
+  dashboard, and the screens ask for a signed-in session only. The member list is also reachable and shows its
+  rows: the navigation links and the address now move the app, and the screens query `members`, as the server
+  names it, not `main_members`.
+
+- **A `;` inside a text literal of a computed column is part of the text.** `computed-expr` and `computed-sql`
+  split entries at every `;`, so `c:String:name || '; ' || email` loaded without complaint and `c` returned the
+  name alone. A literal that never closes is now refused.
+
+- **A computed column entry that cannot work now stops the load, where it was skipped or failed later.** This covers
+  `computed-expr`, `computed-sql`, `computed-plugin` and `file-folder`, so a host that started before may not now.
+  The message names the table, the key and the entry. Refused: too few parts, a name that is not a GraphQL name, an
+  empty type or expression, and a `computed-plugin` fourth part other than `depends=`. A `computed-expr` function
+  called with the wrong number of arguments is refused too.
+
+- **`ROUND(price)` works on SQL Server.** `ROUND` takes one or two arguments, in `computed-expr` and in
+  `SqlExprBuilder`; SQL Server, which has no one-argument form, gets `ROUND(price, 0)`.
+
+- **`ROUND(x, 2)` works on PostgreSQL,** over `numeric` and float columns. The digit count was bound as a type
+  `round` does not take, and `round` takes no float with a count, so selecting the column failed with a database error. A whole number written in a `computed-expr` is also
+  bound as an integer on every database, where it was a decimal, which the SQLite driver binds as text.
 - **`_dbSchema` no longer calls a column writable that only the server fills.** `writable` is now `false` on identity,
   computed and `populate` columns, where `isReadOnly` is `true`, for every caller. `BifrostTable`, `useBifrostTable`,
   `FieldControl` and `usePolicy().writable()` follow it, so they no longer offer an editor whose value is not kept.
@@ -452,6 +500,19 @@ apply each breaking or behaviour-change step on the way.
 
 - **A SQLite table whose column names differ only in characters GraphQL does not allow loads.** `first-name` and
   `first_name` become `first_name` and `first_name_1`, as on the other engines.
+- **Workflows reach tables by schema and run from your own routes on a host with several endpoints.** A step's
+  `table`, and every `IBifrostWorkflowExecutor` call, now takes `schema.name` as well as a bare name that only one
+  schema defines. A route of your own such as `/orders/{id}/pay`, whose path names no GraphQL endpoint, now uses
+  `Workflows:Endpoint` and runs as that request's caller; without the setting it is refused as before. A GraphQL
+  request on an unknown path is still refused. If the setting names an endpoint that is not registered, such a route
+  is now refused even on a host with one endpoint, as scheduled runs already are. `IPolicyGateAccessor` on such a
+  route judges the same database.
+- **A write's workflows and audit row stay in the database of the write.** An `on-mutation` or `on-state-transition`
+  run, and the audit row of a state transition, now use the endpoint the write happened on, through HTTP, gRPC,
+  pgwire or RESP. Before, a host with several endpoints either ran them in the `Workflows:Endpoint` database when no
+  request named an endpoint, which could be the wrong one, or refused them. `Workflows:Endpoint` now applies only to
+  runs that no write started, such as your own routes and scheduled runs. A write on a model that no endpoint built
+  is refused its run and audit row on a host with several endpoints, and the log says why.
 - **The engine metrics count every write.** Only a write that changed a row was counted, always as a success, so a
   failing or refused write did not show, and writes had no durations. Each mutation field and each adapter write is
   now one `write` request with an outcome of `success`, `error` or `denied`, and records its transformer and SQL

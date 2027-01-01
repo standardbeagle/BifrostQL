@@ -1,0 +1,125 @@
+WEBVTT
+
+00:00:00.000 --> 00:00:03.118
+Sam's shop has one SQL Server database reached
+
+00:00:03.118 --> 00:00:05.829
+over GraphQL, Postgres, Redis, and gRPC.
+
+00:00:05.829 --> 00:00:08.201
+With separate rules, forgetting one
+
+00:00:08.501 --> 00:00:10.288
+shows a customer's email.
+
+00:00:10.288 --> 00:00:12.218
+BifrostQL answers all four,
+
+00:00:12.218 --> 00:00:14.148
+keeping rules in one place.
+
+00:00:14.647 --> 00:00:16.240
+Priya supports the west region
+
+00:00:16.240 --> 00:00:18.045
+and shouldn't see customer emails.
+
+00:00:18.045 --> 00:00:19.532
+Sam has Priya test the rules
+
+00:00:19.532 --> 00:00:20.700
+with all four clients.
+
+00:00:21.980 --> 00:00:24.484
+The customers table has a full email column.
+
+00:00:24.484 --> 00:00:27.159
+Each login says which region it belongs to. Sam
+
+00:00:27.159 --> 00:00:29.834
+writes two lines: read customers without email,
+
+00:00:29.834 --> 00:00:31.598
+and keep orders to that region.
+
+00:00:32.919 --> 00:00:35.480
+First, Priya asks GraphQL for email
+
+00:00:35.480 --> 00:00:37.602
+and gets refused. Drop email,
+
+00:00:37.852 --> 00:00:40.309
+and three names come back: Ada Park,
+
+00:00:40.309 --> 00:00:42.083
+Ben Ortiz, and Chloe Webb.
+
+00:00:43.483 --> 00:00:44.891
+Select star shows two
+
+00:00:44.891 --> 00:00:46.299
+columns and no email.
+
+00:00:46.299 --> 00:00:47.238
+Ask for email,
+
+00:00:47.538 --> 00:00:50.363
+and psql says the column doesn't exist.
+
+00:00:51.701 --> 00:00:53.696
+Sorting can leak too, because row
+
+00:00:53.696 --> 00:00:56.053
+order hints at addresses you can't see.
+
+00:00:56.053 --> 00:00:58.532
+Priya sorts by email, then filters on it.
+
+00:00:58.832 --> 00:01:01.472
+Both are refused in psql and GraphQL.
+
+00:01:03.667 --> 00:01:06.620
+Both redis-cli and grpcurl return Ada Park.
+
+00:01:06.620 --> 00:01:08.199
+Neither shows an email.
+
+00:01:09.648 --> 00:01:12.512
+What about orders? SQL Server holds five,
+
+00:01:12.512 --> 00:01:15.585
+three west and two east. grpcurl gives Priya
+
+00:01:15.835 --> 00:01:18.104
+1, 3, and 4.
+
+00:01:20.066 --> 00:01:22.862
+In redis-cli, west's order 1 comes back.
+
+00:01:22.862 --> 00:01:24.749
+East's order 2 returns nil,
+
+00:01:25.049 --> 00:01:28.688
+the same as order 999, which doesn't exist.
+
+00:01:29.605 --> 00:01:32.024
+Deleting order 2 in redis-cli answers
+
+00:01:32.324 --> 00:01:35.105
+zero, because for Priya there's no order 2.
+
+00:01:35.105 --> 00:01:37.110
+Sam checks SQL Server directly.
+
+00:01:37.110 --> 00:01:38.598
+Order 2 is still there.
+
+00:01:39.862 --> 00:01:44.141
+psql and GraphQL match grpcurl:
+
+00:01:44.141 --> 00:01:46.763
+orders 1, 3, and 4.
+
+00:01:47.550 --> 00:01:49.818
+Sam's two lines cover all four clients.
+

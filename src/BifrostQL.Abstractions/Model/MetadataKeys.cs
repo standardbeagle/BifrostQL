@@ -158,7 +158,8 @@ namespace BifrostQL.Core.Model
 
             /// <summary>
             /// Table-level virtual folder columns for CMS/DAM-style file listings.
-            /// Format: <c>field:JSON:local:folder=assets/{Id},depends=Id</c>.
+            /// Format: <c>field:JSON:local:folder=assets/{Id},depends=Id</c>; <c>;</c> separates
+            /// entries. An entry of another shape fails model load.
             /// </summary>
             public const string Folder = "file-folder";
         }
@@ -363,12 +364,15 @@ namespace BifrostQL.Core.Model
             /// <summary>
             /// Table-level SQL computed columns. Format:
             /// <c>name:GraphQlType:{column} + {other}; other:String:{first} || ' ' || {last}</c>.
+            /// A <c>;</c> inside a <c>'...'</c> text literal is part of the literal. An entry of
+            /// another shape, or a literal that never closes, fails model load.
             /// </summary>
             public const string Sql = "computed-sql";
 
             /// <summary>
             /// Table-level provider computed columns. Format:
-            /// <c>name:GraphQlType:provider:depends=id,email</c>.
+            /// <c>name:GraphQlType:provider:depends=id,email</c>; the <c>depends</c> part is optional,
+            /// and <c>;</c> separates entries. An entry of another shape fails model load.
             /// </summary>
             public const string Provider = "computed-plugin";
 
@@ -380,7 +384,9 @@ namespace BifrostQL.Core.Model
             /// literals (<c>'...'</c>), numeric literals, allow-listed function calls
             /// (<c>UPPER(x)</c>, <c>COALESCE(a, b)</c>, …), and <c>||</c> concatenation.
             /// Lowered to parameterized, dialect-specific SQL — no verbatim-SQL path, no
-            /// lexical blocklist.
+            /// lexical blocklist. <c>;</c> separates entries, except inside a string literal, where a
+            /// quote is written <c>''</c>. An entry of another shape, a literal that never closes, or a
+            /// function called with the wrong number of arguments fails model load.
             /// </summary>
             public const string Expression = "computed-expr";
         }

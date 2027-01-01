@@ -1,0 +1,78 @@
+{
+  "name": "table-feeds",
+  "posterAt": 84.0,
+  "setup": {
+    "upstream": "./upstream.mjs",
+    "waitFor": "http://127.0.0.1:5401/",
+    "upstreamReadyMs": 180000
+  },
+  "segments": [
+    {
+      "id": "film",
+      "type": "browser",
+      "raw": true,
+      "contentFrame": "app",
+      "url": "http://127.0.0.1:5401/",
+      "script": "./segments/film.mjs",
+      "keep": [
+        [
+          "mark:open",
+          "end"
+        ]
+      ],
+      "endAt": "mark:tagline-0.7"
+    },
+    {
+      "id": "card-outro",
+      "title": "Any table as a news feed",
+      "sub": "BifrostQL stands in front of your SQL database and serves tables as Atom feeds."
+    }
+  ],
+  "narration": {
+    "segments": [
+      {
+        "id": "n1",
+        "text": "Mia's customer Leo missed the shop's new tent because nobody remembered the email. Leo reads news in a feed reader. <#0.2#> BifrostQL turns the products table into a feed."
+      },
+      {
+        "id": "n2",
+        "text": "Mia's products table in SQL Server has a name, a description, and the date it was published. A feed reader can't read a table, so usually somebody writes an endpoint that turns those rows into Atom and keeps it running."
+      },
+      {
+        "id": "n3",
+        "text": "One rule on dbo.products has four settings. It takes the date from published_at, the title from name, and the text from description, then links each entry to the product's page. <#0.2#> There's no endpoint code to write."
+      },
+      {
+        "id": "n4",
+        "text": "The feed isn't public, so a reader needs a token Mia hands out. Without one, <#0.15#> curl gets a 401. With one, it returns the Atom feed: three products with their links, newest first."
+      },
+      {
+        "id": "n5",
+        "text": "In Miniflux, Leo adds the feed's address, and three entries appear. The address carries that same token, so Leo treats it like a key.",
+        "minimax": {
+          "emotion": "calm"
+        }
+      },
+      {
+        "id": "n6",
+        "text": "A feed that hasn't changed isn't sent twice. When Leo refreshes, the reader says which version it has, <#0.2#> and the server answers 304, not modified."
+      },
+      {
+        "id": "n7",
+        "text": "In SQL Server, Mia adds trekking poles for forty-five dollars with one INSERT."
+      },
+      {
+        "id": "n8",
+        "text": "Leo could wait for the next poll, but refreshes now. <#0.25#> There it is: a new entry on top, \"Trekking poles.\"",
+        "minimax": {
+          "emotion": "happy"
+        }
+      },
+      {
+        "id": "n9",
+        "at": "card-outro+0.35",
+        "text": "This time, nobody had to remember the email."
+      }
+    ]
+  }
+}

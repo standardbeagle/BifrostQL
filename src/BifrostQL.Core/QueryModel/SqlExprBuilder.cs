@@ -28,10 +28,10 @@ public sealed class SqlExprBuildException : Exception
 /// <list type="bullet">
 ///   <item><c>COALESCE</c> requires at least two arguments — a one-argument coalesce is pointless
 ///     and rejected by some engines.</item>
-///   <item><c>ROUND</c> requires exactly two arguments (value, digits). SQL Server's <c>ROUND</c>
-///     mandates the length argument, so the portable spelling always passes it; the one-argument
-///     form that MySQL/PostgreSQL/SQLite tolerate is deliberately disallowed to keep "build once,
-///     run on all four dialects" honest.</item>
+///   <item><c>ROUND</c> takes a value and an optional digit count (0 when omitted). SQL Server's
+///     <c>ROUND</c> mandates the count, so its dialect writes the 0; the other dialects render the
+///     one-argument call, which is the only ROUND a PostgreSQL <c>double precision</c> value
+///     has (its two-argument form takes <c>numeric</c> alone).</item>
 /// </list>
 /// </remarks>
 public static class SqlExprFunctions
@@ -44,7 +44,7 @@ public static class SqlExprFunctions
             ["LEN"] = (1, 1),
             ["BYTE_LEN"] = (1, 1),
             ["ABS"] = (1, 1),
-            ["ROUND"] = (2, 2),
+            ["ROUND"] = (1, 2),
             ["COALESCE"] = (2, null),
         };
 
@@ -170,7 +170,7 @@ public sealed class SqlExprBuilder
     /// <summary><c>ABS(x)</c>.</summary>
     public Expr Abs(Expr value) => Fn("ABS", value);
 
-    /// <summary><c>ROUND(value, digits)</c> — the portable two-argument form.</summary>
+    /// <summary><c>ROUND(value, digits)</c>. PostgreSQL has this form for <c>numeric</c> values only.</summary>
     public Expr Round(Expr value, Expr digits) => Fn("ROUND", value, digits);
 
     /// <summary><c>COALESCE(a, b, ...)</c> — at least two arguments.</summary>

@@ -460,9 +460,15 @@ public abstract class SqlDialectBase : ISqlDialect
         // Resolve the dialect name FIRST so an unknown function fails fast (naming the
         // symbol) before any argument is lowered — there is no pass-through path.
         var name = MapFunctionName(fn.Name);
-        var args = fn.Args.Select(lowerOperand);
+        var args = CompleteArguments(fn.Name, fn.Args.Select(lowerOperand).ToList());
         return $"{name}({string.Join(", ", args)})";
     }
+
+    /// <summary>
+    /// The lowered arguments of the portable function <paramref name="function"/>, plus any this
+    /// dialect's spelling requires and the portable call may leave out.
+    /// </summary>
+    private protected virtual IReadOnlyList<string> CompleteArguments(string function, IReadOnlyList<string> args) => args;
 
     private static string LowerCase(SqlExpr.Case node, Func<SqlExpr, string> lowerOperand)
     {

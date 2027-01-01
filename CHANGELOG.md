@@ -126,8 +126,10 @@ apply each breaking or behaviour-change step on the way.
   `computed-expr`, `computed-sql`, `computed-plugin` and `file-folder`, so a host that started before may not now.
   The message names the table, the key and the entry. Refused: too few parts, a name that is not a GraphQL name, an
   empty type or expression, and a `computed-plugin` fourth part other than `depends=`. A `computed-expr` function
-  called with the wrong number of arguments is refused too, including `ROUND(price)`, which SQLite, PostgreSQL and
-  MySQL ran: write `ROUND(price, 0)` (PostgreSQL has that form for `numeric` columns only).
+  called with the wrong number of arguments is refused too.
+
+- **`ROUND(price)` works on SQL Server.** `ROUND` takes one or two arguments, in `computed-expr` and in
+  `SqlExprBuilder`; SQL Server, which has no one-argument form, gets `ROUND(price, 0)`.
 
 - **Aggregates over a composite foreign key count only the row's own relations.** A declarative MCP include's
   `aggregate` joined on the first key column alone, so it summed and counted other rows' records. GraphQL `_agg`,

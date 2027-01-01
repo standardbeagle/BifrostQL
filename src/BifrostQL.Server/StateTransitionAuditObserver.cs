@@ -48,6 +48,7 @@ public sealed class StateTransitionAuditObserver : IStateTransitionObserver
         if (tenantId is not null)
             audit["tenant_id"] = ToAuditNumericValue(tenantId);
 
+        using var write = Core.Workflows.WriteEndpoint.Enter(transition.Model);
         await _executor.InsertAsync("audit_log", audit, BuildAuditContext(userContext));
     }
 

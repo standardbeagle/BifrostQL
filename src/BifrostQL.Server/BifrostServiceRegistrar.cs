@@ -42,7 +42,7 @@ namespace BifrostQL.Server
                 sp.GetRequiredService<IDocumentExecuter>(),
                 sp.GetRequiredService<PathCache<Inputs>>(),
                 sp,
-                sp.GetService<IConfiguration>()?["Workflows:Endpoint"]));
+                WorkflowCall.From(sp).Endpoint));
             services.AddSingleton<IReadOnlyDictionary<string, WorkflowDefinition>>(
                 new Dictionary<string, WorkflowDefinition>(StringComparer.OrdinalIgnoreCase));
             services.AddSingleton<IWorkflowDataExecutor>(sp => sp.GetRequiredService<IBifrostWorkflowExecutor>());

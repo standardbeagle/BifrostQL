@@ -1,0 +1,98 @@
+WEBVTT
+
+00:00:00.001 --> 00:00:03.268
+In this shop's SQL Server, order 5 is paid,
+
+00:00:03.568 --> 00:00:05.581
+and it has two payments in the table.
+
+00:00:06.077 --> 00:00:08.119
+Ana in accounts pressed Pay twice
+
+00:00:08.119 --> 00:00:10.161
+because nothing seemed to happen.
+
+00:00:10.161 --> 00:00:12.759
+Payment and status were separate requests,
+
+00:00:12.759 --> 00:00:15.358
+so the second press saved another payment.
+
+00:00:16.743 --> 00:00:19.380
+BifrostQL is a .NET library that serves
+
+00:00:19.380 --> 00:00:21.612
+your SQL schema as a GraphQL API.
+
+00:00:21.612 --> 00:00:24.317
+It also runs the steps in workflows.json
+
+00:00:24.317 --> 00:00:27.562
+as one transaction. Step one writes the payment.
+
+00:00:27.562 --> 00:00:30.470
+Step two moves the order from open to paid.
+
+00:00:31.904 --> 00:00:34.155
+In Program.cs, the app's own route
+
+00:00:34.155 --> 00:00:36.738
+for the Pay button starts the workflow.
+
+00:00:38.187 --> 00:00:39.311
+Ana pays order 4,
+
+00:00:39.311 --> 00:00:40.632
+which is still open.
+
+00:00:40.632 --> 00:00:41.756
+The route answers
+
+00:00:42.056 --> 00:00:44.916
+200, and the order's paid, with one payment.
+
+00:00:45.415 --> 00:00:46.634
+Ana presses Pay again.
+
+00:00:46.634 --> 00:00:48.406
+Step one writes another payment,
+
+00:00:48.406 --> 00:00:50.511
+but step two can't find an open order,
+
+00:00:50.511 --> 00:00:51.619
+so the route returns
+
+00:00:51.969 --> 00:00:52.972
+409.
+
+00:00:54.219 --> 00:00:55.930
+Order 4 still has
+
+00:00:56.230 --> 00:00:58.496
+one payment. SQL Server did issue
+
+00:00:58.496 --> 00:01:01.311
+payment number 4, yet no row has it. When
+
+00:01:01.311 --> 00:01:03.920
+step two failed, step one rolled back.
+
+00:01:05.280 --> 00:01:07.119
+Here's one limit: this workflow
+
+00:01:07.119 --> 00:01:08.838
+writes the amount it's given.
+
+00:01:08.838 --> 00:01:10.202
+To work it out in code,
+
+00:01:10.202 --> 00:01:12.041
+write a server operation in C#.
+
+00:01:12.716 --> 00:01:14.205
+Ana pressed Pay twice,
+
+00:01:14.205 --> 00:01:16.099
+and order 4 has one payment.
+

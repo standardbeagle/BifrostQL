@@ -164,9 +164,9 @@ public sealed class HostedSpaPolicyTests
     // ---- _grants: the delegate IGrantResolver's rows ----
 
     [Theory]
-    [InlineData("officer", new[] { "events.manage", "members.manage", "officer" })]
-    [InlineData("finance", new[] { "dues.manage", "finance" })]
-    [InlineData("member", new[] { "member" })]
+    [InlineData("officer", new[] { "events.manage", "members.manage", "officer", "signed-in" })]
+    [InlineData("finance", new[] { "dues.manage", "finance", "signed-in" })]
+    [InlineData("member", new[] { "member", "signed-in" })]
     public async Task Grants_SeededRole_ReturnsRoleAndTheResolvedPermissions(string role, string[] expected)
     {
         await using var factory = new PolicyFactory();
@@ -329,7 +329,7 @@ public sealed class HostedSpaPolicyTests
         Errors(root).Should().BeEmpty();
         root.GetProperty("data").GetProperty("_grants").EnumerateArray()
             .Select(g => g.GetString())
-            .Should().Equal("admin", "dues.manage", "events.manage", "members.manage");
+            .Should().Equal("admin", "dues.manage", "events.manage", "members.manage", "signed-in");
     }
 
     // ---- helpers ----

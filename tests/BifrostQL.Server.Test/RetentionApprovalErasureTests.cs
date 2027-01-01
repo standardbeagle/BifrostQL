@@ -158,7 +158,7 @@ public sealed class RetentionApprovalErasureTests : IAsyncLifetime
     [Theory]
     [InlineData("pending_changes(insert: { table: \"main.sessions\", op: \"delete\", intended_payload: \"{}\", state: \"pending\" })")]
     [InlineData("pending_changes(update: { id: 1, requester_context: \"{}\" })")]
-    [InlineData("pending_changes(upsert: { id: 1, requester_context: \"{}\" })")]
+    [InlineData("pending_changes(upsert: { id: 1, table: \"main.sessions\", op: \"delete\", intended_payload: \"{}\", state: \"pending\", requester_context: \"{}\" })")]
     [InlineData("pending_changes(delete: { id: 1 })")]
     [InlineData("pending_changes(sync: { id: 1, requester_context: \"{}\" })")]
     [InlineData("pending_changes(save: { _op: update, id: 1, requester_context: \"{}\" })")]

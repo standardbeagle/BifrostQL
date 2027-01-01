@@ -25,6 +25,13 @@ their fixes are in the full changelog.
 
 ### Changed
 
+- **Breaking: the table `outbox-table` names is closed to API callers, and opens for reading only.** No endpoint and no
+  profile of the host serves it, over GraphQL or any other protocol, until the endpoint's base metadata names it without
+  a wildcard and sets it visible: `dbo.__outbox { visibility: visible; tenant-filter: tenant; policy-actions: read }`.
+  Inserts, updates and deletes through the API are refused, also when `policy-actions` lists them: the event writer and the
+  dispatcher write the table, and your own SQL, triggers and functions queue rows as before. Add the rule where a screen or
+  an adapter reads the outbox through BifrostQL; `OutboxRequeue.RequeueAsync` and `retain`/`ttl` on the table
+  need none. `visibility: hidden` on the outbox no longer stops the model from loading.
 - **Breaking: the table `AddBifrostLocalAuth` signs users in from is served only when a rule names it.** No endpoint
   and no profile serves a table named as `LocalAuthOptions.UserTable` until the endpoint's base metadata names it without
   a wildcard and sets it visible: `dbo.app_users { visibility: visible; policy-actions: read }`, with the actions your

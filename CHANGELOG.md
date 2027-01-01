@@ -260,6 +260,14 @@ apply each breaking or behaviour-change step on the way.
 
 ### Fixed
 
+- **The app-metadata overlay follows the caller's read rules in all its parts.** In versions after NuGet `0.4.1326`,
+  `GET /_app-metadata` keeps saved views, the columns a relationship shows, and sorts and filters that follow a path
+  (`teams.name`) to the tables and columns the caller may read, as it does the grid's default columns. `workflows` is
+  `[]` on a host that serves a GraphQL endpoint, whether or not the overlay has entities. The `foreignKeyField` of a
+  child collection is looked up on the target table, so it is now served.
+- **One bad entry no longer stops the whole app-metadata overlay.** A row of `_bifrost_app_metadata` whose JSON cannot
+  be read is skipped with a warning in the log, and the other entries are served. An overlay file's entry for the same
+  table applies instead, if there is one. A `null` where the format expects a list or an object counts as absent.
 - **PostgreSQL: a `char(n)` value read from a row finds that row again.** A key or filter value on a `character` column is
   compared in the column's type, so the padding PostgreSQL adds to a shorter value no longer matters.
 

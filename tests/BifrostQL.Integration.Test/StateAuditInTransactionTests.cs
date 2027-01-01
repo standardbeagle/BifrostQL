@@ -118,6 +118,25 @@ public sealed class StateAuditInTransactionTests
         row["created_at"].Should().NotBeNull();
     }
 
+    /// <summary>The after-commit row, in the table no rule opens and in one opened for reading.</summary>
+    [Theory]
+    [InlineData(null)]
+    [InlineData("public.audit_log { policy-actions: read }")]
+    public async Task AnAfterCommitRow_IsWritten_WhetherOrNotTheTableIsServed(string? rule)
+    {
+        await using var host = await StartAsync("state_audit_after", "state-audit: after-commit", more: rule is null ? null : [rule]);
+
+        PostgresGraphQlHost.AssertNoErrors(await host.PostAsync("""mutation { tickets(update: { id: 1, status: "closed" }) }""", "7"));
+
+        var row = (await host.RowsAsync("SELECT * FROM audit_log")).Should().ContainSingle().Subject;
+        row["action"].Should().Be("public.tickets.open->closed");
+        row["entity_id"].Should().Be("""{"id":1}""");
+        row["actor_user_id"].Should().Be("7");
+        row["created_at"].Should().NotBeNull();
+        var read = (await host.PostAsync("{ audit_log { data { action } } }", "7")).RootElement.GetRawText();
+        read.Contains("\"errors\"").Should().Be(rule is null);
+    }
+
     [Fact]
     public async Task OnlyARowThatChangedState_IsAudited()
     {

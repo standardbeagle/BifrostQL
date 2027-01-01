@@ -1071,6 +1071,9 @@ namespace BifrostQL.Core.Model
             /// name; <c>audit_log</c> when absent. On a table or on <c>:root</c>. It may be a table
             /// with <c>visibility: hidden</c>. Model load refuses the key where the audit row is
             /// written after commit, which always writes to <c>audit_log</c>.
+            /// The table is not served to API callers until a base rule names it without a wildcard and
+            /// lists <c>read</c> or <c>create</c> in <c>policy-actions</c>; updates and deletes stay
+            /// refused. The same holds for <c>audit_log</c> where a table has a <c>state-column</c>.
             /// </summary>
             public const string AuditTable = "state-audit-table";
 
@@ -2164,6 +2167,8 @@ namespace BifrostQL.Core.Model
             /// history-enabled table with neither level set is rejected at model load. A plugin
             /// <c>history-writer</c> needs no history table, and a table-level
             /// <c>history-table</c> on such a table fails model load because nothing writes to it.
+            /// Another endpoint of the host does not serve the table until its base metadata names it
+            /// without a wildcard and sets <c>visibility: visible</c>, and then only for reading.
             /// <para>
             /// The column list is <see cref="HistoryColumns"/>. Per-table or shared is a routing
             /// choice; the shape is the same.

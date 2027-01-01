@@ -18,7 +18,7 @@ namespace BifrostQL.Core.Test.Sqlite;
 /// <c>change_set_deltas</c> holds full before/after images of every deferrable table's rows,
 /// with no tenant column and outside those tables' policies. When the model has a deferrable
 /// table, every API read of it is refused, whatever filter transformers the host composed, and
-/// <c>change_sets</c> stays readable. A model with no deferrable table serves neither; a same-named
+/// <c>change_sets</c> is readable where a rule names it. A model with no deferrable table serves neither; a same-named
 /// table without the store's columns is an ordinary table there.
 /// </summary>
 public sealed class DeferredDeltaStoreReadTests : IAsyncLifetime
@@ -32,6 +32,7 @@ public sealed class DeferredDeltaStoreReadTests : IAsyncLifetime
     {
         "main.widgets { deferrable: enabled; undo-window: 1h; concurrency-token: version; history: enabled }",
         ":root { history-table: main.__history }",
+        "main.change_sets { policy-actions: read }",
     };
 
     public async ValueTask InitializeAsync()

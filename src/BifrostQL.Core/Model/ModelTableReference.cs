@@ -22,7 +22,7 @@ namespace BifrostQL.Core.Model
         /// the existence check exists to catch. A bare reference matches by name alone
         /// (there is no schema to honor).
         ///
-        /// Only served tables match, except for the tables the model's own settings name (<see cref="EngineTable.Settings"/>) and the
+        /// Only served tables match, except for the outbox and audit tables the model's own metadata names and the
         /// undo store: <see cref="EngineTables"/> hides them, and this is how their engines find them.
         /// </summary>
         public static IDbTable? Find(IDbModel model, string qualified)

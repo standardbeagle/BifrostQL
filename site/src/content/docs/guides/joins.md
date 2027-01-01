@@ -1,369 +1,313 @@
 ---
-title: "GraphQL Table Joins, Foreign Keys, and M2M in BifrostQL"
-description: "Query related SQL tables as nested GraphQL fields. How BifrostQL infers joins from foreign keys and column names, plus many-to-many and composite keys."
+title: "GraphQL Table Joins, Foreign Keys, and Many-to-Many"
+description: "Query related SQL tables as nested GraphQL fields. Covers foreign keys, name matching, composite keys, many-to-many, and polymorphic joins."
 ---
 
-BifrostQL adds relationship fields directly to each generated table type. A to-one relationship (child to parent) returns the parent row object; a child collection (one-to-many or polymorphic) or many-to-many relationship returns a `<table>_paged` object with `data`, `total`, `offset`, and `limit` fields and accepts `filter`, `limit`, `offset`, and `sort` arguments.
+Your orders screen needs each order's customer name, line items, and product prices, which sit across four tables. BifrostQL reads your foreign keys and matching column names and exposes them as nested GraphQL fields you can fetch in one request. For single-table filters, sorting, and paging, see [Queries, Filtering, Sorting, and Paging](/BifrostQL/guides/queries/).
 
-## Automatic joins
+## Query related tables
 
-At model load, BifrostQL discovers relationships in this order:
-
-1. **Declared foreign keys** (single-column and composite), plus synthetic foreign keys injected by application-schema detection.
-2. **Name-based matches** for tables with a single-column primary key, skipped for columns already linked by a single-column foreign key or when the child already links to that parent.
-3. **Explicit `many-to-many` metadata** declarations.
-4. **Auto-detected many-to-many bridges** from junction tables with two non-composite foreign keys.
-5. **Polymorphic child collections** declared with `polymorphic-*` metadata.
-
-For name-based matching, BifrostQL takes any column whose name ends in `id` (other than bare `id`), strips `id` along with any trailing `_` or `-`, and singularizes the stem (`customerId` or `customer_id` becomes `customer`). If that stem matches another table's singularized name and the column's SQL data type equals that table's single-column primary key type, BifrostQL links the two tables. The parent table's primary key column can have any name (such as `id` or `customerId`).
-
-Name-based matching looks for the parent table in the child table's own schema first. If that schema has no match, BifrostQL links to the one schema in the database that defines the table. When two or more other schemas define it, no link is inferred; declare a foreign key instead. The same schema-resolution rule applies inside a table prefix group (for example, `app_order.customer_id` links to `app_customer`).
-
-Given these tables:
-
-```sql
-CREATE TABLE customers (
-  customerId INT PRIMARY KEY,
-  name NVARCHAR(100)
-);
-
-CREATE TABLE orders (
-  orderId INT PRIMARY KEY,
-  customerId INT,  -- strips 'id' -> 'customer', matches table customers (INT PK)
-  total DECIMAL(10,2)
-);
-```
-
-You can join from orders to customers:
+These examples run on the `shop` database from the [Quickstart](/BifrostQL/getting-started/): `customers`, `products`, `orders` (with a foreign key to `customers`), and `order_items` (with foreign keys to `orders` and `products`). Fetch orders with their customer, line items, and products in one request:
 
 ```graphql
 {
-  orders {
+  orders(limit: 2, sort: [id_asc]) {
     data {
-      orderId
-      total
-      customers {
-        name
+      id status
+      customers { name }
+      order_items {
+        total
+        data { quantity products { name price } }
       }
     }
   }
 }
 ```
 
-Example response:
+A to-one field (`orders.customers`, `order_items.products`) returns one object under the parent table's GraphQL name, which is why `customers` stays plural for a single customer. A child collection (`orders.order_items`) returns a paged object with `data`, `total` (the count of all matching children, whatever the limit), and `limit`; see [Row limits](#row-limits) for defaults and ceilings. The response below shows order 1 only; order 2 for Ben Ortiz (`shipped`, `total: 1`) follows in `data`:
 
 ```json
 {
   "data": {
     "orders": {
-      "data": [
-        {
-          "orderId": 1001,
-          "total": "149.50",
-          "customers": {
-            "name": "Acme Corp"
-          }
+      "data": [{
+        "id": 1, "status": "open",
+        "customers": { "name": "Ada Park" },
+        "order_items": {
+          "total": 2,
+          "data": [
+            { "quantity": 1, "products": { "name": "Trail tent", "price": "249.00" } },
+            { "quantity": 2, "products": { "name": "Headlamp", "price": "32.00" } }
+          ]
         }
-      ]
+      }]
     }
   }
 }
 ```
 
-## Direct child collections
+On SQL Server, BifrostQL runs four SQL statements in one database batch for this request (`orders`, `customers`, `order_items`, and `products`), returning 2, 2, 3, and 3 rows; see [Solving N+1 Queries](/BifrostQL/concepts/n-plus-one/) for the SQL.
 
-Parent rows expose a paged child collection for each foreign-key or name-based relationship pointing to them. Collection fields return `<child>_paged` and accept `filter`, `sort`, `limit`, and `offset` arguments:
+Still on `shop`, child and many-to-many collections accept `filter`, `sort`, `limit`, and `offset`. Fetch the first customer with their open orders highest ID first:
 
 ```graphql
 {
-  customers {
+  customers(limit: 1, sort: [id_asc]) {
     data {
-      customerId
       name
-      orders(filter: { total: { _gt: 100 } }, sort: [total_desc], limit: 10) {
-        total
-        data {
-          orderId
-          total
-        }
+      orders(filter: { status: { _eq: "open" } }, sort: [id_desc], limit: 10) {
+        total data { id status }
       }
     }
   }
 }
 ```
 
-Example response:
+Ada Park has two open orders, returned highest ID first:
 
 ```json
 {
   "data": {
     "customers": {
-      "data": [
-        {
-          "customerId": 1,
-          "name": "Acme Corp",
-          "orders": {
-            "total": 2,
-            "data": [
-              { "orderId": 1004, "total": "275.00" },
-              { "orderId": 1001, "total": "149.50" }
-            ]
-          }
+      "data": [{
+        "name": "Ada Park",
+        "orders": {
+          "total": 2,
+          "data": [{ "id": 4, "status": "open" }, { "id": 1, "status": "open" }]
         }
-      ]
+      }]
     }
+  }
+}
+```
+
+## Automatic joins
+
+When BifrostQL loads your schema, it discovers relationships in order:
+
+1. Declared foreign keys (single-column and composite).
+2. Name matches to parent tables with a single-column primary key.
+3. Explicit `many-to-many` metadata rules.
+4. Auto-detected many-to-many bridges from junction tables.
+5. Polymorphic child collections from `polymorphic-*` metadata.
+
+For name matching, BifrostQL takes the column's name without `id` or `_id` at the end and looks for a table whose singular name is the same: `customerId` and `customer_id` both find `customers`. The table needs a single-column primary key of the same SQL type. On a separate database without foreign keys, this links `orders.customerId` to `customers.customerId`:
+
+```sql
+CREATE TABLE customers (customerId INT PRIMARY KEY, name NVARCHAR(100));
+CREATE TABLE orders (orderId INT PRIMARY KEY, customerId INT, total DECIMAL(10,2));
+INSERT INTO customers VALUES (1, 'Acme Corp'), (2, 'Beta Supply');
+INSERT INTO orders VALUES
+  (1001, 1, 149.50), (1002, 2, 45.00), (1003, 2, 120.00), (1004, 1, 85.00);
+```
+
+A data type mismatch blocks the match (`VARCHAR` or `BIGINT` won't link to `INT`). BifrostQL checks the child table's own schema first; if nothing matches there, it links to the one other schema that defines the table, and skips the link if two or more schemas do.
+
+When three or more tables share a prefix such as `app_`, BifrostQL leaves the prefix out when it matches names, so `app_orders.customer_id` finds `app_customers`. With only two such tables, or to choose the prefixes yourself, write `prefix-groups` on `:root`; each entry is `prefix=group name`. A rule is one line under `BifrostQL:Metadata` in `appsettings.json` (a table or `:root`, then keys and values in braces; see the [Configuration Reference](/BifrostQL/reference/configuration/)):
+
+```json
+{ "BifrostQL": { "Metadata": [":root { prefix-groups: app_=app; }"] } }
+```
+
+A listed prefix that matches no table is refused ([configuration errors](#configuration-errors)).
+
+WordPress and Drupal databases get their missing foreign keys from [App Schema Detection](/BifrostQL/concepts/app-schema-detection/); `:root { auto-detect-app: disabled; }` turns that off.
+
+## Filtering by related tables
+
+A filter on a linked table picks which root rows come back; a filter inside a nested collection (as in [Query related tables](#query-related-tables)) picks which children come back without filtering which parents appear.
+
+Relationship filters only support single-column keys and to-one links. `TableFilter<table>Input` includes every to-one relationship on a table, not one-to-many or many-to-many collections, so you can't filter a parent by its child collection. Filtering across a composite foreign key fails at query time because relationship filters do not support composite keys.
+
+On `shop`, filter `orders` by the customer's name:
+
+```graphql
+{
+  orders(filter: { customers: { name: { _eq: "Ada Park" } } }, sort: [id_asc]) {
+    total data { id }
+  }
+}
+```
+
+That returns `total: 2` with order IDs `1` and `4`.
+
+On the standalone `customers`/`orders` database from [Automatic joins](#automatic-joins), relationship filters work inside `or` clauses too, returning `Acme Corp`'s orders along with any order under `60` (order IDs `1001`, `1002`, and `1004`):
+
+```graphql
+{
+  orders(filter: {
+    or: [{ customers: { name: { _eq: "Acme Corp" } } }, { total: { _lt: 60 } }]
+  }) {
+    data { orderId total }
   }
 }
 ```
 
 ## Composite key joins
 
-Tables linked by multiple columns require a declared multi-column `FOREIGN KEY` constraint. Name-based inference only considers parent tables with a single-column primary key, so composite joins are never inferred from column names.
+On a separate database with `inventory` and `orderItems`, multi-column links need a declared composite `FOREIGN KEY` because name matching only checks single-column primary keys:
 
 ```sql
 CREATE TABLE inventory (
-  orderId INT NOT NULL,
-  lineNumber INT NOT NULL,
-  quantity INT NOT NULL,
+  orderId INT NOT NULL, lineNumber INT NOT NULL, quantity INT NOT NULL,
   PRIMARY KEY (orderId, lineNumber)
 );
-
 CREATE TABLE orderItems (
-  orderId INT NOT NULL,
-  lineNumber INT NOT NULL,
-  sku NVARCHAR(50) NOT NULL,
+  orderId INT NOT NULL, lineNumber INT NOT NULL, sku NVARCHAR(50) NOT NULL,
   PRIMARY KEY (orderId, lineNumber),
   FOREIGN KEY (orderId, lineNumber) REFERENCES inventory (orderId, lineNumber)
 );
+INSERT INTO inventory VALUES (1, 1, 5);
+INSERT INTO orderItems VALUES (1, 1, 'TENT-01');
 ```
 
-Composite foreign keys are exposed as standard single-row and child-collection fields, joining on every column pair in the constraint:
+BifrostQL joins on every column pair for single-row navigation, reverse child collections, and per-row `_agg` rollups (see [Aggregates](/BifrostQL/guides/queries/#aggregates)):
 
 ```graphql
 {
-  orderItems {
-    data {
-      orderId
-      lineNumber
-      inventory {
-        quantity
-      }
-    }
-  }
+  orderItems { data { orderId lineNumber inventory { quantity } } }
 }
 ```
 
-## Nested joins
+Keep `_agg` on the root table's `data` selection; placing it under a nested join fails at query time because `_agg` is only supported on root table fields.
 
-Joins can nest across multiple levels (except beneath a many-to-many collection):
-
-```graphql
-{
-  orders {
-    data {
-      orderId
-      customers {
-        name
-        addresses {
-          data {
-            street
-            city
-          }
-        }
-      }
-    }
-  }
-}
-```
-
-BifrostQL emits one parameterized SQL statement per table in the selection, scoping each level to the parent page's distinct join keys, runs the statements in one database batch, and stitches the result sets in memory. See [Solving N+1 Queries](/BifrostQL/concepts/n-plus-one/) for the generated SQL pattern.
-
-## Filtering by related tables
-
-Each table's `filter` input includes an entry for every single-row (to-one) relationship it holds, so you can filter child rows by columns on a parent table:
-
-```graphql
-{
-  orders(filter: { customers: { name: { _eq: "Acme Corp" } } }) {
-    data {
-      orderId
-      total
-    }
-  }
-}
-```
-
-- Collection relationships (one-to-many and many-to-many) are not included in `TableFilter<table>Input` and cannot be filtered from the parent table.
-- Relationship filters require single-column keys and cannot be combined inside an `or` clause.
-- Every traversed parent table still applies its own tenant, soft-delete, and authorization policy filters inside the sub-query.
+Two features reject composite foreign keys: [relationship filters](#filtering-by-related-tables) fail at query time, and `many-to-many` metadata rules over a composite key are refused ([configuration errors](#configuration-errors)), telling you to remove the rule and query through the junction table's own relationships.
 
 ## Many-to-many joins
 
-Many-to-many relationships are detected automatically from qualifying junction tables or declared with `many-to-many` metadata. The target table is exposed as a `<target>_paged` field accepting `filter`, `limit`, `offset`, and `sort`.
-
-Auto-detection creates a bidirectional many-to-many bridge when a junction table meets all three criteria:
-
-1. It has exactly two non-composite foreign keys.
-2. It has no extra columns outside its primary key and those two foreign-key columns.
-3. Either its name references both parent table names (singular or plural, such as `post_tags`), or its primary key consists of exactly those two foreign-key columns (such as `enrollments(student_id, course_id)`).
+On `shop`, adding `tags` and a `product_tags` junction table (with foreign keys to `products` and `tags`) automatically adds paged collections in both directions, at `products.tags` and `tags.products`:
 
 ```sql
-CREATE TABLE posts (
-  postId INT PRIMARY KEY,
-  title NVARCHAR(200) NOT NULL
+CREATE TABLE tags (id INT IDENTITY PRIMARY KEY, name NVARCHAR(40) NOT NULL);
+CREATE TABLE product_tags (
+  product_id INT NOT NULL REFERENCES products(id),
+  tag_id INT NOT NULL REFERENCES tags(id),
+  PRIMARY KEY (product_id, tag_id)
 );
-
-CREATE TABLE tags (
-  tagId INT PRIMARY KEY,
-  name NVARCHAR(100) NOT NULL
-);
-
-CREATE TABLE post_tags (
-  postId INT NOT NULL REFERENCES posts (postId),
-  tagId INT NOT NULL REFERENCES tags (tagId),
-  PRIMARY KEY (postId, tagId)
-);
+INSERT INTO tags (name) VALUES ('camping'), ('lighting');
+INSERT INTO product_tags VALUES (1,1),(2,1),(3,1),(3,2);
 ```
 
 ```graphql
 {
-  posts {
-    data {
-      postId
-      title
-      tags {
-        total
-        data {
-          tagId
-          name
-        }
-      }
-    }
-  }
+  products(sort: [id_asc]) { data { name tags { total data { name } } } }
 }
 ```
 
-Declare a bridge manually when the junction table carries extra payload columns or uses a name auto-detection does not recognize:
+Headlamp returns `total: 2` with `camping` and `lighting`.
 
+A junction table gets that automatic bridge when it meets all three rules:
+
+1. It has exactly two single-column foreign keys.
+2. It has no other columns outside its primary key and those two keys.
+3. Its name references both parent tables, or its primary key is exactly those two keys.
+
+In `shop`, `order_items` holds `quantity`, so auto-detection skips it. Keep querying through `order_items` when you need `quantity`, or declare the bridge in `appsettings.json` to jump straight between `orders` and `products`:
+
+```json
+{ "BifrostQL": { "Metadata": ["dbo.orders { many-to-many: products:order_items; }"] } }
 ```
-"dbo.posts { many-to-many: tags:post_tags; }"
+
+One rule exposes both sides: `orders.products` returns Trail tent and Headlamp for order 1, and `products.orders` returns orders 1 and 5 for Trail tent.
+
+A bare junction name resolves in the declaring table's schema first, then in the one other schema that has it; if several do, schema-qualify it (`tags:catalog.product_tags`) or it is refused as ambiguous. A junction without foreign keys to both tables is also refused ([configuration errors](#configuration-errors)), logging `the junction table has no foreign key to both` followed by both table names.
+
+Remove an auto-detected bridge in both directions with a negated rule (`!tags` or `!tags:product_tags`) on either endpoint:
+
+```json
+{ "BifrostQL": { "Metadata": ["dbo.products { many-to-many: !tags; }"] } }
 ```
 
-Declaring the rule on one table exposes the many-to-many field on both endpoints (`posts.tags` and `tags.posts`). The junction is a table name. A bare name (`post_tags`) resolves in the declaring table's schema first; failing that, to the one schema that has it. When two or more other schemas have it, model load reports it as ambiguous: name it as `schema.table` (`tags:blog.post_tags`).
-
-Model load checks every `many-to-many` entry. An entry that is not `Target:Junction`, names a table that does not exist, or names a junction without a foreign key to both tables fails startup with the offending value. A negated entry (`!tags` or `!tags:post_tags`) on either endpoint prunes an auto-detected bridge in both directions and declares nothing.
+You can't nest another join beneath a many-to-many collection; doing so fails at query time because the child cannot be correlated through the junction table.
 
 ## Polymorphic relationships
 
-When a shared child table references several parent tables through a discriminator column and a shared key column, declare the mapping with `polymorphic-type-column`, `polymorphic-id-column`, and `polymorphic-map`. Polymorphic relationships do not require database foreign keys.
+On `shop`, one `notes` table can hold notes for both `customers` and `orders` using a type column (`entity_type`) and an ID column (`entity_id`), with no foreign keys:
 
 ```sql
 CREATE TABLE notes (
-  noteId INT PRIMARY KEY,
-  entity_type NVARCHAR(50) NOT NULL,
-  entity_id INT NOT NULL,
-  body NVARCHAR(MAX) NOT NULL
+  noteId INT PRIMARY KEY, entity_type NVARCHAR(50) NOT NULL,
+  entity_id INT NOT NULL, body NVARCHAR(MAX) NOT NULL
 );
+INSERT INTO notes VALUES
+  (1, 'customer', 1, 'Prefers email updates'),
+  (2, 'order', 1, 'Leave at side gate');
 ```
 
-```
-"dbo.notes { polymorphic-type-column: entity_type; polymorphic-id-column: entity_id; polymorphic-map: customer=customers, order=orders; }"
+Declare `polymorphic-type-column`, `polymorphic-id-column`, and `polymorphic-map` in `appsettings.json`:
+
+```json
+{ "BifrostQL": { "Metadata": [
+  "dbo.notes { polymorphic-type-column: entity_type; polymorphic-id-column: entity_id; polymorphic-map: customer=customers, order=orders; }"
+] } }
 ```
 
-`polymorphic-map` uses `=` and `,` only (colons are reserved by the metadata rule parser). Each mapped parent table receives a paged child collection (`notes_paged`), and BifrostQL adds the discriminator equality (`entity_type = 'customer'` on `customers`, `entity_type = 'order'` on `orders`) at query time:
+`polymorphic-map` pairs each type value with its parent table using `=` and commas. Each mapped parent gets a paged `notes` collection filtered to its type (`entity_type = 'customer'` on `customers`):
 
 ```graphql
 {
-  customers {
-    data {
-      customerId
-      name
-      notes(limit: 5) {
-        total
-        data {
-          noteId
-          body
-        }
-      }
-    }
-  }
+  customers { data { name notes(limit: 5) { total data { noteId body } } } }
 }
 ```
 
-Model load validates all three keys together. Omitting any of the three keys, naming a column that does not exist on the child table, writing a malformed `discriminator=parent_table` entry, naming an unknown or ambiguous parent table (resolved in the child's schema first, then unambiguously across the model), or mapping to a parent without a single-column primary key fails startup.
+Omitting `polymorphic-map` is refused ([configuration errors](#configuration-errors)), logging `dbo.notes [polymorphic-map]: '' - is required with the other polymorphic-* keys; it maps each discriminator value to a parent table`.
 
-## Relationship field names
+## Access control and hiding joins
 
-Relationship fields use each table's GraphQL name verbatim (a table named `customers` produces a field named `customers`, not `customer`).
+Setting `visibility: hidden` on a table in `BifrostQL:Metadata` (`dbo.sensitive_table { visibility: hidden; }`) hides the table and removes every link to it from other tables. Setting it on a foreign-key column omits that column from the GraphQL type while keeping the relationship working.
 
-| Relationship kind | Field name rule | Return type | Arguments | Example |
-|---|---|---|---|---|
-| Single FK or name-based to-one | Parent table's GraphQL name | `<parent>` | None | `orders.customers` |
-| Multiple FKs to the same parent | FK column with trailing `_id`, `_key`, or `id` stripped (bare parent name is not emitted) | `<parent>` | None | `orders.billing_address`, `orders.shipping_address` |
-| Reverse collection for multiple FKs | `<child>_by_<role>` | `<child>_paged` | `filter`, `limit`, `offset`, `sort` | `addresses.orders_by_billing_address` |
-| Child collection (one-to-many or polymorphic) | Child table's GraphQL name | `<child>_paged` | `filter`, `limit`, `offset`, `sort` | `customers.orders`, `customers.notes` |
-| Self-reference child collection | `<table>_children` | `<table>_paged` | `filter`, `limit`, `offset`, `sort` | `categories.categories_children` |
-| Many-to-many | Target table's GraphQL name | `<target>_paged` | `filter`, `limit`, `offset`, `sort` | `posts.tags` |
+A [change history](/BifrostQL/guides/change-history/) target table gets no relationship links either; read it through `<table>History`.
 
-A relationship field shares the table's field namespace with its columns, computed columns, and other links. When a column already has that name (an `invoice.customer` foreign-key column next to a `customer` link), the relationship takes the next free name: `customer_2`, then `customer_3`.
+Read policies, `tenant-filter`, and `soft-delete` apply on every joined table and every table a relationship filter touches:
 
-Model load also refuses two tables whose generated GraphQL names collide. A rollup table named `orders_aggregate` clashes with the aggregate row type of `orders`. Other clashes are `posts_paged`, `posts_batch`, and `ordersAggregate`. The error names the generated name and both tables.
+- A to-one link to a row hidden by `tenant-filter` or `soft-delete` resolves to `null`.
+- If a joined table requires a tenant claim that the request lacks, the query fails with `Tenant context required but not found. Expected 'tenant_id' in user context for table 'dbo.customers'.`
+- An unreadable joined table returns `null` for the whole root field with error code `ACCESS_DENIED` and message `Access denied by authorization policy.`
 
-## Application schema relationships
+## Field names and collisions
 
-Prefer real database foreign keys where possible. Built-in detectors for WordPress and Drupal can also inject synthetic foreign keys during schema detection, so legacy databases without declared constraints still expose relationship fields.
+Relationship fields follow these naming rules:
 
-For tables that share an underscore prefix (such as `wp_` or `app_`), BifrostQL automatically groups any prefix shared by three or more tables so name-based matching resolves within that prefix group first. Override automatic prefix detection on `:root`:
+| Relationship kind | Field name rule | Return shape | Example |
+|---|---|---|---|
+| Single FK or name-based to-one | Parent table's GraphQL name | Single parent object | `orders.customers` |
+| Multiple FKs to the same parent | Role name from the FK column with trailing `_id`, `_key`, or `id` stripped | Single parent object | `shipments.billing_address`, `shipments.shipping_address` |
+| Reverse collection for multiple FKs | `<child>_by_<role>` | Paged collection | `addresses.shipments_by_billing_address` |
+| Child collection (one-to-many or polymorphic) | Child table's GraphQL name | Paged collection | `customers.orders`, `customers.notes` |
+| Self-reference (FK from a table to itself) | `<table>_children` for the child collection | Paged collection | `categories.categories_children` |
+| Many-to-many | Target table's GraphQL name | Paged collection | `products.tags`, `orders.products` |
 
+Relationship fields share a table's namespace with its columns. If a column already uses that name (an `invoice.customer` foreign-key column next to a parent table named `customer`), or if two relationships resolve to the same name, the second gets `_2` (`customer_2`).
+
+If two tables produce the same generated GraphQL type name, the schema is refused ([configuration errors](#configuration-errors)), logging `generated GraphQL type 'orders_aggregate' is produced by both dbo.orders and dbo.orders_aggregate; the schema cannot define it twice. Rename one of the tables (or disable the feature that generates the name).`
+
+## Row limits
+
+Nested collections follow these paging rules:
+
+- An omitted `limit` returns up to `100` rows per parent with `limit: null` in the response, while `total` reports all matching children (for example, `total: 150` with 100 rows in `data`).
+- An explicit `limit` asks for more or fewer rows per parent; `limit: 0` returns an empty `data` array while still returning `total`.
+- `limit: -1` requests every matching child up to the `max-query-rows` ceiling.
+- The `max-query-rows` ceiling defaults to `10000` on both root queries and per-parent nested collections, clamping any higher `limit` and `limit: -1`.
+- Nested collections append the child's primary key ascending as a tie-break.
+- Setting `:root { max-query-rows: N; }` changes the ceiling for the whole model (minimum `2`). Setting `1` is refused ([configuration errors](#configuration-errors)) with `'1' must be at least 2; a paged read spends one row of the ceiling on the truncation sentinel, so a ceiling of 1 returns empty pages.`
+
+## Configuration errors
+
+By design, when model load rejects a rule (`many-to-many`, `polymorphic-*`, `prefix-groups`, `max-query-rows`, or a type-name collision), the host stays running instead of exiting. Every GraphQL request gets this error while the server log names the rule and table:
+
+```json
+{ "errors": [{ "message": "The server's BifrostQL configuration is invalid; an operator must correct it. The server log names the problem." }] }
 ```
-":root { prefix-groups: app_=app, v2_=v2; }"
-```
 
-Model load rejects a `prefix-groups` entry that is not `prefix=group` or whose prefix matches no table. See [App Schema Detection](/BifrostQL/concepts/app-schema-detection/) for detector options.
-
-## Controlling join behavior
-
-Use metadata rules to remove tables, prune bridges, disable synthetic foreign keys, or enforce read access on joined tables:
-
-- **Hide a table from the schema and all relationships:**
-
-  ```
-  "dbo.sensitive_table { visibility: hidden; }"
-  ```
-
-  Hidden tables leave the exposed model before relationship discovery runs, so no other table emits a link to them. Setting `visibility: hidden` on a column omits that column from GraphQL types while leaving the column in the model so joins continue to work.
-
-- **Prune an auto-detected many-to-many bridge:**
-
-  ```
-  "dbo.posts { many-to-many: !tags; }"
-  ```
-
-  A negated entry on either endpoint removes the auto-detected bridge in both directions.
-
-- **Disable application-schema synthetic foreign keys:**
-
-  ```
-  ":root { auto-detect-app: disabled; }"
-  ```
-
-- **Restrict joined reads with authorization policies:** Table read policies (`policy-actions`, `policy-default: deny`, `policy-row-scope`), `tenant-filter`, and `soft-delete` run recursively on every joined table and every table traversed by a relationship filter. If a single-row link points to a row excluded by row scope, tenant filter, or soft-delete, that field resolves to `null`; if the caller lacks table read permission on the joined table, the query fails with an access-denied error.
-
-## Rules and limits
-
-- **Row limits on nested collections:** Omitting `limit` on a paged child or many-to-many collection returns up to `100` rows per parent. Any explicit `limit` (and `limit: -1`) is clamped per parent to `:root { max-query-rows: N }` (default `10000`, minimum `2`). `limit: 0` returns an empty `data` array while still returning `total`. Paged collections append the child table's primary key ascending as a tie-break after any caller `sort`.
-- **Nesting under many-to-many:** Nesting another relationship field beneath a many-to-many collection is not supported and raises an execution error.
-- **Composite-key restrictions:** Composite foreign keys work for single-row and child-collection navigation, but relationship filters, `_agg` paths, and many-to-many collections require single-column keys and reject composite links.
-- **Nested `_agg`:** Per-row `_agg` fields are supported only on root table fields, not beneath a nested join.
-- **History target tables:** Tables configured as change-history targets have all relationship links stripped so trail rows are read only through `<table>History`.
-- **Verify discovered relationships:** Run `bifrost schema --config bifrostql.json` to inspect the generated SDL and its relationship fields, query `_dbSchema` at runtime, or run `bifrost config-validate` to check metadata rules before starting the server.
+Check metadata rules before the server starts with `bifrost config-validate` ([Validating configuration](/BifrostQL/reference/configuration/#validating-configuration)).
 
 ## Related
 
-- [Queries, Filtering, Sorting, and Paging](/BifrostQL/guides/queries/)
-- [Solving N+1 Queries](/BifrostQL/concepts/n-plus-one/)
-- [Schema Generation](/BifrostQL/concepts/schema-generation/)
-- [App Schema Detection](/BifrostQL/concepts/app-schema-detection/)
-- [Authorization Policies](/BifrostQL/guides/authorization/)
-- [Metadata Key Reference](/BifrostQL/reference/metadata-keys/)
-- [Configuration Reference](/BifrostQL/reference/configuration/)
+- [Queries, Filtering, Sorting, and Paging](/BifrostQL/guides/queries/): filter operators, sort enums, `_agg` rollups, and root paging.
+- [Solving N+1 Queries](/BifrostQL/concepts/n-plus-one/): the batched SQL BifrostQL runs across joined tables.
+- [Schema Generation](/BifrostQL/concepts/schema-generation/): how SQL tables, columns, and names become GraphQL types.
+- [App Schema Detection](/BifrostQL/concepts/app-schema-detection/): built-in relationship rules for WordPress and Drupal.
+- [Authorization Policies](/BifrostQL/guides/authorization/): table permissions, `tenant-filter`, and row-level read rules.
+- [Metadata Key Reference](/BifrostQL/reference/metadata-keys/): every metadata key for relationships, visibility, and row limits.
+- [Configuration Reference](/BifrostQL/reference/configuration/): `appsettings.json`, `BifrostQL:Metadata` selector syntax, and `bifrost config-validate`.

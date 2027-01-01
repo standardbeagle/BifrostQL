@@ -1,0 +1,75 @@
+{
+  "name": "coding-assistant",
+  "posterAt": 60,
+  "setup": {
+    "upstream": "./upstream.mjs",
+    "waitFor": "http://127.0.0.1:5450/",
+    "upstreamReadyMs": 240000
+  },
+  "segments": [
+    {
+      "id": "film",
+      "type": "browser",
+      "raw": true,
+      "contentFrame": "app",
+      "url": "http://127.0.0.1:5450/",
+      "script": "./segments/film.mjs",
+      "endAt": "mark:tagline-0.7"
+    },
+    {
+      "id": "card-outro",
+      "title": "A coding assistant that knows your data",
+      "sub": "BifrostQL is a .NET library you host in front of your SQL database so coding assistants can read your schema over MCP.",
+      "cta": {
+        "cmd": "dotnet add package BifrostQL.Mcp"
+      }
+    }
+  ],
+  "narration": {
+    "segments": [
+      {
+        "id": "n1",
+        "text": "Sam asks a coding assistant how much money each product brought in. With no database connected, <#0.2#> it has to guess the shop's table names."
+      },
+      {
+        "id": "n2",
+        "text": "SQL Server refuses the query, <#0.2#> because there's no such table. The shop calls it something else, and the assistant couldn't know."
+      },
+      {
+        "id": "n3",
+        "text": "You could paste table definitions into the chat, and again after each change. <#0.2#> Instead, the shop hosts BifrostQL, a .NET library in front of its SQL database, to answer the coding assistant's questions."
+      },
+      {
+        "id": "n4",
+        "text": "This .mcp.json file points Claude Code at that server. The server speaks MCP, the protocol AI assistants use to call tools. <#0.2#> The token comes from Sam's environment, so it isn't in the file."
+      },
+      {
+        "id": "n5",
+        "text": "Sam repeats the request. This time, <#0.2#> Claude Code looks first, and the server returns the four tables, their columns, and how they connect."
+      },
+      {
+        "id": "n6",
+        "text": "Now the query uses order_items, joined to products the way the shop's tables really connect. <#0.2#> Nobody pasted anything."
+      },
+      {
+        "id": "n7",
+        "text": "Sam runs it, <#0.2#> and the report comes back. It counts every order, open ones too, at today's prices: Trail tent 498 dollars, Camp stove 258, Headlamp 96.",
+        "minimax": {
+          "emotion": "happy"
+        }
+      },
+      {
+        "id": "n8",
+        "text": "In Program.cs, EnableWrites is off unless you turn it on, so the assistant reads without changing anything. What it reads goes to the company running the model, <#0.15#> so use a development copy.",
+        "minimax": {
+          "emotion": "calm"
+        }
+      },
+      {
+        "id": "n9",
+        "at": "card-outro+0.35",
+        "text": "Sam's coding assistant knows the tables now, so it doesn't guess."
+      }
+    ]
+  }
+}

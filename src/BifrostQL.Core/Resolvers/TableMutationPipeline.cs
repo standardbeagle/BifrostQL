@@ -200,12 +200,13 @@ namespace BifrostQL.Core.Resolvers
         /// seam raises the same typed access-denied error. The same holds for the
         /// other module-owned stores: the deferred-effects change sets, and the
         /// approval queue, which only the approval gate and its decisions write, and
-        /// for the <see cref="EngineTables"/>, whose rows are acted on: no rule opens one for writing.
+        /// for the <see cref="EngineTables"/>, which take the <paramref name="write"/> only where the base rules open it. A caller that
+        /// does not say what it writes is judged as an update.
         /// <paramref name="enginePurge"/> is the retention sweep, which may trim one.
         /// </summary>
-        internal static void GuardNotHistoryTarget(IDbTable table, IDbModel model, bool enginePurge = false)
+        internal static void GuardNotHistoryTarget(IDbTable table, IDbModel model, MutationType write = MutationType.Update, bool enginePurge = false)
         {
-            if (!enginePurge && EngineTables.KindOf(model, table) is { } kind)
+            if (!enginePurge && EngineTables.AccessOf(model, table) is var (kind, opened) && !opened.Contains(ActionOf(write)))
                 throw new BifrostExecutionError(
                     $"Table '{table.TableSchema}.{table.DbName}' is {kind.Name} and is not writable. " +
                     $"Its rows are written only by {kind.Writers} and the database itself.")
@@ -227,6 +228,13 @@ namespace BifrostQL.Core.Resolvers
                 throw new BifrostExecutionError(Modules.Approval.PendingChangeStore.DirectWriteRefusal)
                 { ErrorCode = BifrostExecutionError.AccessDeniedCode };
         }
+
+        private static PolicyAction ActionOf(MutationType write) => write switch
+        {
+            MutationType.Insert => PolicyAction.Create,
+            MutationType.Delete => PolicyAction.Delete,
+            _ => PolicyAction.Update,
+        };
 
         private static bool IsDeferredStoreTarget(IDbTable table, IDbModel model)
             => IsSameTable(table, ModelTableReference.Find(model, MetadataKeys.Deferred.ChangeSet.Table))
@@ -306,7 +314,7 @@ namespace BifrostQL.Core.Resolvers
         internal static Task ThrowIfInsertRefusedAsync(
             IDbTable table, Dictionary<string, object?> data, MutationPipelineContext ctx)
         {
-            GuardNotHistoryTarget(table, ctx.Model);
+            GuardNotHistoryTarget(table, ctx.Model, MutationType.Insert);
             return ThrowIfChainRefusesNoOpAsync(table, MutationType.Insert, data, ctx);
         }
 
@@ -354,7 +362,7 @@ namespace BifrostQL.Core.Resolvers
         public static async Task<(object? Value, int AffectedRows)> InsertWithAffectedRowsAsync(
             IDbTable table, Dictionary<string, object?> data, MutationPipelineContext ctx)
         {
-            GuardNotHistoryTarget(table, ctx.Model);
+            GuardNotHistoryTarget(table, ctx.Model, MutationType.Insert);
             var dialect = ctx.ConnFactory.Dialect;
 
             // The transformer chain, before-commit hooks and the insert (with its identity
@@ -611,7 +619,7 @@ namespace BifrostQL.Core.Resolvers
         public static async Task<object?> DeleteAsync(
             IDbTable table, Dictionary<string, object?> data, MutationPipelineContext ctx)
         {
-            GuardNotHistoryTarget(table, ctx.Model, enginePurge: ctx.EnginePredicate);
+            GuardNotHistoryTarget(table, ctx.Model, MutationType.Delete, enginePurge: ctx.EnginePredicate);
 
             var dialect = ctx.ConnFactory.Dialect;
 

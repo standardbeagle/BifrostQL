@@ -70,11 +70,11 @@ namespace BifrostQL.Core.QueryModel
         /// <summary>
         /// Refuses a composite-key link on a path that can only join on one column pair:
         /// joining a <c>(tenant_id, id)</c> key on <c>id</c> alone matches rows of other
-        /// tenants that share the id. Relationship filters, <c>_agg</c> paths and
+        /// tenants that share the id. Relationship filters and
         /// many-to-many collections join on <see cref="TableLinkDto.ChildId"/> /
         /// <see cref="TableLinkDto.ParentId"/> or the bridge's single columns, so each
-        /// calls this before building SQL. Single and multi link collections emit every
-        /// column pair and need no guard.
+        /// calls this before building SQL. Single and multi link collections and <c>_agg</c>
+        /// paths emit every column pair and need no guard.
         /// </summary>
         public static void RequireSingleColumnKey(TableLinkDto link, string fieldName, string use)
         {

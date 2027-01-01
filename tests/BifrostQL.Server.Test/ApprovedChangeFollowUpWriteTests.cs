@@ -149,7 +149,7 @@ public sealed class ApprovedChangeFollowUpWriteTests : IAsyncLifetime
             WorkflowOf(table, "on-mutation", """{ "table": "totals", "values": { "id": 1, "updated_by": "someone" } }"""),
             $"main.{table} {{ policy-actions: read, create, update, delete }}",
             $"main.{table}.updated_by {{ populate: updated-by }}",
-            "main.totals { policy-actions: read, create, update; policy-write-deny: updated_by }");
+            "main.totals { policy-actions: read, create, update; policy-write-deny: updated_by; policy-write-deny-roles: member }");
 
         await CloseAsync(table);
 

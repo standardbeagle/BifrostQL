@@ -204,6 +204,10 @@ apply each breaking or behaviour-change step on the way.
   both the endpoint's metadata and the caller's profile, in reflection too. A profile can set `grpc-write: disabled`
   without `allowWidening`; its callers get `UNIMPLEMENTED`. A profile cannot open writes the endpoint's metadata
   does not.
+- **Behavior change: a webhook without a `webhook-secret` is refused when the model loads.** With `outbox-table` and
+  `Cdc:WebhookUrl` set and no secret, the host ran, but no event was ever delivered, because a delivery is never
+  sent unsigned. Such a host now answers every GraphQL request with "The server's BifrostQL configuration is
+  invalid", and its log names the key. Set `:root { webhook-secret: ... }`, or remove `Cdc:WebhookUrl`.
 - **`GrpcSchemaGenerator.Generate` numbers fields over the whole model, as the server does.** With the manifest the
   server uses, a restricted caller's export has the server's field numbers. The `Manifest` it returns names only what
   that caller may see and reserves the other numbers. Export again for clients generated from a restricted caller's
@@ -334,6 +338,12 @@ apply each breaking or behaviour-change step on the way.
 - **`bifrostql_engine_active_connections` moves.** Nothing updated it. It now counts the admitted connections of
   pgwire, RESP, LDAP (with LDAPS), gRPC and the binary WebSocket, by `adapter` label; `ldap` and `binary` are new
   values. A door with nobody connected reads 0. Plain HTTP requests are not counted.
+- **A redirect from a webhook receiver is a failed delivery.** A redirect was counted as delivered and the event was
+  lost. The event now stays in the outbox and is retried.
+- **The webhook honours `Retry-After`.** When the receiver answers 429 or 503 with the header, no event is sent to it
+  until that time has passed, up to the back-off ceiling. The header was not read.
+- **`AddBifrostCdcSinks()` reports the webhook and NATS sinks too.** The health check said Healthy while neither
+  delivered anything. It is Degraded from a failed delivery until the next one succeeds, and its data names the sink.
 - **`_table` reads tables on PostgreSQL and MySQL.** The table name was quoted for SQL Server on every database, so each
   call failed there.
 - **A workflow's `query` step reads a table that has a hidden column.** The step returns the columns the endpoint

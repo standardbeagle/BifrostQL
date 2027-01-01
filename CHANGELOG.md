@@ -258,6 +258,12 @@ apply each breaking or behaviour-change step on the way.
   `PERMISSION_DENIED` and can be tried again once it is granted. A dialect of your own can override the new
   `ISqlDialect.IdentityInsert`.
 
+- **The server sets the columns that say who deleted a row and when.** The columns `soft-delete` and `soft-delete-by`
+  name, and those marked `populate: deleted-on` or `deleted-by`, are written by a delete or a restore only. An
+  insert or update may still carry them, so a whole row can be sent back: the values are ignored, as for `created-by`.
+  An update that carries nothing else answers `NO_UPDATE_COLUMNS`; an upsert of an existing row or a `save`/`sync`
+  node like that writes nothing.
+
 - **A delete that names a SQL Server `rowversion` works.** It failed with `DATABASE_ERROR`, and so did the undo of an
   insert into a table whose concurrency token is one.
 
@@ -341,6 +347,27 @@ apply each breaking or behaviour-change step on the way.
 
 - **`LEN` in a computed expression counts characters on MySQL.** It counted bytes, so `LEN` of `José` answered 5 where
   the other engines answer 4. `BYTE_LEN` still counts the bytes of a binary value.
+
+- **Workflow definitions that cannot be loaded refuse every request before it writes.** With two workflows of one
+  name the host answered reads, and every write answered `INVALID_OPERATION` although its row was stored. Reads and
+  writes now answer `The server's BifrostQL configuration is invalid; an operator must correct it. The server log
+  names the problem.`, and the log names the workflow. `IWorkflowRunner.RunAsync` returns a failed run with that
+  message and the code `invalid_configuration`. An observer of a committed write that cannot be built is logged and no
+  longer turns the write's answer into an error.
+
+- **A state transition made by a triggered workflow starts no other workflow.** That was documented, and held for
+  `on-mutation` triggers only, so two workflows could move a row back and forth without end. The transition is still
+  audited. If you chained `on-state-transition` workflows, put the later steps in the first one. Transitions made by a
+  client or by a manual workflow start workflows as before.
+
+- **The trace of a workflow's `parallel` step lists its inner steps.** They were missing, so a failed run did not say
+  which one failed. They come before the `parallel` entry, in the order you wrote them. A step that never ran because
+  another one had failed says `Workflow step did not run, because another step failed.`
+
+- **A workflow's insert step hands on the key of the row it wrote.** Its output held only the values sent, so
+  `{{ steps.order.id }}` was null. It now has the key columns too, by GraphQL field name, for a number the database
+  gave (0 included), also as part of a composite key. A key that a column default or a trigger fills is known only for
+  a single-column key on PostgreSQL.
 
 - **A broken state machine names the key that is wrong.** Model load logged a state-machine mistake as
   `[state-column]: 'status' - Invalid state-machine metadata.` The line now names the key, its value and the reason,

@@ -204,7 +204,7 @@ public sealed class QueryIntentExecutor : IQueryIntentExecutor
 
     public async Task<IDbModel> GetModelAsync(string? endpoint, IDictionary<string, object?>? userContext)
     {
-        var inputs = await IntentEndpointResolver.ResolveAsync(_endpoints, endpoint);
+        var inputs = await IntentEndpointResolver.ResolveAsync(_endpoints, endpoint, _services);
         return IntentEndpointResolver.ResolveModel(inputs, userContext, endpoint, nameof(QueryIntentExecutor)).Model;
     }
 
@@ -277,7 +277,7 @@ public sealed class QueryIntentExecutor : IQueryIntentExecutor
     private async Task<(IDbModel Model, ISchema Schema, IDbConnFactory ConnFactory)> ResolveTargetAsync(
         string? endpoint, IDictionary<string, object?> userContext, IDbTable dbTable, HiddenTableAccess? hiddenTableAccess)
     {
-        var inputs = await IntentEndpointResolver.ResolveAsync(_endpoints, endpoint);
+        var inputs = await IntentEndpointResolver.ResolveAsync(_endpoints, endpoint, _services);
         // The stamped profile's model, as the GraphQL path resolves it: its metadata (hidden
         // tables, policy, tenant and soft-delete keys) is the metadata the transformers read.
         var (model, resolvedSchema) = IntentEndpointResolver.ResolveModel(

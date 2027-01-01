@@ -1,91 +1,123 @@
 ---
-title: "GraphQL GROUP BY Aggregate Queries in BifrostQL"
-description: "Run server-side SQL GROUP BY queries with count, count distinct, sum, avg, min, and max through BifrostQL's <table>Aggregate GraphQL field, with date-period grouping, top-N ordering, paging and security filters."
+title: "GROUP BY Aggregate Queries in BifrostQL"
+description: "Run SQL GROUP BY queries (count, distinct count, sum, avg, min, max) on BifrostQL tables with date grains, top-N sorting, paging, and policies."
 ---
 
-Every published table (except change-history target tables) gets a
-grouped-aggregate root field, `<table>Aggregate`, that runs `GROUP BY` with
-`count`, `sum`, `avg`, `min`, and `max` on the server and returns one row per
-group. Use it for totals, breakdowns, and count cards instead of summing page
-rows on the client.
+A dashboard needs order counts by status and region, and pulling every row to total them in the browser wastes bandwidth. BifrostQL adds a `<table>Aggregate` field to every table your API shows (except change-history tables) so the database runs `GROUP BY` and returns one row per group. For totals across child rows inside a row query, use [`_agg`](/BifrostQL/guides/queries/#aggregates) instead.
 
-For per-row rollups across a nested foreign-key relationship inside a row query,
-use the row-level [`_agg`](/BifrostQL/guides/queries/#aggregates) field instead;
-`<table>Aggregate` summarizes a single table directly without a row wrapper.
+## Group and count rows
 
-## The `<table>Aggregate` field
+These examples run against the `shop` database from the [Quickstart](/BifrostQL/getting-started/). `<table>Aggregate` supports SQL Server, PostgreSQL, MySQL, and SQLite.
+
+Count `orders` by `status` and `region`:
 
 ```graphql
-type database {
-  ordersAggregate(
-    limit: Int
-    offset: Int
-    filter: TableFilterordersInput
-    groupBy: [ordersEnum!]
-    # only when the table has a date or date-time column
-    groupByGrain: [orders_groupByGrain!]
-    orderBy: [orders_aggregateOrder!]
-  ): [orders_aggregate!]!
-}
-
-input orders_groupByGrain {
-  column: orders_dateColumnEnum!   # the table's date and date-time columns
-  grain: DateGrain!                # year | quarter | month | week | day | hour
-}
-
-input orders_aggregateOrder {
-  measure: AggregateMeasure!       # count | countDistinct | sum | avg | min | max
-  column: ordersEnum               # every measure but count names a column
-  direction: AggregateDirection! = asc
-}
-
-type orders_aggregate {
-  # one nullable group-key field per visible column
-  status: String
-  region: String
-  # count of rows in the group
-  _count: Int!
-  # value op groups (present only when the table has numeric columns)
-  _sum: orders_aggregateFields
-  _avg: orders_aggregateFields
-  _min: orders_aggregateFields
-  _max: orders_aggregateFields
-  # COUNT(DISTINCT col), one Int field per visible column
-  _countDistinct: orders_countDistinctFields
-}
-
-type orders_aggregateFields {
-  amount: Decimal   # a decimal column
-  units: Decimal    # a bigint column
-  quantity: Float   # an integer column
+{
+  ordersAggregate(groupBy: [status, region]) {
+    status
+    region
+    _count
+  }
 }
 ```
 
-- **`groupBy`** takes a list of the schema-derived column enum
-  (`<table>Enum`), so a caller can never pass a name that is not a real,
-  visible column. Only columns supplied in `groupBy` carry values on each group
-  row; selecting any other column on `<table>_aggregate` throws
-  `Aggregate field '<column>' is not in groupBy; only grouped columns, _count, and selected _sum/_avg/_min/_max/_countDistinct may be read on a group row.`.
-  Selecting no group keys, no `_count`, and no value columns throws
-  `Aggregate query selects no aggregate data; request at least one of a groupBy column, _count, or a _sum/_avg/_min/_max/_countDistinct value.`.
-- **`_count`** is always available and returns a GraphQL `Int!` (32-bit signed
-  integer). If a group exceeds `Int32.MaxValue` (`2,147,483,647`), execution
-  fails with
-  `Aggregate count <count> exceeds the Int range of the _count field.`.
-- **`_countDistinct`** counts the distinct non-null values of each selected
-  column in the group (`COUNT(DISTINCT col)`), as an `Int`: customers, not
-  orders. Any visible column can be counted; the same `Int` range rule applies,
-  naming `_countDistinct`.
-- **`_sum` / `_avg` / `_min` / `_max`** are only emitted when the table has at
-  least one numeric column; each resolves to an object with one field per
-  numeric column. A `decimal`/`numeric`/`money` or `bigint` column's field is
-  `Decimal`, so its totals arrive as exact decimal strings; every other numeric
-  column's field is `Float` (JSON numbers). `_min` and `_max` cover numeric
-  columns only; date and string columns are not supported.
+Response:
 
-### Example
+```json
+{
+  "data": {
+    "ordersAggregate": [
+      { "status": "open", "region": "east", "_count": 1 },
+      { "status": "open", "region": "west", "_count": 2 },
+      { "status": "shipped", "region": "east", "_count": 1 },
+      { "status": "shipped", "region": "west", "_count": 1 }
+    ]
+  }
+}
+```
 
-Count orders and total their amount, broken down by status and region:
+`ordersAggregate` returns a JSON array with no `{ data, total }` wrapper. Every table has `_count` (`Int!`). Without `orderBy`, groups sort ascending by the group keys in the order you list them. Without `limit`, you get at most 100 groups ([Paging](#paging)).
+
+A group row holds only columns listed in `groupBy` or `groupByGrain`, plus aggregate fields. Passing a column that doesn't exist, like `groupBy: [nope]`, fails GraphQL validation.
+
+## Query arguments
+
+| Argument | What it does |
+| --- | --- |
+| `groupBy` | Groups rows by these columns. |
+| `groupByGrain` | Buckets date or date-time columns by period, such as `month` or `day`. |
+| `filter` | Filters input rows before grouping using [Queries filter syntax](/BifrostQL/guides/queries/#filtering). |
+| `orderBy` | Sorts returned groups by a measure (a calculated value such as `_count` or `_sum { amount }`); `direction` defaults to `asc`. |
+| `limit` | Caps the number of returned groups (defaults to `100`); `-1` asks for every group up to the ceiling. |
+| `offset` | Skips this many groups before returning results. |
+
+You can select any grouped column, `_count`, and `_countDistinct`; `_sum`, `_avg`, `_min`, and `_max` exist only on tables with a numeric column.
+
+Rows with `NULL` in a group column group together under `null`. A `uniqueidentifier` key comes back in lowercase.
+
+## Distinct counts
+
+Inside `_countDistinct`, pick any column you can group by to count its distinct values (`Int`).
+
+```graphql
+{
+  ordersAggregate(groupBy: [region]) {
+    region
+    _count
+    _countDistinct { customer_id }
+  }
+}
+```
+
+Response:
+
+```json
+{
+  "data": {
+    "ordersAggregate": [
+      { "region": "east", "_count": 2, "_countDistinct": { "customer_id": 1 } },
+      { "region": "west", "_count": 3, "_countDistinct": { "customer_id": 2 } }
+    ]
+  }
+}
+```
+
+## Filters and whole-table totals
+
+With `groupBy` set, a `filter` that matches no rows returns `[]`. There's no argument for filtering groups after they're counted (SQL `HAVING`), so passing `having` fails GraphQL validation with `Unknown argument 'having' on field 'ordersAggregate' of type 'database'.` Instead, read the groups with `limit: -1` (up to the `max-query-rows` ceiling, `10000` by default; page with `offset` beyond that), then filter in your client.
+
+Omit `groupBy` and `groupByGrain` to summarize all matching rows into one total row:
+
+```graphql
+{
+  ordersAggregate(filter: { status: { _eq: "open" } }) {
+    _count
+  }
+}
+```
+
+On `shop`, this returns `[{"_count": 3}]`. When no rows match, a whole-table query still returns one row with `_count: 0` and `null` sums. Whole-table queries ignore `limit`, `offset`, and `orderBy`.
+
+## Sums and averages
+
+`_sum`, `_avg`, `_min`, and `_max` work on numeric columns only (including integer ID and foreign-key columns), so you can't run `_min` or `_max` on dates or text. Tables without numeric columns omit all four fields. Decimal `_sum` and `_avg` values and `bigint` sums arrive as quoted strings (like `"501.25"` or `"1"`) so clients don't lose digits, while `int` and `float` values (including `int` averages) arrive as JSON numbers.
+
+To try sums, averages, and date grouping on `shop`, add `amount` and `placed_at` to `orders`. This SQL Server script runs in `sqlcmd`; on other engines, the column types and `GO` separators differ:
+
+```sql
+ALTER TABLE orders
+  ADD amount DECIMAL(10,2) NOT NULL DEFAULT 0,
+      placed_at DATETIME2 NULL;
+GO
+UPDATE orders
+  SET amount = id * 100.25,
+      placed_at = DATEADD(month, id, '2025-01-05');
+GO
+```
+
+Restart the host or [reload the schema](/BifrostQL/concepts/schema-generation/#reloading-the-schema), because BifrostQL reads the columns at startup; until then the new fields fail with "Cannot query field".
+
+Query counts, sums, and averages by `status` and `region`:
 
 ```graphql
 {
@@ -99,265 +131,127 @@ Count orders and total their amount, broken down by status and region:
 }
 ```
 
+The `open` / `west` group returns:
+
+```json
+{
+  "status": "open",
+  "region": "west",
+  "_count": 2,
+  "_sum": { "amount": "501.25" },
+  "_avg": { "amount": "250.625000" }
+}
+```
+
+SQL Server returned `"250.625000"` here; PostgreSQL returns more decimal places because scale follows the database engine.
+
+## The top groups
+
+Pair `orderBy` with `limit` to pull top-N groups on the database, like the two top-selling products on `shop`:
+
+```graphql
+{
+  order_itemsAggregate(
+    groupBy: [product_id]
+    orderBy: [{ measure: sum, column: quantity, direction: desc }]
+    limit: 2
+  ) {
+    product_id
+    _sum { quantity }
+  }
+}
+```
+
 Response:
 
 ```json
 {
   "data": {
-    "ordersAggregate": [
-      {
-        "status": "open",
-        "region": "us-east",
-        "_count": 42,
-        "_sum": { "amount": "12450.00" },
-        "_avg": { "amount": "296.428571" }
-      },
-      {
-        "status": "shipped",
-        "region": "eu-west",
-        "_count": 118,
-        "_sum": { "amount": "38910.50" },
-        "_avg": { "amount": "329.75" }
-      }
+    "order_itemsAggregate": [
+      { "product_id": 2, "_sum": { "quantity": 4 } },
+      { "product_id": 3, "_sum": { "quantity": 3 } }
     ]
   }
 }
 ```
 
-`ordersAggregate` returns an array directly rather than the `{ data, total }`
-wrapper used by row queries. `_count` is a JSON integer, `Decimal` fields such
-as `amount` arrive as quoted decimal strings, and `Float` fields (such as
-`quantity` in the schema above) arrive as JSON numbers.
+- `measure` takes `count` (with no `column`), `countDistinct` (any column you can group by), or `sum`, `avg`, `min`, and `max` (a numeric column).
+- `direction` accepts `asc` (the default) or `desc`, with group keys ascending as tiebreakers.
+- An `orderBy` measure doesn't have to appear in the selection set.
+- Groups with a `NULL` measure (like a `SUM` over only `NULL` values) sort last in both `asc` and `desc`.
 
-### Filtering before grouping
+## Paging
 
-Pass `filter` with the same `TableFilter<table>Input` syntax row queries use.
-When `groupBy` is set and no rows match the filter, the field returns `[]`:
+Pass `limit` and `offset` (like `limit: 50, offset: 50`) to page groups. Each request runs its own `OFFSET` query with no shared snapshot, so adding or removing an earlier group can shift later pages.
 
-```graphql
-{
-  ordersAggregate(
-    filter: { status: { _eq: "shipped" } }
-    groupBy: [region]
-  ) {
-    region
-    _count
-    _sum { amount }
-    _avg { quantity }
-  }
-}
-```
+- `limit: 0` with `groupBy` returns `[]`.
+- The [`max-query-rows`](/BifrostQL/reference/metadata-keys/#model) ceiling defaults to `10000` and clamps larger `limit` values (including `-1`). Change it with `:root { max-query-rows: 5000 }` under `BifrostQL:Metadata` in `appsettings.json`.
+- The ceiling caps returned groups while the database still reads every row `filter` lets through, so narrow large tables with `filter`.
 
-```json
-{
-  "data": {
-    "ordersAggregate": [
-      {
-        "region": "eu-west",
-        "_count": 118,
-        "_sum": { "amount": "38910.50" },
-        "_avg": { "quantity": 3.5 }
-      },
-      {
-        "region": "us-east",
-        "_count": 64,
-        "_sum": { "amount": "21040.00" },
-        "_avg": { "quantity": 2.75 }
-      }
-    ]
-  }
-}
-```
-
-### Whole-table aggregate (no `groupBy`)
-
-Omit `groupBy` to summarize all matching rows into a single result row for
-count cards and totals:
-
-```graphql
-{
-  ordersAggregate(filter: { status: { _eq: "open" } }) {
-    _count
-    _sum { amount }
-  }
-}
-```
-
-```json
-{
-  "data": {
-    "ordersAggregate": [
-      {
-        "_count": 42,
-        "_sum": { "amount": "12450.00" }
-      }
-    ]
-  }
-}
-```
-
-When no rows match the filter, a query without `groupBy` still returns one row
-with `_count: 0` and `null` for each selected `_sum`, `_avg`, `_min`, or `_max`
-column.
-
-## Paging the groups
-
-`limit` and `offset` page the group window, ordered ascending by the `groupBy`
-columns in request order. Ordering is deterministic while the matching groups
-stay unchanged, so consecutive pages do not overlap on a static result set;
-because each request runs its own `OFFSET` query without a shared snapshot,
-inserting or removing an earlier group between requests can shift the next
-page:
-
-```graphql
-{
-  ordersAggregate(groupBy: [status, region], limit: 50, offset: 50) {
-    status
-    region
-    _count
-  }
-}
-```
-
-Rows with `NULL` in a `groupBy` column collapse into their own group whose key
-field is `null` in the response. There is no `HAVING` filter.
-
-A group key is answered in the column's own GraphQL type, as a row read of the
-column answers it. A `uuid` (PostgreSQL) or `uniqueidentifier` (SQL Server)
-key is lower-case text, and a `date` column that maps to `String` reads as
-`yyyy-MM-dd`, so a key from `ordersAggregate(groupBy: [customer_id])` matches
-the `customer_id` the rows carry and can be merged with them by value.
-
-The window is bounded whether or not the caller asks for it. A `groupBy` on a
-high-cardinality column — `groupBy: [id]` is one group per row — would
-otherwise read the whole table through the aggregate surface:
-
-- With no `limit`, the aggregate returns at most 100 groups, the same default
-  a row query takes.
-- With `groupBy` set, `limit: 0` returns an empty array `[]`.
-- `limit` is clamped by the model's
-  [`max-query-rows`](/BifrostQL/reference/metadata-keys/#model) ceiling
-  (default 10000), set in `BifrostQL:Metadata` with
-  `:root { max-query-rows: 5000 }`. A caller may narrow the window; a `limit`
-  above the ceiling, and the no-limit sentinel `limit: -1`, clamp back to it.
-  A ceiling lower than 100 also lowers the default.
-- The root field `_maxQueryRows: Int!` reports the ceiling, so a client can
-  ask for one group more than it shows (at most `_maxQueryRows`) and read the
-  extra group as "more groups match".
-- An aggregate with no `groupBy` or `groupByGrain` returns one whole-table
-  row and ignores `limit`, `offset` and `orderBy`.
-
-### Top-N: ordering by a measure
-
-`orderBy` orders the groups by a measure before the group keys, which stay the
-tiebreak. With `limit` it is a top-N, computed by the database:
-
-```graphql
-{
-  # the ten products with the highest revenue
-  orderLinesAggregate(
-    groupBy: [product_id]
-    orderBy: [{ measure: sum, column: amount, direction: desc }]
-    limit: 10
-  ) {
-    product_id
-    _sum { amount }
-  }
-}
-```
-
-- `measure` is `count` (no `column`), `countDistinct` (any visible column), or
-  `sum`, `avg`, `min`, `max` (a numeric column, as under `_sum`). A wrong pairing
-  is refused before any SQL runs: `orderBy measure 'count' takes no column ...`,
-  `orderBy measure 'sum' needs a numeric column; ...`.
-- The measure does not have to be selected.
-- Groups whose measure is `NULL` (a `SUM` over only `NULL` values) come last in
-  both directions, on every engine.
-- Several entries order by each in turn. The `limit` ceiling below applies
-  unchanged, so ask for one group past the N you show to learn whether more
-  exist.
+The root field `_maxQueryRows` (`Int!`) reports the active ceiling. To check for another page, request one more group than your page size: for a 50-group page, pass `limit: 51`, and if 51 come back, show 50 and offer a next page. The requested `limit` (page size plus one) has to fit within `_maxQueryRows`, or the extra row is cut off; a `limit` equal to `_maxQueryRows` still works.
 
 ## Grouping by a date period
 
-A `groupBy` on a timestamp is one group per distinct instant, which no chart can
-draw. `groupByGrain` groups a date or date-time column by the period it falls in
-instead, and each group's key is the first instant of that period:
+This example uses `placed_at` from [Sums and averages](#sums-and-averages). Grouping on a raw timestamp makes one group per instant, so `groupByGrain` buckets a date or date-time column by period and returns each period's first instant:
 
 ```graphql
 {
-  ordersAggregate(
-    groupByGrain: [{ column: placed_at, grain: month }]
-    limit: 101
-  ) {
-    placed_at       # "2025-04-01T00:00:00" for every order placed in April 2025
+  ordersAggregate(groupByGrain: [{ column: placed_at, grain: month }]) {
+    placed_at
     _count
     _sum { amount }
   }
 }
 ```
 
-- `grain` is `year`, `quarter`, `month`, `week`, `day` or `hour`. A week starts
-  on Monday (ISO 8601): Sunday 2025-01-05 is in the week of Monday 2024-12-30.
-- `column` lists only the table's visible date and date-time columns (each
-  engine's own types: `date`, `datetime`, `datetime2`, `smalldatetime`,
-  `datetimeoffset` on SQL Server; `date`, `timestamp`, `timestamptz` on
-  PostgreSQL; `date`, `datetime`, `timestamp` on MySQL and SQLite). A table
-  without one has no `groupByGrain` argument. `_dbSchema` reports each column's
-  `supportsDateGrain`.
-- Values are bucketed as stored, never shifted through the session's time zone.
-  A column that carries an offset (`datetimeoffset`, `timestamptz`) is bucketed
-  on its UTC instant: 01:30 on New Year's Day at `+02:00` is in the previous year.
-- The key reads back in the column's own field type: a `DateTime` value, or ISO
-  text on a string-typed field (`2025-04-01` for a `date` column,
-  `2025-04-01T00:00:00` otherwise).
-- `groupByGrain` combines with `groupBy` (month by region); one column may be
-  grouped only one way. Groups are ordered by the keys, oldest period first,
-  after any `orderBy` measures.
+The first group on `shop` looks like this, followed by the remaining months:
 
-## Security: filters apply before grouping
+```json
+{
+  "placed_at": "2025-02-01T00:00:00",
+  "_count": 1,
+  "_sum": { "amount": "100.25" }
+}
+```
 
-Rows excluded by tenant-isolation, soft-delete, and policy row-scope filter
-transformers are excluded from the aggregate. The resolver applies the same
-transformer-derived filters as the row query before the `GROUP BY`, so a count
-or sum can never include rows the caller cannot read. When table-level read
-access is denied, execution fails with `Access denied by authorization policy.`
-(`extensions.code: ACCESS_DENIED`).
+- `grain` accepts `year`, `quarter`, `month`, `week`, `day`, or `hour`. Weeks start on Monday (ISO 8601), so Sunday `2025-01-05` belongs to the week that starts on Monday, `2024-12-30`.
+- The stored value is used as it is, with no conversion to the session's time zone. Offset columns (`datetimeoffset`, `timestamptz`) bucket on UTC, so `2025-01-01 01:30+02:00` falls in `2024`.
+- Key formats follow the engine: SQL Server `datetime2` returns `"2025-02-01T00:00:00"` and `datetimeoffset` returns `"2024-01-01T00:00:00+00:00"`; PostgreSQL `date` returns `"2025-01-01"` and `timestamptz` returns `"2024-01-01T00:00:00"`.
+- `groupByGrain` combines with `groupBy` (like month by region), and groups sort by their keys unless you pass `orderBy`. Naming the same column in both fails with `Aggregate column 'placed_at' is grouped more than one way; name it once in groupBy or groupByGrain.`
+- Tables without a date or date-time column omit `groupByGrain`. Query `_dbSchema { columns { supportsDateGrain } }` to see which columns qualify.
 
-Column-level read guards (`IColumnReadGuard`, see
-[Row and column authorization policies](/BifrostQL/guides/authorization/)) and
-filter guards (`IColumnFilterGuard`) are enforced against `filter`, `groupBy`,
-`groupByGrain`, `orderBy`, `_countDistinct`
-and `_sum`/`_avg`/`_min`/`_max` columns. A column denied by policy — including
-a column configured with `deny-mode: null` for row masking — is refused with
-`The query references a field that is not permitted by authorization policy.`
-(`extensions.code: ACCESS_DENIED`). An encrypted column used in `groupBy` or an
-aggregate value op is refused with
-`A requested column may not be used in a filter, sort, or aggregate.`
-(`extensions.code: ACCESS_DENIED`).
+| Engine | Supported `groupByGrain` column types |
+| --- | --- |
+| SQL Server | `date`, `datetime`, `datetime2`, `smalldatetime`, `datetimeoffset` |
+| PostgreSQL | `date`, `timestamp`, `timestamptz` |
+| MySQL | `date`, `datetime`, `timestamp` |
+| SQLite | `date`, `datetime`, `timestamp` |
 
-Only the sub-fields the client selects under each op group are aggregated and
-guarded. For example, if a caller can read `amount` but is denied `cost`,
-selecting `_sum { amount }` succeeds because `cost` is neither computed nor
-checked; selecting `_sum { cost }`, `_countDistinct { cost }`, `groupBy: [cost]`
-or an `orderBy` on `cost` is refused: a top-N order reveals the values as
-surely as a sum.
+## Security and authorization
 
-All identifiers are schema-derived and all values are parameterized; no
-user-supplied string is ever concatenated into the generated SQL. A
-`groupBy` value or value sub-field that is not a column of the table fails
-GraphQL validation before any SQL is built.
-The field works on SQL Server, PostgreSQL, MySQL, and SQLite.
+Tenant-isolation, soft-delete, and policy row-scope filters run before `GROUP BY`, leaving out rows the caller can't read. When every row is soft-deleted, a whole-table query returns `_count: 0` and a grouped query returns `[]`.
+
+Column-level read and filter policies ([Row and column authorization policies](/BifrostQL/guides/authorization/), set under `BifrostQL:Metadata` in `appsettings.json`) check every column a request names in `filter`, `groupBy`, `groupByGrain`, `orderBy`, or an aggregate field. A denied column stops a request only when the request names it. For example, on a table of your own with `policy-actions: read; policy-read-deny: cost` in `BifrostQL:Metadata`, `_sum { amount }` succeeds while referencing `cost` fails. Always include `policy-actions: read` on that table rule, because `policy-read-deny` alone denies every read on the table.
+
+`deny-mode: null` returns `null` for a column the caller may not read instead of refusing, but aggregates refuse such a column.
+
+## Errors
+
+| Error | Cause and fix |
+| --- | --- |
+| Request refused before SQL runs, naming the column and what a group row can hold | The query selected a column not listed in `groupBy` or `groupByGrain`. Add that column to `groupBy` (or `groupByGrain`), or remove it from the selection. |
+| `Aggregate query selects no aggregate data; request at least one of a groupBy column, _count, or a _sum/_avg/_min/_max/_countDistinct value.` | The query selected no data fields (such as only `__typename`). Add a grouped column, `_count`, or another aggregate field. |
+| `Aggregate count <count> exceeds the Int range of the _count field.` | A group has more rows than a 32-bit signed `Int!` can hold. Narrow the query with `filter` or finer grouping. |
+| `orderBy measure 'count' takes no column on aggregate of 'orders'.` | The query passed `column` with `measure: count`. Remove `column` from that `orderBy` entry. |
+| `orderBy measure 'sum' needs a numeric column; 'status' is not one on aggregate of 'orders'.` | The query passed a non-numeric column to `sum`, `avg`, `min`, or `max`. Pick a numeric column or switch to `countDistinct`. |
+| `Access denied by authorization policy.` (`ACCESS_DENIED`) | The caller lacks table read permission. Grant read access on the table policy. |
+| `The query references a field that is not permitted by authorization policy.` (`ACCESS_DENIED`) | The query named a denied column in `filter`, `groupBy`, `groupByGrain`, `orderBy`, or an aggregate field. Remove that column from the request. |
+| `A requested column may not be used in a filter, sort, or aggregate.` | The query named an encrypted column in a filter, sort, or aggregate. Remove it from the request. |
 
 ## Related
 
-- [Filtering, sorting, and paging](/BifrostQL/guides/queries/#aggregates) —
-  per-row `_agg` rollups across foreign-key relationships inside a row query.
-- [Pivot / cross-tab queries](/BifrostQL/concepts/pivot/) — one output column
-  per distinct value instead of one row per group.
-- [Row and column authorization policies](/BifrostQL/guides/authorization/) —
-  `policy-row-scope`, `policy-read-deny`, and `read-requires` enforcement.
-- [Chart panel](/BifrostQL/guides/workbench/charts/) and
-  [grid grouping](/BifrostQL/guides/workbench/grouping/) — desktop workbench
-  surfaces that consume this field.
+- [Pivot / cross-tab queries](/BifrostQL/concepts/pivot/): when you want one output column per distinct value instead of one row per group.
+- [Row and column authorization policies](/BifrostQL/guides/authorization/): setting up table access, row scopes, and denied columns in metadata.
+- [Chart panel](/BifrostQL/guides/workbench/charts/) and [grid grouping](/BifrostQL/guides/workbench/grouping/): charting or grouping results in the desktop workbench.
 
 Source: [`AggregateSurface.cs`](https://github.com/standardbeagle/BifrostQL/blob/main/src/BifrostQL.Core/Schema/AggregateSurface.cs), [`AggregateTableResolver.cs`](https://github.com/standardbeagle/BifrostQL/blob/main/src/BifrostQL.Core/Resolvers/AggregateTableResolver.cs).

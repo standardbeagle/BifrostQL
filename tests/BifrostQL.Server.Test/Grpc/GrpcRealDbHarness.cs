@@ -29,7 +29,7 @@ namespace BifrostQL.Server.Test.Grpc
     /// so tenant isolation, visibility filtering, and the generated SQL are exercised end to end —
     /// nothing is mocked. Mirrors <c>RespRealDbHarness</c>.
     ///
-    /// <para>Identity arrives as gRPC metadata (<c>x-bifrost-test-identity</c> = <c>user|tenant|roles</c>)
+    /// <para>Identity arrives as gRPC metadata (<c>x-bifrost-test-identity</c> = <c>user|tenant|roles|profile</c>)
     /// projected by <see cref="HeaderTestAuthContextFactory"/>, standing in for slice-4 bearer identity.
     /// A call with NO such metadata resolves to an EMPTY user context — the real fail-closed path.</para>
     /// </summary>
@@ -43,6 +43,7 @@ namespace BifrostQL.Server.Test.Grpc
         private readonly string[] _seedSql;
         private readonly GrpcWireOptions _grpcOptions;
         private readonly IReadOnlyList<IMetadataSource> _metadataSources;
+        private readonly IReadOnlyList<BifrostProfile> _profiles;
         private readonly Action<IServiceCollection>? _configureServices;
         private readonly SqlCaptureObserver _sqlCapture = new();
         private SqliteConnection _keepAlive = null!;
@@ -57,8 +58,10 @@ namespace BifrostQL.Server.Test.Grpc
 
         private GrpcRealDbHarness(
             string connName, string[] metadataRules, string[] seedSql, GrpcWireOptions grpcOptions,
-            IReadOnlyList<IMetadataSource>? metadataSources, Action<IServiceCollection>? configureServices = null)
+            IReadOnlyList<IMetadataSource>? metadataSources, Action<IServiceCollection>? configureServices = null,
+            IReadOnlyList<BifrostProfile>? profiles = null)
         {
+            _profiles = profiles ?? Array.Empty<BifrostProfile>();
             _configureServices = configureServices;
             _metadataSources = metadataSources ?? Array.Empty<IMetadataSource>();
             _connString = $"Data Source=grpc_{connName};Mode=Memory;Cache=Shared";
@@ -85,11 +88,12 @@ namespace BifrostQL.Server.Test.Grpc
         /// show (PostgreSQL <c>integer</c>, <c>boolean</c>, <c>timestamptz</c>, <c>bytea</c>).
         /// </summary>
         public static async Task<GrpcRealDbHarness> StartOnEngineAsync(
-            TestEngine engine, string purpose, string[] metadataRules, string[] seedSql, GrpcWireOptions? grpcOptions = null)
+            TestEngine engine, string purpose, string[] metadataRules, string[] seedSql, GrpcWireOptions? grpcOptions = null,
+            IReadOnlyList<IMetadataSource>? metadataSources = null, IReadOnlyList<BifrostProfile>? profiles = null)
         {
             var options = grpcOptions ?? new GrpcWireOptions();
             options.Endpoint = EndpointPath;
-            var harness = new GrpcRealDbHarness(purpose, metadataRules, seedSql, options, null)
+            var harness = new GrpcRealDbHarness(purpose, metadataRules, seedSql, options, metadataSources, profiles: profiles)
             {
                 _engine = engine,
                 _purpose = purpose,
@@ -140,6 +144,8 @@ namespace BifrostQL.Server.Test.Grpc
                     e.MetadataSources = _metadataSources;
                     e.DisableAuth = true;
                 });
+                foreach (var profile in _profiles)
+                    o.AddProfile(profile);
                 o.AddQueryObservers(new IQueryObserver[] { _sqlCapture });
             });
             // Optional test-specific services (e.g. a decorated executor), after the endpoint registration.
@@ -183,11 +189,11 @@ namespace BifrostQL.Server.Test.Grpc
         public IServiceProvider Services => _host.Services;
         public GrpcChannel Channel => _channel;
 
-        public static Metadata Identity(string? user, string? tenant = null, string? roles = null)
+        public static Metadata Identity(string? user, string? tenant = null, string? roles = null, string? profile = null)
         {
             var metadata = new Metadata();
             if (user is not null)
-                metadata.Add(IdentityHeader, $"{user}|{tenant ?? string.Empty}|{roles ?? string.Empty}");
+                metadata.Add(IdentityHeader, $"{user}|{tenant ?? string.Empty}|{roles ?? string.Empty}|{profile ?? string.Empty}");
             return metadata;
         }
 
@@ -200,7 +206,8 @@ namespace BifrostQL.Server.Test.Grpc
             return (T)Convert.ChangeType((await cmd.ExecuteScalarAsync())!, typeof(T), System.Globalization.CultureInfo.InvariantCulture);
         }
 
-        private async Task Exec(string sql)
+        /// <summary>Runs SQL on the SQLite fixture database directly, as a migration would.</summary>
+        public async Task Exec(string sql)
         {
             await using var cmd = new SqliteCommand(sql, _keepAlive);
             await cmd.ExecuteNonQueryAsync();
@@ -246,9 +253,9 @@ namespace BifrostQL.Server.Test.Grpc
     }
 
     /// <summary>
-    /// A test <see cref="IBifrostAuthContextFactory"/> that projects a <c>user|tenant|roles</c> gRPC
-    /// metadata header into the same user-context keys the pipeline reads (<c>user_id</c>,
-    /// <c>tenant_id</c>, <c>roles</c>). No header → an EMPTY context, exercising the real fail-closed
+    /// A test <see cref="IBifrostAuthContextFactory"/> that projects a <c>user|tenant|roles|profile</c>
+    /// gRPC metadata header into the same user-context keys the pipeline reads (<c>user_id</c>,
+    /// <c>tenant_id</c>, <c>roles</c>, and the registered profile of that name). No header → an EMPTY context, exercising the real fail-closed
     /// path exactly as the production factory does for an unauthenticated principal.
     /// </summary>
     internal sealed class HeaderTestAuthContextFactory : IBifrostAuthContextFactory
@@ -256,6 +263,10 @@ namespace BifrostQL.Server.Test.Grpc
         /// <summary>Identity value that simulates a bearer from an OIDC issuer with no registered claim
         /// mapper — the production factory throws <c>UnmappedOidcIssuerException</c> here.</summary>
         public const string UnmappedIssuerSentinel = "__unmapped_issuer__";
+
+        private readonly BifrostProfileRegistry? _profiles;
+
+        public HeaderTestAuthContextFactory(BifrostProfileRegistry? profiles = null) => _profiles = profiles;
 
         public IDictionary<string, object?> CreateUserContext(HttpContext context)
         {
@@ -280,6 +291,9 @@ namespace BifrostQL.Server.Test.Grpc
                 ctx["tenant_id"] = parts[1];
             if (parts.Length > 2 && parts[2].Length > 0)
                 ctx["roles"] = parts[2].Split(',', StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length > 3 && parts[3].Length > 0)
+                ctx[BifrostProfile.UserContextKey] = _profiles?.Get(parts[3])
+                    ?? throw new InvalidOperationException($"Test profile '{parts[3]}' is not registered.");
             return ctx;
         }
 

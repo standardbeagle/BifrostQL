@@ -278,6 +278,11 @@ apply each breaking or behaviour-change step on the way.
 
 ### Fixed
 
+- **The HostedSpa sample's login page signs you in.** The page posted `username` where `/auth/login` reads `login`,
+  so every attempt was refused; after a sign-in it would have stayed on the login screen; and every screen asked
+  for a permission, `main.members.read`, that no login holds. The field is now labelled Email, a sign-in opens the
+  dashboard, and the screens ask for a signed-in session only.
+
 - **The HostedSpa sample asks for a sign-in for everything but its widgets.** Its rules name a grant on every other
   action, `policy-actions: read[signed-in],create[signed-in]`, and `Program.cs` gives `signed-in` to every login, whatever
   its role. An action with no bracket admits every caller, also one who has not signed in. `_grants` lists the new name.

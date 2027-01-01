@@ -778,11 +778,34 @@ namespace BifrostQL.Server.Auth
         }
 
         /// <summary>
+        /// Reads a claim that holds one value (<see cref="SingleValueClaim"/>) for an endpoint that
+        /// acts on the caller without projecting it. Two different values answer the projection's 403,
+        /// log the claim's name, and return false.
+        /// </summary>
+        internal static bool TryReadSingle(HttpContext context, string claimType, out string? value)
+        {
+            try
+            {
+                value = SingleValueClaim.Read(context.User, claimType);
+                return true;
+            }
+            catch (AmbiguousClaimException ex)
+            {
+                context.RequestServices?.GetService<ILoggerFactory>()
+                    ?.CreateLogger(typeof(LocalAuthEndpoint))
+                    .LogWarning(ex, "Caller identity is ambiguous; refusing the request.");
+                context.Response.StatusCode = StatusCodes.Status403Forbidden;
+                value = null;
+                return false;
+            }
+        }
+
+        /// <summary>
         /// Shared gate of the administration endpoints: POST, an authenticated caller in
         /// <see cref="LocalAuthOptions.AdminRole"/>, a JSON body naming a user id. Writes the refusal and
         /// returns null when any of that fails.
         /// </summary>
-        private static async Task<(string UserId, string ActorId)?> ReadAdminTargetAsync(HttpContext context)
+        internal static async Task<(string UserId, string ActorId)?> ReadAdminTargetAsync(HttpContext context)
         {
             if (!HttpMethods.IsPost(context.Request.Method))
             {
@@ -790,7 +813,8 @@ namespace BifrostQL.Server.Auth
                 return null;
             }
             var options = context.RequestServices.GetRequiredService<LocalAuthOptions>();
-            var actorId = context.User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+            if (!TryReadSingle(context, ClaimTypes.NameIdentifier, out var actorId))
+                return null;
             if (context.User.Identity?.IsAuthenticated != true || actorId is null)
             {
                 context.Response.StatusCode = StatusCodes.Status401Unauthorized;

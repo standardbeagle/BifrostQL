@@ -22,6 +22,10 @@ const price = (to) => `mutation {\n  products(update: { id: 3, price: ${to} })\n
 const PRICE = {sql: 'SELECT price FROM products WHERE id = 3', column: 'price', label: 'SQL Server · headlamp price'};
 const noField = (a, field, type) => a.errors?.[0].message.startsWith(`Cannot query field '${field}' on type '${type}'.`);
 
+// Asked before the recording starts: the film opens on this answer.
+export const setup = (d) => consoleIn(d, () => d.cf()).first({title: 'SQL Server', endpoint: 'Shop', action: 'sql-rows',
+  request: 'SELECT p.name AS name, p.price AS price, p.cost AS cost, s.name AS supplier\nFROM products p JOIN suppliers s ON s.id = p.supplier_id\nORDER BY p.id;'}, {width: 1260});
+
 export default async function run(d) {
   const stage = stageClient(d);
   const page = `${stage.base}/console`;
@@ -34,29 +38,24 @@ export default async function run(d) {
   const products = {rows: [{path: 'data.products.data', title: 'products', tone: {cost: '#3fb950'}}]};
 
   // --- 1. One database -------------------------------------------------------------------
-  await main.ready();
-  await d.stage();
-  await d.hideCursor();
-  await main.set({title: 'SQL Server', endpoint: 'Shop', action: 'sql-rows',
-    request: 'SELECT p.name AS name, p.price AS price, p.cost AS cost, s.name AS supplier\nFROM products p JOIN suppliers s ON s.id = p.supplier_id\nORDER BY p.id;'});
-  await cf().evaluate(() => window.consoleReveal());
+  await main.open(null, {ms: 5000});
+  const table = d.prep;
   const n1 = beat(d, 'n1');
-  await n1.at(900);
-  const table = await main.run();
   must(table.rows.length === 3 && Number(table.rows[0].cost) === 131, `SQL Server holds the costs (${JSON.stringify(table)})`);
   await n1.said;
 
   // --- 2. The rules -----------------------------------------------------------------------
-  await cut(d, () => showMain(d, `${stage.base}/settings`, () => !!document.querySelector('[data-mark="2"]'), {cover: false}));
+  await cut(d, () => showMain(d, `${stage.base}/settings`, () => !!document.querySelector('[data-mark="0"]'), {cover: false}));
   const n2 = beat(d, 'n2');
-  await n2.at(4600);
+  await n2.at(7400);
   await light(0);
   await n2.said;
+  await cut(d, () => showMain(d, `${stage.base}/profiles`, () => !!document.querySelector('[data-mark="5"]'), {cover: false}));
   const n3 = beat(d, 'n3');
-  await n3.at(1700);
-  await light(1);
-  await n3.at(4600);
-  await light(2);
+  await n3.at(4900);
+  await light(0);
+  await n3.at(7100);
+  await cf().evaluate(() => document.querySelectorAll('.l').forEach((l) => l.classList.toggle('on', Number(l.dataset.mark) > 0)));
   await n3.said;
 
   // --- 3. The same address, two shapes ----------------------------------------------------
@@ -68,11 +67,11 @@ export default async function run(d) {
   await n4.at(700);
   const list = await main.run();
   must(!list.errors && list.data.products.data.length === 3 && Number(list.data.products.data[2].price) === 32, `the storefront lists names and prices (${JSON.stringify(list)})`);
-  await n4.at(5600);
+  await n4.at(4900);
   await main.set(ask(SAM, 'storefront', COST, {hero: {label: 'no such field'}}));
   const cost = await main.run();
   must(noField(cost, 'cost', 'products'), `the storefront has no cost (${JSON.stringify(cost)})`);
-  await n4.at(9000);
+  await n4.at(8000);
   await main.set(ask(SAM, 'storefront', '{\n  customers { data { name email } }\n}', {hero: {label: 'no such table'}}));
   const people = await main.run();
   must(noField(people, 'customers', 'database'), `the storefront has no customers (${JSON.stringify(people)})`);
@@ -93,11 +92,11 @@ export default async function run(d) {
   await n6.at(1200);
   const set = await main.click();
   must(!set.errors && await main.checked() === '29.50', `Dana's price is in SQL Server (${JSON.stringify(set)})`);
-  await n6.at(4200);
+  await n6.at(3700);
   await main.set(ask(SAM, 'storefront', LIST, products));
   const after = await main.run();
   must(Number(after.data.products.data[2].price) === 29.5, `the storefront shows it (${JSON.stringify(after)})`);
-  await n6.at(7000);
+  await n6.at(6000);
   await main.set({title: 'SQL Server', endpoint: 'Shop', action: 'sql-rows', request: "SELECT id, name, price, cost\nFROM products WHERE name = 'Headlamp';"});
   const row = await main.run();
   must(row.rows.length === 1 && Number(row.rows[0].price) === 29.5, `one row, no copy (${JSON.stringify(row)})`);

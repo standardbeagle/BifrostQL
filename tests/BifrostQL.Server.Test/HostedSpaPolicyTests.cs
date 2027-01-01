@@ -30,7 +30,7 @@ namespace BifrostQL.Server.Test;
 ///   _dbSchema                              member vs officer differ as the README shows
 ///
 /// The two doc-truth facts read <c>samples/HostedSpa/README.md</c> and
-/// <c>site/src/content/docs/guides/authorization.md</c> off disk: the README's discovery
+/// <c>site/src/content/docs/guides/authorization.mdxxx</c> off disk: the README's discovery
 /// query must execute, and every metadata fragment the authorization guide's
 /// "Worked example: seven application guards as metadata" table quotes must appear verbatim in the
 /// sample's metadata.
@@ -233,7 +233,7 @@ public sealed class HostedSpaPolicyTests
     public void AuthorizationGuideTable_EveryQuotedMetadataFragment_IsInTheSampleMetadata()
     {
         var guide = File.ReadAllText(Path.Combine(
-            RepoRoot(), "site", "src", "content", "docs", "guides", "authorization.md"));
+            RepoRoot(), "site", "src", "content", "docs", "guides", "authorization.mdx"));
         var section = Regex.Match(guide,
             "^## Worked example: seven application guards as metadata\\s*$(?<body>.*?)(?=^## )",
             RegexOptions.Multiline | RegexOptions.Singleline);

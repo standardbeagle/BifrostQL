@@ -1,0 +1,765 @@
+---
+title: "BifrostQL Authorization: Row Scope and Column Permissions"
+description: "Control table actions, scope rows and writes to callers, and mask sensitive columns with BifrostQL metadata. Check grants before querying or writing."
+---
+
+import DemoVideo from '../../../components/DemoVideo.astro';
+
+Suppose Dana manages a shop while sales reps Sam and Priya query the same SQL Server database (`customers`, `products`, `orders`, `order_items`). Without policy rules, everyone sees every order and every product cost. You can declare those rules once in `BifrostQL:Metadata` (`appsettings.json`), and one evaluator enforces them across GraphQL, MCP, pgwire, gRPC, OData, RESP, LDAP, and S3.
+
+Verify who the caller is first in [Authentication](/BifrostQL/guides/authentication/). If you need to isolate separate customer organizations in one database, pair these policies with `tenant-filter` (row-level tenant isolation) in [Multi-Tenant Organization Data Model](/BifrostQL/guides/org-model/).
+
+<DemoVideo
+  scene="same-query-two-people"
+  title="Same query, two people, two answers"
+  description="Adding five lines of metadata to the shop database so Dana sees all five orders and product costs while Sam sees only his three orders with costs masked to null."
+/>
+
+## Try it on the shop database
+
+The examples below run against the SQL Server `shop` database from the [Quickstart](/BifrostQL/getting-started/) (adapt SQL types and `GO` separators for other engines). Each worked section uses only the rules shown in that section against a fresh `shop` database; when a section builds on columns from an earlier setup, it says so.
+
+Before adding rules, keep three basics in mind:
+
+- Each caller signs in with a bearer token whose user ID and role claims populate their **user context** (the per-request dictionary of identity values, roles, and permissions configured in [Authentication](/BifrostQL/guides/authentication/)). Here, Dana has `user_id` `dana` and role `manager`, Sam has `user_id` `sam` and role `sales`, and Priya has `user_id` `priya` and role `sales`. In metadata expressions, `{user_id}` in braces reads that `user_id` key from the user context.
+- A **grant** is any role or permission in the caller's user context, compared without regard to case. Whenever a rule asks for a grant, such as `update[manager]`, a matching role or permission opens it.
+- No role bypasses policy by default. Even a role literally named `admin` has no extra access until `:root` declares `policy-admin-role` (see [The admin role](#the-admin-role)).
+
+<details>
+<summary>Add the cost and sales_rep columns to the shop database</summary>
+
+Add purchase costs to `products` and assign orders 2 and 5 to Priya, leaving orders 1, 3, and 4 with Sam:
+
+```sql
+ALTER TABLE products ADD cost DECIMAL(10, 2) NOT NULL DEFAULT 0;
+ALTER TABLE orders ADD sales_rep NVARCHAR(50) NOT NULL DEFAULT 'sam';
+GO
+UPDATE products SET cost = CASE id WHEN 1 THEN 142.00 WHEN 2 THEN 31.20 ELSE 12.75 END;
+UPDATE orders SET sales_rep = 'priya' WHERE id IN (2, 5);
+```
+
+</details>
+
+A table without rules is open, unless `:root` sets `policy-default: deny`. For production, start with `:root { policy-default: deny }` so every table starts closed (individual tables can't override it back to `allow`) and then open only the tables you need.
+
+Add these five rules to `BifrostQL:Metadata` in `appsettings.json`:
+
+```json
+{
+  "BifrostQL": {
+    "Path": "/graphql",
+    "Metadata": [
+      ":root { policy-default: deny }",
+      "dbo.customers { policy-actions: read }",
+      "dbo.products { policy-actions: read, update[manager] }",
+      "dbo.products.cost { read-requires: manager }",
+      "dbo.orders { policy-actions: read, update, delete[manager]; policy-row-scope: sales_rep = {user_id}; policy-row-scope-exempt: manager }"
+    ]
+  }
+}
+```
+
+Watch one boundary right away: `policy-row-scope` checks only the row as it's already stored in the database, and it skips inserts. Under these five rules alone, Sam can't edit Priya's order, yet he can still update `sales_rep` to `"priya"` on his own order and hand it away. When writes must stay inside a caller's scope too, pair it with [`policy-write-scope`](#scope-writes-through-a-membership-table) or gate `sales_rep` with `write-requires`.
+
+Run the SQL above, save `appsettings.json`, and restart the host. Mint tokens for Dana and Sam with your [Authentication](/BifrostQL/guides/authentication/) setup, then send the same query to `/graphql` as each caller (see [Queries](/BifrostQL/guides/queries/) for `sort`, `filter`, and `total`):
+
+```graphql
+{
+  orders(sort: [id_asc]) { data { id status sales_rep customers { name } } }
+  products(sort: [id_asc]) { data { id name price cost } }
+}
+```
+
+```bash
+curl -sS -X POST http://localhost:5000/graphql \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $TOKEN" \
+  -d '{"query":"{ orders(sort: [id_asc]) { data { id status sales_rep customers { name } } } products(sort: [id_asc]) { data { id name price cost } } }"}'
+```
+
+Both callers get HTTP 200 with no errors, and decimals like `price` and `cost` arrive as strings. Running `{ orders { total } }` counts only rows visible to the caller, answering `5` for Dana and `3` for Sam. Meanwhile, the real costs stay intact in SQL Server.
+
+| Field | Dana (`manager`) | Sam (`sales`) | Priya (`sales`) |
+|---|---|---|---|
+| `orders` | All 5 (IDs 1 through 5) | 3 (IDs 1, 3, 4) | 2 (IDs 2, 5) |
+| `products.cost` | `"142.00"`, `"31.20"`, `"12.75"` | `null` | `null` |
+
+Sam's `products` block returns `price` in full and masks `cost` to `null`:
+
+```json
+{
+  "data": {
+    "products": {
+      "data": [
+        { "id": 1, "name": "Trail tent", "price": "249.00", "cost": null },
+        { "id": 2, "name": "Camp stove", "price": "64.50", "cost": null },
+        { "id": 3, "name": "Headlamp", "price": "32.00", "cost": null }
+      ]
+    }
+  }
+}
+```
+
+Next, test the boundaries as Sam. A single-row write on a table with a one-column primary key returns that row's key, or `0` when no row matched. The error snippets below leave out `locations`, `path`, and `extensions.codes`.
+
+- Querying Priya's order directly with `{ orders(filter: { id: { _eq: 2 } }) { data { id status } } }` returns `{"data":{"orders":{"data":[]}}}` because SQL adds `sales_rep = @p`.
+- Because sorting or filtering by a masked column would leak its values through row order, `{ products(sort: [cost_desc]) { data { id name } } }` and `filter: { cost: { _gt: 100 } }` both fail with `ACCESS_DENIED`:
+
+```json
+{
+  "errors": [
+    {
+      "message": "The query references a field that is not permitted by authorization policy.",
+      "extensions": { "code": "ACCESS_DENIED" }
+    }
+  ],
+  "data": { "products": null }
+}
+```
+
+- Because `order_items` isn't declared under `policy-default: deny`, `{ order_items { data { id } } }` fails for both Sam and Dana:
+
+```json
+{
+  "errors": [
+    {
+      "message": "Access denied by authorization policy.",
+      "extensions": { "code": "ACCESS_DENIED" }
+    }
+  ],
+  "data": { "order_items": null }
+}
+```
+
+- Updating Sam's own order (`mutation { orders(update: { id: 1, status: "shipped" }) }`) returns `{"data":{"orders":1}}`. Trying to update Priya's order 2 (`mutation { orders(update: { id: 2, status: "cancelled" }) }`) returns `{"data":{"orders":0}}`, matching a nonexistent order like `999`. A single-row update or delete on a table with a one-column key returns `0` for any row the caller can't read (outside `policy-row-scope` or in another tenant), never revealing whether it exists.
+- Because `products` requires `manager` for updates, Sam running `mutation { products(update: { id: 1, price: 1 }) }` fails with `Access denied by authorization policy.` and `"products": null`. Dana running `mutation { products(update: { id: 1, price: 239 }) }` returns `{"data":{"products":1}}`.
+
+## Declare a policy
+
+`policy-actions` is an allow-list of `read`, `create`, `update`, and `delete`. Add `[grant,...]` after an action to require any one listed grant (role or permission). An action without a bracket is unconditional and admits every caller, including one who hasn't signed in when the endpoint has no login gate (`DisableAuth: true`). With bearer authentication enabled, unauthenticated requests stop at HTTP 401 before policies run, whereas `IPolicyGate` without a signed-in caller denies everything.
+
+```text
+dbo.products { policy-actions: read, create, update[manager], delete[manager,inventory.manage] }
+```
+
+Selector rules like `dbo.*|has(account_id) { policy-actions: read,create,update,delete }` (which matches every `dbo` table that has an `account_id` column; see [Metadata rule syntax](/BifrostQL/reference/configuration/#metadata-rule-syntax)) also count as table declarations.
+
+Whether a table stays open when you omit `policy-actions` depends on which other keys you put on it:
+
+| Keys on the table (without `policy-actions`) | Result for non-admin callers |
+|---|---|
+| No policy keys at all | Follows `policy-default` (`allow`, unless `:root` sets `deny`). |
+| Any of the seven **policy-governing** keys: `policy-read-deny`, `policy-write-deny`, `read-requires`, `write-requires`, `writable-values`, `policy-row-scope`, `policy-self-deny` | The allow-list starts empty, so every non-admin action is denied and the table disappears from `_dbSchema` and the desktop UI. Model load logs a warning with the fix and still enforces it. |
+| Only `policy-write-scope`, `policy-write-when`, `fk-requires`, or qualifier keys (`-roles`, `-exempt`, `deny-mode`, `policy-self-column`, and message or code keys) | These keys don't open or close the table. It follows `policy-default`: open by default, or closed under `:root { policy-default: deny }` until it has `policy-actions`. |
+
+Whenever you use one of the seven policy-governing keys, pair it with `policy-actions` so callers can still reach the table:
+
+```text
+dbo.products { policy-actions: read,create,update,delete; policy-write-deny: cost }
+```
+
+`policy-actions` also shapes what the admin role can do. When `policy-actions` lists at least one action, any omitted action is refused to the admin role too. Writing `delete[manager]` opens deletes to everyone with `manager`, including the admin role. For the admin role alone, bracket a grant nobody holds (such as `delete[admin_only]`) instead of leaving `delete` out: the admin role bypasses the grant bracket while honoring the allow-list. When a policy lists no actions at all (for example, `:root { policy-default: deny }` with no table rule, or column denials alone), the admin role keeps its bypass. [`link-read`](/BifrostQL/guides/link-reads/) objects are the one exception: without listed actions, they're refused to every signed-in caller, admins included.
+
+To keep a typo from silently emptying an allow-list or weakening a rule, configuration errors fail model load. That includes invalid syntax, an unknown action, a misspelled `policy-default`, an unknown `deny-mode`, an uncoercible literal, or a missing column. The host process stays up, every GraphQL request that gets past sign-in answers HTTP 200 with `The server's BifrostQL configuration is invalid; an operator must correct it. The server log names the problem.` (other protocol adapters use their own error envelopes), and the server log names the table, key, value, and reason.
+
+## Scope rows to the caller
+
+`policy-row-scope` narrows reads, updates, and deletes to rows matching a single equality term, `column = {context-key}`:
+
+```text
+dbo.orders { policy-actions: read, update, delete[manager]; policy-row-scope: sales_rep = {user_id}; policy-row-scope-exempt: manager }
+```
+
+Separate properties inside `{ ... }` with `;`, never `,`. BifrostQL compiles the expression into a parameterized equality filter ANDed with `tenant-filter`, with no functions, `AND`, or `OR`, so you can audit the scope by reading it.
+
+By default, `policy-row-scope` applies to every non-admin caller. Set `policy-row-scope-roles` to apply it only to listed grants, or `policy-row-scope-exempt` to lift it for listed grants. Exemptions win over `-roles` and lift only the row predicate, leaving `tenant-filter` active.
+
+Keep four boundaries in mind when relying on row scope:
+
+- Because `policy-row-scope` checks only the stored row on updates and skips inserts, pair it with [`policy-write-scope`](#scope-writes-through-a-membership-table) or `write-requires` when callers shouldn't reassign ownership or insert rows for someone else.
+- Row scope covers only the table it's declared on, so child tables like `order_items` keep returning all rows unless they have their own policy. On a relationship link, a parent row hidden by `policy-row-scope` returns `null`, whereas selecting a linked table the caller can't read refuses the whole query with `ACCESS_DENIED`.
+- A caller missing the named context key (or holding `null`) gets an error instead of an empty list: `ACCESS_DENIED` with `Row-scope authorization context is required but was not provided.`.
+- A malformed expression (more than one term, or braces inside the key), an unknown column, or pairing `policy-row-scope` with `history` (built-in row-change audit history) on the same table fails model load. `policy-write-scope`, `policy-self-deny`, and `policy-write-when` still work alongside `history`.
+
+## Scope writes through a membership table
+
+`policy-write-scope` controls which rows a caller may insert, update, or delete while leaving reads open (pair it with `policy-row-scope` or [`auto-filter`](/BifrostQL/reference/metadata-keys/), a context-driven row filter, when reads need narrowing too). You can join multiple paths into scope with `|`, and a row passes when any term holds.
+
+In this section, along with Sam (`user_id` `sam`, role `sales`) and Priya (`user_id` `priya`, role `sales`), we add Mia (`user_id` `mia`, role `sales`), a regional manager who owns no orders directly. The `shop` database already includes `orders.region`, with order 1 in `west` and order 2 in `east`. Starting from a fresh `shop` database (with `orders.sales_rep` from the first setup), create `region_managers` to map each person to the regions they manage:
+
+```sql
+UPDATE orders SET region = 'east' WHERE id = 4;
+CREATE TABLE region_managers (
+  id INT IDENTITY PRIMARY KEY,
+  region NVARCHAR(20) NOT NULL,
+  person NVARCHAR(50) NOT NULL,
+  manages BIT NOT NULL
+);
+INSERT INTO region_managers (region, person, manages)
+VALUES ('east', 'mia', 1), ('west', 'mia', 0);
+```
+
+Because `region_managers` decides who can edit `orders`, leaving it under the default `allow` rule would let anyone insert a row there and give themselves a region. Lock `region_managers` to reads with `policy-actions: read` so membership changes happen only through SQL or a dedicated admin path, and add the write scope on `orders`:
+
+```text
+dbo.orders { policy-write-scope: sales_rep = {user_id} | region in dbo.region_managers(region: person = {user_id}, manages); policy-write-scope-exempt: orders.edit_all }
+dbo.region_managers { policy-actions: read }
+```
+
+Two term forms work in `policy-write-scope`, and a [`user-context-function`](/BifrostQL/guides/authentication/) can populate scalar or array context keys for them:
+
+- `column = {key}` matches when the column equals the key's value, or any element when the key is an array.
+- `column in schema.table(member_col: filter_col = {key}[, flag_col])` matches when the column appears in `member_col` for rows where `filter_col` equals the key (or an array element) and the optional boolean `flag_col` is true.
+
+With those two rules active, test each path:
+
+- Sam updating his own order (`mutation { orders(update: { id: 1, status: "packed" }) }`) returns `{"data":{"orders":1}}`.
+- Sam trying to update Priya's order 2, trying to set `sales_rep` to `"priya"` on order 1, or trying to insert an order for Priya fails with `ACCESS_DENIED` and `The write is outside the caller's write scope.`.
+- Mia updating `east` order 2 (`manages = 1`) returns `{"data":{"orders":2}}`, while updating `west` order 1 (`manages = 0`) fails with `ACCESS_DENIED`.
+- Updating nonexistent order 999 still returns `{"data":{"orders":0}}`, and an unreadable row still follows the [zero-row rule](#try-it-on-the-shop-database). A readable row outside `policy-write-scope` is different: because the caller can already see it, the write fails with `ACCESS_DENIED`.
+- Running a multi-row `orders_batch` where the second action fails (`mutation { orders_batch(actions: [{ update: { id: 1, status: "gone" } }, { update: { id: 2, status: "gone" } }]) }`) fails at `"actionIndex": 1` with `ACCESS_DENIED` and rolls back order 1 to `packed`.
+
+| Write | What BifrostQL checks |
+|---|---|
+| Insert | The stored row read back by key in the same transaction, so defaults, identity columns, `AFTER INSERT` triggers, and self-inserted membership rows all count. |
+| Update | The stored row before the update and the row after it, so callers can touch only in-scope rows and can't move a row out of scope. |
+| Delete | The stored row before deletion. |
+
+A refused write rolls back the entire mutation, `<table>_batch`, or nested graph `save` (trigger rows included) and emits no observer, CDC event, or history row. Both `policy-admin-role` and `policy-write-scope-exempt` lift the write scope. A missing or `null` context key fails with `ACCESS_DENIED` (`Write-scope authorization context is required but was not provided.`), and an empty array matches nothing.
+
+<details>
+<summary>Key read-back, bulk batching, write surfaces, and engine limits</summary>
+
+- Single-column insert keys work with identity columns, client-supplied keys, or PostgreSQL (which returns the key); composite keys must be supplied in full. An insert whose key can't be read back, such as a SQL Server `NEWID()` default, is refused with `ACCESS_DENIED`.
+- Scope SQL runs inside the write's transaction, so membership rows written earlier in the same `<table>_batch`, `save`, or server operation count right away, and rows in a batch or save run in turn.
+- On PostgreSQL, adjacent inserts in a `<table>_batch` share statements when every row is in scope before and after ([With a write scope](/BifrostQL/reference/bulk-batch-performance/#with-a-write-scope)), and large update or delete batches follow the same rule ([Updates and deletes with a write scope](/BifrostQL/reference/bulk-batch-performance/#updates-and-deletes-with-a-write-scope)). Other engines skip set-based bulk execution on write-scoped tables.
+- `policy-write-scope` covers single writes (`insert`, `update`, `upsert`, `delete`), multi-row `<table>_batch` (ordered actions in one transaction), nested graph `save`, client change-set `delta` and `sync` (see [Mutations](/BifrostQL/guides/mutations/)), [server operations](/BifrostQL/guides/server-operations/), and protocol adapters. Filtered set-updates (`updateWhere`) are refused because they have no single key to answer for; use `<table>_batch` instead.
+- On tables using `concurrency-token` (optimistic locking), a stale token on a row in scope still returns `CONFLICT`.
+- A malformed term, an unknown membership table or column, or a non-boolean flag column fails model load. Qualify the membership table as `schema.table`; a bare name works only when it's unique across schemas.
+- All values bind as parameters and every identifier comes from the resolved model. On MySQL, avoid naming the scoped table itself in a membership term because MySQL can't update or delete a table that its own `WHERE` subquery reads.
+
+</details>
+
+### Say whose rows the caller may write
+
+The default write-scope refusal doesn't tell a person how to fix the request. Set `write-scope-message` to return your own sentence whenever `policy-write-scope` or `auto-filter` is the sole reason a write is refused, wrapping sentences that hold `;` in backticks:
+
+```text
+dbo.orders { write-scope-message: `You can change your own orders; ask a manager for anyone else's.` }
+```
+
+The custom sentence keeps `ACCESS_DENIED`, writes nothing, and covers every term of both scopes, so word it to mention every path into scope. It applies across single writes, `<table>_batch`, `save`, `sync`, server operations, and protocol adapters, except gRPC, which keeps its fixed denial text. Exemptions (`policy-write-scope-exempt`, the admin role, and `auto-filter-bypass-role`) stay unchanged, and other refusals (missing actions, column rules, `policy-self-deny`, or missing context keys) keep their own messages. Model load refuses an empty message or a table with neither scope, and a [profile](/BifrostQL/guides/profiles/) can customize the wording.
+
+To check before writing, query [`_can { update delete }`](#what-the-caller-sees) on existing rows or [`_canCreate`](#ask-before-a-create) for a new row.
+
+## Mask or refuse
+
+Column rules come in two forms: a table-level deny list (omitting `-roles` applies it to every non-admin caller) or a column-level grant gate.
+
+| Direction | Table deny list | List qualifier | Column grant gate |
+|---|---|---|---|
+| Read | `policy-read-deny` | `policy-read-deny-roles` | `read-requires` |
+| Write | `policy-write-deny` | `policy-write-deny-roles` | `write-requires` |
+
+On reads, `deny-mode: null | refuse` picks how a denied column behaves, and a column setting overrides the table:
+
+- `null` masks the column to `null` (whether selected by its database or GraphQL name) while returning the rest of the row normally.
+- `refuse` rejects the query with `ACCESS_DENIED` and `The query references a field that is not permitted by authorization policy.`.
+
+`read-requires` defaults to `null` (add `deny-mode: refuse` on the column to refuse instead), while `policy-read-deny` defaults to `refuse`. Setting both `policy-read-deny` and `read-requires` on the same column fails model load.
+
+In either mode, a denied column is refused in filters, sorts, and inline `_agg` or root `<table>Aggregate` queries ([Queries](/BifrostQL/guides/queries/)). Maskable columns are nullable in the GraphQL type even when SQL declares them `NOT NULL`, so masking doesn't trigger a non-null execution error. Across GraphQL, pgwire, OData, gRPC, RESP, and MCP, callers get the same per-caller nulls and the same filter, sort, and aggregate refusals (gRPC omits the field because proto3 scalars have no null).
+
+To try column write rules on a fresh `shop` database (with `products.cost` from the first setup), add a `products.discontinued` column:
+
+```sql
+ALTER TABLE products ADD discontinued BIT NOT NULL DEFAULT 0;
+GO
+UPDATE products SET discontinued = 1 WHERE id = 3;
+```
+
+Then configure these rules:
+
+```text
+dbo.products { policy-actions: read,create,update,delete; policy-write-deny: discontinued }
+dbo.products.cost { read-requires: manager }
+dbo.products.price { write-requires: manager; write-requires-message: Only a manager can change a price. Ask one. }
+dbo.orders { policy-actions: read,create,update,delete }
+dbo.orders.status { writable-values: open,packed,shipped }
+```
+
+On writes, `write-requires` opens a column to any caller holding a listed grant. You can list several comma-separated grants (for example, `write-requires: prices.edit, manager`), and when you do, name all of them in `write-requires-message` so the refusal gives accurate advice. Sending the column counts as a write even if you send the value already stored, whereas omitting it passes and deletes skip it. You can pair `write-requires` with `policy-write-deny` on the same column; `write-requires` runs first, and a matching deny entry still blocks grant holders.
+
+With the rules above, Sam running `mutation { products(update: { id: 2, price: 60 }) }` (or even sending the stored `64.50`) gets `ACCESS_DENIED` with `Only a manager can change a price. Ask one.`. `write-requires-message` replaces the generic column-write denial across `insert`, `update`, `upsert`, `<table>_batch`, `save`, and operation-id replay, but only when a missing `write-requires` grant is the sole cause. If another column, `policy-write-deny`, or `writable-values` also refuses the write, BifrostQL returns the generic message so callers aren't misled. A [profile](/BifrostQL/guides/profiles/) can customize the wording, and model load refuses `write-requires-message` on a column without `write-requires`.
+
+GraphQL input types reflect whether a write denial applies to everyone or depends on grants:
+
+- An unconditional `policy-write-deny` (no `-roles`) removes the column from `insert`, `update`, `save`, `sync`, and `updateWhere` input types so server-filled `NOT NULL` columns don't block inserts. Sending `mutation { products(update: { id: 2, discontinued: true }) }` (inline or via a variable) fails validation with `COLUMN_READ_ONLY` and no `data` block:
+
+```json
+{
+  "errors": [
+    {
+      "message": "Column 'discontinued' on 'products' is read-only.",
+      "extensions": {
+        "code": "COLUMN_READ_ONLY",
+        "columns": ["discontinued"]
+      }
+    }
+  ]
+}
+```
+
+  BifrostQL returns `COLUMN_READ_ONLY` only when the caller can read the column. If the column is hidden by `policy-read-deny`, `visibility: hidden`, or an unreadable table, GraphQL returns its standard unknown-field error instead so hidden columns aren't confirmed.
+- A grant-conditional denial (`policy-write-deny-roles` or `write-requires`) leaves the column optional in input types while the mutation pipeline enforces the gate.
+
+### Constrain values
+
+`writable-values` restricts inserts and updates on a column to a comma-separated list of exact literal values:
+
+```text
+dbo.orders.status { writable-values: open,packed,shipped }
+```
+
+BifrostQL coerces each literal to the column's SQL type at model load, so an uncoercible literal (like `false` on an integer column) fails load naming the key, column, and literal. String comparisons ignore case, so Sam running `mutation { orders(update: { id: 1, status: "PACKED" }) }` returns `{"data":{"orders":1}}`, while `status: "lost"` fails with `ACCESS_DENIED` and `The mutation writes a field that is not permitted by authorization policy.`. `writable-values` supports no operators, ranges, or presence requirement; it runs whenever the column is present, requires no grant, and is bypassed by the admin role.
+
+## The admin role
+
+No role bypasses policy unless `:root` names one, so a claim spelled `admin` opens nothing on its own:
+
+```text
+:root { policy-admin-role: manager }
+```
+
+`policy-admin-role` applies model-wide across reads, writes, `_dbSchema`, `_can`, state transitions, server operations, encrypted-column unmasking, and adapter catalogs. Declaring a different admin role on an individual table fails model load. The admin role lifts grant gates, deny lists, `writable-values`, row scopes, and write scopes. It doesn't lift omitted actions in a non-empty `policy-actions` list, `policy-self-deny`, `policy-write-when`, or `fk-requires`.
+
+Internal engine audit writes (state-transition audit rows and declarative workflow `audit` steps) pass policy through an in-process marker no client can supply. That lets `audit_log { policy-actions: read }` block client inserts while still recording audits.
+
+:::note[Upgrading]
+Earlier releases hard-coded `admin` as a bypass role. Add `:root { policy-admin-role: admin }` if your model relies on it.
+:::
+
+## Rules the admin cannot bypass
+
+`policy-self-deny` stops callers from editing listed columns on their own row, and even the admin role can't bypass it. On a fresh `shop` database, add a `staff` table and configure these rules so Dana can't raise her own discount limit:
+
+```sql
+CREATE TABLE staff (
+  id INT IDENTITY PRIMARY KEY,
+  login NVARCHAR(50) NULL,
+  display_name NVARCHAR(100) NOT NULL,
+  discount_limit INT NOT NULL
+);
+INSERT INTO staff (login, display_name, discount_limit)
+VALUES ('sam', 'Sam', 5), ('priya', 'Priya', 5), ('dana', 'Dana', 20), (NULL, 'New hire', 5);
+```
+
+```text
+:root { policy-admin-role: manager }
+dbo.staff {
+  policy-actions: read,create,update,delete;
+  policy-self-deny: discount_limit;
+  policy-self-column: login;
+}
+```
+
+Even with the `manager` admin role, Dana running `mutation { staff(update: { id: 3, discount_limit: 90 }) }` fails with `ACCESS_DENIED` and `The caller may not change these fields on their own row.`. Updating her own `display_name` returns `3`, updating Sam's `discount_limit` returns `1`, and updating the new hire with a `NULL` login returns `4`.
+
+`policy-self-column` defaults to `user_id` and compares against the caller's fixed `user_id` context key (separate from `user-audit-key`). Always include `policy-actions` alongside `policy-self-deny`, because `policy-self-deny` makes the table [policy-governed](#declare-a-policy).
+
+<details>
+<summary>Edge cases for updates, inserts, unowned rows, and deletes</summary>
+
+- Updates add "not the caller's own row" to `WHERE` alongside any row scope (including on `concurrency-token` tables), so keys outside the caller's readable rows still follow the [zero-row rule](#try-it-on-the-shop-database).
+- A row whose self column is `NULL` belongs to nobody and can be edited normally.
+- Updating the self column to the caller's own `user_id` is refused to prevent edit-and-claim takeovers, whereas setting it to another ID or `NULL` works as a normal update.
+- After an `INSERT`, BifrostQL reads the row back by key in the same transaction. If the self column matches `user_id` (whether filled by the client, `populate: created-by`, a default, or a trigger), the insert is refused whenever a listed column was sent or received a non-NULL default.
+- Inserts whose key can't be read back (such as a SQL Server `NEWID()` default) are refused, and inserts into a `policy-self-deny` table execute one statement per row.
+- Deletes aren't affected by `policy-self-deny`.
+- If `user_id` is missing from the caller's context, updates fail with the missing-row-scope-key message, while inserts own no row.
+
+</details>
+
+## Close a row to further writes
+
+`policy-write-when` sets a condition the stored row must satisfy before an update or delete can touch it, such as locking shipped orders. On a fresh `shop` database, add this rule:
+
+```text
+dbo.orders { policy-write-when: status <> 'shipped'; policy-write-when-code: order_shipped }
+```
+
+Join terms with `and`: `column = literal`, `column <> literal`, `column is null`, or `column is not null`, using numbers, `true`, `false`, or single-quoted strings (`''` escapes a quote). Comparisons against `NULL` evaluate false and refuse the write. `policy-write-when-code` (letters, digits, and `_`) is required, and `policy-write-when-actions` accepts `update`, `delete`, or both, defaulting to both (a soft delete counts as a delete).
+
+In the seed data, order 2 is `shipped`. Trying to reopen it (`mutation { orders(update: { id: 2, status: "open" }) }`) writes nothing and returns your code:
+
+```json
+{
+  "errors": [
+    {
+      "message": "This record can no longer be changed this way.",
+      "extensions": { "code": "order_shipped" }
+    }
+  ],
+  "data": { "orders": null }
+}
+```
+
+Shipping open order 1 returns `{"data":{"orders":1}}`, and trying to reopen order 1 afterward fails with `order_shipped`. Because this is a rule about the row itself, admins can't bypass it; reopen a closed row in SQL or through a [server operation](/BifrostQL/guides/server-operations/) running its own statement. Rows the caller can't reach (in another tenant or outside a row or write scope) still answer as they would without the rule, so your code never reveals an unreadable row.
+
+<details>
+<summary>Locking, multi-row writes, deletes, and cascades</summary>
+
+- The rule covers single writes, matching upserts, `<table>_batch`, `save`, `sync`, server operations, and protocol adapters, rolling back the whole batch or save on any refusal. GraphQL returns your declared code while other adapters return their generic failure.
+- BifrostQL reads the stored row under an update lock in the write's transaction, so concurrent writes judge what the earlier transaction committed. Because only the stored row is checked, an update can close a row without reopening a closed one.
+- A delete without the full primary key fails with `PARTIAL_PRIMARY_KEY`, and `updateWhere` is refused on tables with `policy-write-when`.
+- Reads and inserts skip this rule, and `_can { update delete }` returns `false` for closed actions.
+- Undoing a deferred change set reports a closed row as a conflict with your code and continues with the remaining rows.
+- Rows removed directly by database `ON DELETE CASCADE` aren't checked.
+- `policy-write-when` doesn't govern a table on its own, so it doesn't require `policy-actions`.
+
+</details>
+
+## Require a live parent row
+
+`fk-requires` on a foreign-key column checks the referenced parent row before a write points at it. On a fresh `shop` database with `products.discontinued` added and set to `1` on product 3 (from [Mask or refuse](#mask-or-refuse)), add this rule:
+
+```text
+dbo.order_items.product_id { fk-requires: discontinued = false; fk-requires-code: product_discontinued }
+```
+
+`fk-requires` uses the same condition syntax as [`policy-write-when`](#close-a-row-to-further-writes), written over the parent table's columns, and requires `fk-requires-code`. If the parent table uses `soft-delete`, soft-deleted parents are refused automatically without an extra term.
+
+Inserting discontinued product 3 (`mutation { order_items(insert: { order_id: 4, product_id: 3, quantity: 1 }) }`) fails and rolls back any `<table>_batch`, `save`, or `sync`:
+
+```json
+{
+  "errors": [
+    {
+      "message": "A referenced row can no longer be used.",
+      "extensions": { "code": "product_discontinued" }
+    }
+  ],
+  "data": { "order_items": null }
+}
+```
+
+Inserting active product 2 succeeds. In the seed data, order item 2 points at product 3; updating its `quantity` (`mutation { order_items(update: { id: 2, quantity: 5 }) }`) returns `2`, while naming `product_id: 3` again is refused.
+
+`fk-requires` runs on inserts that set the foreign key and on updates that name it (even with the stored value). Updates that omit the column can keep a closed parent, deletes skip the check, `NULL` passes, and admins can't bypass it. On a `tenant-filter` parent table, a missing parent or one in another tenant returns `ACCESS_DENIED` with `A referenced row is not available.`; without `tenant-filter`, a missing parent fails the check and returns your code.
+
+<details>
+<summary>Primary-key foreign keys, locking, PostgreSQL nested saves, and load checks</summary>
+
+- If a foreign-key column is part of the child's own primary key, updates may always name it to locate the row.
+- Child inserts inside a nested `save` check the parent key they're nested under.
+- BifrostQL locks the parent row in the write's transaction. PostgreSQL and MySQL don't block concurrent writes referencing the same parent, whereas SQL Server makes them wait for the first commit, so keep batches touching a busy parent short (opposite-order batches can deadlock and return `SAVE_CONFLICT` to the loser).
+- On PostgreSQL, same-level inserts into one table inside a nested `save` are all checked before the first row writes, so a trigger closing the parent on an earlier row doesn't block later rows (`<table>_batch` checks each row in turn).
+- Model load fails if the column isn't in exactly one foreign key, if the parent lacks a referenced column, or if `fk-requires-code` is missing.
+
+</details>
+
+## What the caller sees
+
+Fixed policy refusal messages never name the table, column, or action. Only `COLUMN_READ_ONLY` (for a readable read-only column) and custom sentences you author in `write-scope-message` or `write-requires-message` include names.
+
+| Refusal cause | Message | `extensions.code` |
+|---|---|---|
+| Denied table read or write | `Access denied by authorization policy.` | `ACCESS_DENIED` |
+| Refused column in selection, filter, sort, or aggregate | `The query references a field that is not permitted by authorization policy.` | `ACCESS_DENIED` |
+| Denied column write or disallowed `writable-values` literal | `The mutation writes a field that is not permitted by authorization policy.` | `ACCESS_DENIED` |
+| Missing or `null` `policy-row-scope` context key | `Row-scope authorization context is required but was not provided.` | `ACCESS_DENIED` |
+| Write outside `policy-write-scope` (default text) | `The write is outside the caller's write scope.` | `ACCESS_DENIED` |
+| Missing or `null` `policy-write-scope` context key | `Write-scope authorization context is required but was not provided.` | `ACCESS_DENIED` |
+| Caller edits a `policy-self-deny` column on their own row | `The caller may not change these fields on their own row.` | `ACCESS_DENIED` |
+| Stored row closed by `policy-write-when` | `This record can no longer be changed this way.` | Your `policy-write-when-code` |
+| Parent fails `fk-requires` (or is missing without `tenant-filter`) | `A referenced row can no longer be used.` | Your `fk-requires-code` |
+| Parent on a `tenant-filter` table is missing or in another tenant | `A referenced row is not available.` | `ACCESS_DENIED` |
+| Write names a readable, unconditionally write-denied column | `Column '<col>' on '<table>' is read-only.` | `COLUMN_READ_ONLY` (with `columns`) |
+
+Each protocol reports refusals using its own conventions:
+
+| Protocol | Policy refusal | Notes |
+|---|---|---|
+| GraphQL | HTTP 200, `ACCESS_DENIED` | Nonexistent fields return `Cannot query field '<name>' on type 'database'.` (`FIELDS_ON_CORRECT_TYPE`). |
+| OData | HTTP `404` | Filtering or sorting on a masked column returns HTTP `400`. |
+| S3 | HTTP `404` | Denials use the same status as missing resources. |
+| gRPC | `PERMISSION_DENIED` | `Get` returns `NOT_FOUND`, and gRPC keeps its fixed denial text instead of `write-scope-message`. |
+| pgwire | SQLSTATE `42501` | Standard PostgreSQL insufficient-privilege code. |
+| RESP | `-NOPERM` | Standard Redis permission error. |
+| LDAP | `insufficientAccessRights` | Standard LDAP authorization result code. |
+| MCP | `access_denied` | Returned by MCP tool calls when policy refuses access. |
+
+Tables with `policy-row-scope`, `policy-self-deny`, `policy-write-scope`, or `policy-write-when` also expose `_can { update delete }`. BifrostQL computes `_can` inside the read's SQL and projects any scope column it needs automatically.
+
+With the rule from [Scope writes through a membership table](#scope-writes-through-a-membership-table) active on `shop`, Sam runs:
+
+```graphql
+{
+  orders(sort: [id_asc]) {
+    data {
+      id
+      _can {
+        update
+        delete
+      }
+    }
+  }
+}
+```
+
+and gets `true` on his own orders (1, 3, 4) and `false` on Priya's (2, 5):
+
+```json
+{
+  "data": {
+    "orders": {
+      "data": [
+        { "id": 1, "_can": { "update": true, "delete": true } },
+        { "id": 2, "_can": { "update": false, "delete": false } },
+        { "id": 3, "_can": { "update": true, "delete": true } },
+        { "id": 4, "_can": { "update": true, "delete": true } },
+        { "id": 5, "_can": { "update": false, "delete": false } }
+      ]
+    }
+  }
+}
+```
+
+`_can` combines `policy-actions` with the stored row's scope (including admin and `-exempt` bypasses) and returns `false` on actions closed by `policy-write-when`, admins included.
+
+<details>
+<summary>How _can handles missing keys and policy-self-deny</summary>
+
+- If a write-scope context key is missing or holds an empty array, `_can` answers `false` without failing the read.
+- On the caller's own row under `policy-self-deny`, `update` is `false` (admins included) if a primary-key column is listed or if the denied columns plus the self column cover every column the caller could otherwise update (excluding keys, identity/computed columns, hidden columns, audit stamps, server-filled tenant columns, and column-denied columns).
+- When another column on the caller's own row stays writable (such as `display_name` beside `discount_limit`), `update` follows the remaining rules while writes still refuse the denied columns.
+- `policy-self-deny` leaves `delete` unaffected, treats a `NULL` self column as belonging to nobody, and returns `false` when `user_id` is missing from context.
+
+</details>
+
+<a id="ask-first"></a>
+
+### Ask what a caller may do
+
+Clients don't have to guess permissions by trial and error. Four root fields let them inspect what's allowed up front: `_dbSchema`, `_grants`, `_policyGrants`, and [`_canCreate`](#ask-before-a-create).
+
+- `_dbSchema` answers per caller with each table's `allowedActions` (`read`, `create`, `update`, `delete`, combining policy rules and database login grants) and each column's `readable` and `writable` flags. Column `writable` reflects column rules alone, so read it together with `allowedActions`. The compatibility field `isEditable` only means the table has a primary key. See [`_dbSchema` introspection](/BifrostQL/reference/db-schema/).
+- `_grants` returns the caller's own roles and permissions.
+- `_policyGrants` returns every grant referenced in policy metadata so a role editor knows which names exist. To include grants checked only in SQL or custom server code, list them in `policy-extra-grants` on `:root`. BifrostQL trims, deduplicates, and sorts the list, grants and gates nothing from it, and fails model load if the list is empty:
+
+```text
+:root { policy-extra-grants: reports.export, billing.refund }
+```
+
+With the five-rule shop policy active (`:root { policy-default: deny }`, `dbo.products { policy-actions: read, update[manager] }`, `dbo.products.cost { read-requires: manager }`, plus the `customers` and `orders` rules), Sam runs:
+
+```graphql
+{
+  _grants
+  _policyGrants
+  _dbSchema(graphQlName: "products") {
+    graphQlName
+    allowedActions
+    columns {
+      graphQlName
+      readable
+      writable
+    }
+  }
+}
+```
+
+```json
+{
+  "data": {
+    "_grants": ["sales"],
+    "_policyGrants": ["manager"],
+    "_dbSchema": [
+      {
+        "graphQlName": "products",
+        "allowedActions": ["read"],
+        "columns": [
+          { "graphQlName": "id", "readable": true, "writable": true },
+          { "graphQlName": "name", "readable": true, "writable": true },
+          { "graphQlName": "price", "readable": true, "writable": true },
+          { "graphQlName": "cost", "readable": false, "writable": true }
+        ]
+      }
+    ]
+  }
+}
+```
+
+`writable` looks at column rules only; the table allows Sam to read, so nothing can be written.
+
+### Ask before a create
+
+`_canCreate` is a permission preview for a proposed new row, not a full insert dry run. It writes nothing and leaves out database constraints, triggers, column defaults, validation rules, state-machine checks, `policy-self-deny`, and tenant foreign-key checks. If a database default or an `AFTER INSERT` trigger would put a row into scope, `_canCreate` still returns `false` even though the insert succeeds.
+
+Where `allowedActions` only says whether the caller can create rows in a table at all, `_canCreate` tests a specific set of proposed values in one `SELECT` against:
+
+- the table's `create` action (`policy-actions`) and database login grants,
+- column write rules (`policy-write-deny`, `write-requires`, `writable-values`) for the supplied columns,
+- the tenant ID stamped by `tenant-filter` and any `auto-filter` claims, and
+- `policy-write-scope` (including admin and `-exempt` bypasses).
+
+With the rule from [Scope writes through a membership table](#scope-writes-through-a-membership-table) active on `shop`, Sam runs:
+
+```graphql
+query CanCreateOrder($v: JSON) {
+  _canCreate(table: "orders", values: $v)
+}
+```
+
+Pass `table` by GraphQL name (schema-qualified if ambiguous) and `values` as a JSON variable keyed by GraphQL field name, or as an inline JSON string like `values: "{\"sales_rep\": \"sam\"}"` because the `JSON` scalar doesn't accept object literals. Sam gets `true` for `{"customer_id": 1, "region": "west", "status": "open", "sales_rep": "sam"}`, and `false` if `"sales_rep"` is `"priya"` or omitted (`{"status": "open"}`).
+
+Omitted columns evaluate as `NULL` (matching no scope term), and a missing context key or empty array answers `false` without error. Unknown tables return `The requested table was not found.`, and unknown fields return `A field in values is not a column of the requested table.`.
+
+## The schema surface hides denied tables
+
+Standard GraphQL `__schema` introspection is cached per profile, so every caller on that profile sees the same types. Per-caller surfaces (`_dbSchema`, MCP schema tools, pgwire catalog, gRPC reflection, OData `$metadata`, and the app-metadata overlay) filter through the policy evaluator:
+
+- Unreadable tables are omitted, and `_dbSchema` also omits readable tables that have no visible columns.
+- Columns under `deny-mode: refuse` are omitted, whereas columns under `deny-mode: null` stay listed with `readable: false` in `_dbSchema`.
+- Foreign-key relationships appear only when both tables and every key column are visible.
+
+`_dbSchema(graphQlName:)` returns `[]` for denied and nonexistent tables alike, so it doesn't leak whether a hidden table exists. Schema visibility controls description only; every protocol adapter still enforces policy on data requests ([Protocol Adapters](/BifrostQL/concepts/protocol-adapters/)).
+
+## Gate a state transition by role
+
+State-machine transitions can require a grant (role or permission) checked through the same policy evaluator. Separate transitions with `|` because `;` separates metadata properties inside `{ ... }`:
+
+```text
+dbo.orders { state-column: status }
+dbo.orders { initial-state: open }
+dbo.orders { states: open,packed,shipped }
+dbo.orders { transitions: open->packed|packed->shipped[manager] }
+```
+
+A transition without brackets is open to any caller who passes the table's policy. Adding `[manager]` restricts `packed->shipped` to callers holding `manager` (as a role or a permission from your grant resolver) and to the admin role, refusing everyone else with the generic denial. See [Metadata-Defined State Machines](/BifrostQL/guides/state-machines/) for the full transition syntax.
+
+## Worked example: seven application guards as metadata
+
+Seven application guards in the HostedSpa sample (`samples/HostedSpa/appsettings.json`) live in metadata:
+
+| Rule | Metadata line |
+|---|---|
+| Closed application baseline | `policy-default: deny` on `:root` |
+| Operational tables for every signed-in caller | `main.members, main.member_memberships, main.membership_plans, main.dues_invoices, main.dues_payments, main.event_attendance { policy-actions: read[signed-in],create[signed-in],update[signed-in],delete[signed-in] }` |
+| Officer-only content deletion | `main.events { policy-actions: read[signed-in],create[signed-in],update[signed-in],delete[events.manage] }` |
+| Finance-only payment amounts | `main.dues_payments.amount_cents { write-requires: dues.manage }` |
+| Masked user roles on read | `main.app_users.roles { read-requires: members.manage; deny-mode: null }` |
+| Own-member rows, with officer exemption | `main.members { policy-row-scope: user_id = {user_id}; policy-row-scope-exempt: members.manage }` |
+| Constrained status and self-protected role | `main.dues_invoices.status { writable-values: open,paid,void }` and `main.app_users { policy-actions: read[signed-in],update[members.manage]; policy-self-deny: roles }` |
+
+`app_users` is the table the sample signs users in from, so in versions after NuGet `0.4.1326` it's served only because `main.app_users { visibility: visible }` names it (see [Authentication](/BifrostQL/guides/authentication/)). In those versions, its `password_hash` column is never served, and without a `write-requires` rule on `roles`, only the admin role may write that column.
+
+In `Program.cs`, `AddBifrostGrantResolver` maps `officer` to `members.manage` and `events.manage`, `finance` to `dues.manage`, and `admin` (named in `:root { policy-admin-role: admin }`) to every permission so `_grants` stays accurate for UIs. The resolver also gives every login the grant `signed-in`, whatever its role. It runs only for an authenticated caller, so `read[signed-in]` asks for a sign-in. Only `main.widgets { policy-actions: read }` has no bracket, and anyone can read that table. In production, that resolver queries a `role_permissions` table instead. Clients inspect grants through [Ask what a caller may do](#ask-what-a-caller-may-do), and sidecar workflow endpoints call `IPolicyGate` (`IPolicyGateAccessor`) so REST and GraphQL share one evaluator. For a `member` login, `_grants` returns `["member", "signed-in"]`, `_policyGrants` returns `["dues.manage", "events.manage", "members.manage", "signed-in"]`, and `_dbSchema` marks `app_users.roles` `"readable": false, "writable": false`.
+
+## Where enforcement happens, and your own endpoints
+
+Two surfaces sit outside table policies: `_rawQuery` uses its own role check (`raw-sql-role`, default `bifrost-raw-sql`) and read-only executor, and custom ASP.NET Core endpoints must call `IPolicyGateAccessor` or write through the data path.
+
+In the data pipeline, policy transformers run first, ahead of application modules, with all filters ANDed together:
+
+| Pipeline | Order (priority) |
+|---|---|
+| Reads | `tenant-filter` (0), `policy` (1) and `auto-filter` (1), `soft-delete` (100) |
+| Writes | `policy` (0), `tenant-filter` (1) and `auto-filter` (1), `soft-delete` (100) |
+
+On writes, `policy` runs at priority `0` ahead of `tenant-filter` at priority `1`. That order ensures column rules inspect what the client sent rather than the tenant ID BifrostQL stamps itself. As a result, a table with both `tenant-filter: tenant_id` and `policy-write-deny: tenant_id` stays writable while still refusing any client that passes `tenant_id` directly.
+
+The read transformer checks tables, row scopes, and readable columns, while the write transformer checks actions, writable columns, and row scopes on updates and deletes. `policy-write-scope` runs inside the write transaction after the write transformers, before updates and deletes and right after inserts. Every protocol adapter routes data through this pipeline.
+
+Custom endpoints can call the same evaluator through `IPolicyGateAccessor`. Here, a `/payments` endpoint checks the `dbo.orders` create policy before proceeding:
+
+```csharp
+app.MapPost("/payments", async (IPolicyGateAccessor policyGates, HttpContext http) =>
+{
+    var policy = await policyGates.GetAsync(http.RequestAborted);
+    policy.Require("dbo.orders", PolicyAction.Create);
+    return Results.Ok();
+});
+```
+
+`IPolicyGate` checks table and column policy only (use the data path or `_can` for rows), and unknown tables or columns return `Allowed == false`:
+
+| Method | Behavior |
+|---|---|
+| `CanAct(string qualifiedTable, PolicyAction action)` | Returns a `PolicyDecision` (`Allowed`, `Reason`) for `Read`, `Create`, `Update`, or `Delete`. |
+| `CanReadColumn(string qualifiedTable, string column)` | Returns a `PolicyDecision` with `Allowed == true` only when the column is directly readable; masked and refused columns both return `Allowed == false`. |
+| `CanWriteColumn(string qualifiedTable, string column)` | Returns a `PolicyDecision` (`Allowed`, `Reason`) for writing the column, accepting either its database or GraphQL name. |
+| `Require(string qualifiedTable, PolicyAction action)` | Calls `CanAct` and throws `BifrostExecutionError` (`Access denied by authorization policy.`, `ErrorCode = "ACCESS_DENIED"`) when `Allowed` is `false`. |
+
+When an endpoint also runs BifrostQL writes, fetch the user context once so pre-flight checks and writes share one identity and run the grant resolver only once:
+
+```csharp
+var userContext = await http.GetBifrostUserContextAsync();
+var policy = await policyGates.GetAsync(userContext, http.RequestAborted);
+// Run your workflow under userContext
+```
+
+<details>
+<summary>IPolicyGateAccessor lifecycle, error cases, and context snapshotting</summary>
+
+- `IPolicyGateAccessor` is registered scoped (`IPolicyGate` itself isn't in DI so resolving a gate never blocks on async work).
+- `GetAsync` runs your grant resolver and loads the model lazily on its first call, then reuses that gate for the rest of the request; routes that never call it trigger no load.
+- Unauthenticated callers or empty contexts receive a deny-all gate without loading the database model.
+- `GetAsync` throws `InvalidOperationException` when there is no active HTTP request, when multiple GraphQL endpoints exist and the request path matches none, or when the accessor is resolved from the root provider (such as inside a singleton).
+- `GetAsync` snapshots the caller's user ID, roles, and permissions, so editing the dictionary later doesn't alter an existing gate. Repeating `GetAsync` with the same identity reuses the gate, while changing the identity builds a new one.
+
+</details>
+
+## Verify your policy
+
+Test your policy by running discovery and data queries under two different tokens minted with your [Authentication](/BifrostQL/guides/authentication/) setup, in GraphiQL (the browser query page) or with `curl`.
+
+1. Confirm `_grants` returns the exact roles and permissions expected for each token.
+2. Confirm `_dbSchema` hides denied tables and refused columns, marks masked columns `readable: false`, and reports the expected `allowedActions`.
+3. Run reads and mutations as each role and check for all four authorization outcomes: `null` on masked columns (with no error), `0` when updating or deleting a row outside row scope or in another tenant, `ACCESS_DENIED` (or your declared `policy-write-when-code` / `fk-requires-code`) on refused actions, columns, write scopes, or closed rows, and `COLUMN_READ_ONLY` when writing a readable column locked by an unconditional `policy-write-deny`.
+
+### Common pitfalls
+
+- If every read on a table is denied, check whether you added one of the seven [policy-governing keys](#declare-a-policy) without `policy-actions`. Without `policy-actions`, the allow-list stays empty and denies every non-admin action; add `policy-actions: read,...` to open it.
+- If a table vanished from `_dbSchema` and adapter catalogs, check whether `:root { policy-default: deny }` is set without `read` in that table's `policy-actions`.
+- If every GraphQL request after sign-in reports invalid configuration, a rule failed model load (see [Declare a policy](#declare-a-policy)). Check the server log for the table, key, value, and reason.
+
+## Policy metadata key reference
+
+See the [Policy metadata key reference](/BifrostQL/reference/metadata-keys/#policy) for the full key reference.
+
+| Key | Scope | Value syntax | When omitted |
+|---|---|---|---|
+| `policy-default` | `:root`, table | `allow` \| `deny` | Undeclared tables default to `allow`; `:root` `deny` closes them and blocks table-level `allow`. |
+| `policy-admin-role` | `:root` | Single role | No role bypasses policy. |
+| `policy-extra-grants` | `:root` | Grant list | No extra names join `_policyGrants`. |
+| `policy-actions` | table | `read`, `create`, `update`, `delete` + optional `[grant,...]` | The allow-list starts empty; any [policy-governing key](#declare-a-policy) then denies non-admin actions. |
+| `policy-read-deny` | table | Column list | No columns are read-denied by this key. |
+| `policy-read-deny-roles` | table | Grant list | `policy-read-deny` applies to every non-admin caller. |
+| `policy-write-deny` | table | Column list | No columns are write-denied by this key. |
+| `policy-write-deny-roles` | table | Grant list | `policy-write-deny` applies to every non-admin caller. |
+| `read-requires` | column | Grant list | No read grant is required (`deny-mode` defaults to `null` when set). |
+| `write-requires` | column | Grant list | No write grant is required. |
+| `write-requires-message` | column | One sentence | Refusals use the generic column-write denial. |
+| `deny-mode` | table, column | `null` \| `refuse` | `read-requires` defaults to `null` and `policy-read-deny` to `refuse`; column overrides table. |
+| `writable-values` | column | Literal list | No literal values are restricted by this key. |
+| `policy-row-scope` | table | `column = {context-key}` | No row-scope filter is added. |
+| `policy-row-scope-roles` | table | Grant list | `policy-row-scope` applies to every non-admin caller. |
+| `policy-row-scope-exempt` | table | Grant list | No non-admin grant bypasses `policy-row-scope`. |
+| `policy-write-scope` | table | `\|`-joined `column = {key}` or `column in schema.table(member_col: filter_col = {key}[, flag_col])` | No write-scope check is added. |
+| `policy-write-scope-exempt` | table | Grant list | No non-admin grant bypasses `policy-write-scope`. |
+| `write-scope-message` | table | One sentence (backticks if `;`) | Refusals use the generic write-scope denial. |
+| `policy-write-when` | table | `and`-joined `column = literal`, `<> literal`, `is null`, `is not null` | No stored-row condition is added. |
+| `policy-write-when-code` | table | Identifier (letters, digits, `_`) | Model load requires this key with `policy-write-when`. |
+| `policy-write-when-actions` | table | `update`, `delete`, or both | Both `update` and `delete` are checked. |
+| `fk-requires` | column | `and`-joined terms over parent table | No parent-row check is added. |
+| `fk-requires-code` | column | Identifier (letters, digits, `_`) | Model load requires this key with `fk-requires`. |
+| `policy-self-deny` | table | Column list | No self-row restriction is added. |
+| `policy-self-column` | table | Single column | The self column defaults to `user_id` when `policy-self-deny` is set. |
+
+## Related
+
+- [GraphQL API Authentication and OIDC](/BifrostQL/guides/authentication/): establish the caller identity, `user_id`, and grants that policies evaluate.
+- [Multi-Tenant Organization Data Model](/BifrostQL/guides/org-model/): isolate tenant data with `tenant-filter` alongside policy rules.
+- [One Pipeline, Many Front Doors](/BifrostQL/concepts/protocol-adapters/): see how GraphQL, pgwire, OData, gRPC, RESP, LDAP, S3, and MCP share one policy evaluator.
+- [Workflow Mutations and Audit Trail](/BifrostQL/guides/workflow-mutations/): run sidecar operations gated by the same policy engine.

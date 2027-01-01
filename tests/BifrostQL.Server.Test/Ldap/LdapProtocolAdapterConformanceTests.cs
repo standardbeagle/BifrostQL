@@ -357,7 +357,7 @@ namespace BifrostQL.Server.Test.Ldap
 
         // ---- (e) pre-auth attempt limiter -----------------------------------
         //
-        // The LDAP bind path is bounded by LdapBindRateLimiter (per-source + per-account) BEFORE
+        // The LDAP bind path is bounded by LdapBindRateLimiter (failed binds per source and account) BEFORE
         // the credential store is consulted, and every bind failure — unknown DN, wrong password,
         // rate-limited — yields the SAME wire shape (InvalidCredentials, empty diagnostic) by
         // construction (LdapBindResult). The kit's byte-equality assertion is therefore trivially

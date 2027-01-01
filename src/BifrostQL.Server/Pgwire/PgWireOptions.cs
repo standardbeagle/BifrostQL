@@ -49,6 +49,23 @@ namespace BifrostQL.Server.Pgwire
         public PgAuthMethod AuthMethod { get; set; } = PgAuthMethod.ScramSha256;
 
         /// <summary>
+        /// The PBKDF2 iteration count of every verifier in the credential store. A login whose
+        /// verifier has another count is refused with <c>invalid_password</c>, and the log names it.
+        /// Set it when the store derives with a count of its own. Must be at least 1. Default 4096,
+        /// the default of <see cref="PgScramVerifier.Derive(string, int, int)"/>.
+        /// <para>An unknown name is answered with this count and with <see cref="ScramSaltLength"/>, by
+        /// both authentication methods.</para>
+        /// </summary>
+        public int ScramIterations { get; set; } = PgScramVerifier.DefaultIterations;
+
+        /// <summary>
+        /// The salt length, in bytes, of every verifier in the credential store. A login whose salt
+        /// has another length is refused with <c>invalid_password</c>, and the log names it. From 1
+        /// to 1024. Default 16, the default of <see cref="PgScramVerifier.Derive(string, int, int)"/>.
+        /// </summary>
+        public int ScramSaltLength { get; set; } = PgScramVerifier.SaltLength;
+
+        /// <summary>
         /// Development-only override that permits the <see cref="PgAuthMethod.Cleartext"/>
         /// password exchange over a NON-TLS connection. Default OFF: a cleartext password
         /// is only ever invited and read once the session is confidential (an SslStream);
@@ -133,7 +150,7 @@ namespace BifrostQL.Server.Pgwire
         /// <summary>
         /// Maximum authentication attempts (SCRAM or cleartext) admitted per connection source
         /// (client IP) within <see cref="AuthRateLimitWindow"/> before further attempts from
-        /// that source are refused. Both methods verify through PBKDF2(4096), so an unbounded
+        /// that source are refused. Both methods verify through PBKDF2, so an unbounded
         /// attempt rate is a CPU-exhaustion vector; the refusal happens BEFORE any credential
         /// lookup or hash work and answers with the SAME invalid_password wire shape as a
         /// wrong password (no throttle-state oracle). Enforced by <see cref="PgAuthRateLimiter"/>.

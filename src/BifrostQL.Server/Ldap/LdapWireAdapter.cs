@@ -126,6 +126,9 @@ namespace BifrostQL.Server.Ldap
             if (options.MaxBindAttemptsPerAccount < 1)
                 throw new ArgumentOutOfRangeException(nameof(options.MaxBindAttemptsPerAccount), options.MaxBindAttemptsPerAccount,
                     "ldap MaxBindAttemptsPerAccount must be at least 1.");
+            if (options.MaxBindAttemptsPerAccountAcrossSources < 1)
+                throw new ArgumentOutOfRangeException(nameof(options.MaxBindAttemptsPerAccountAcrossSources), options.MaxBindAttemptsPerAccountAcrossSources,
+                    "ldap MaxBindAttemptsPerAccountAcrossSources must be at least 1.");
             if (options.BindRateLimitWindow <= TimeSpan.Zero)
                 throw new ArgumentOutOfRangeException(nameof(options.BindRateLimitWindow), options.BindRateLimitWindow,
                     "ldap BindRateLimitWindow must be positive.");

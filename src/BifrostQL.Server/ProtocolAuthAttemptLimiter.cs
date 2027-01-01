@@ -28,7 +28,8 @@ namespace BifrostQL.Server
     internal abstract class ProtocolAuthAttemptLimiter
     {
         /// <summary>
-        /// Hard cap on tracked (axis+key) counters. Nothing removes an entry on its own and a fresh
+        /// Hard cap on tracked (axis+key) counters, apart from <see cref="Axis.AlwaysTracked"/> keys, which
+        /// the subtype that uses them bounds. Nothing removes an entry on its own and a fresh
         /// key is created per distinct source or account, so an account-spraying or
         /// address-churning peer would otherwise grow this map without bound on the
         /// unauthenticated path. The cap is enforced on INSERT only: an already-tracked counter
@@ -95,31 +96,75 @@ namespace BifrostQL.Server
         /// </summary>
         protected bool TryAdmit(string source, string? account, out Admission admission)
         {
-            admission = default;
-            var accountKey = account is null ? null : $"a:{HashAccountKey(CanonicalAccountName(account))}";
-            var sourceKey = $"s:{source}";
+            var sourceAxis = new Axis("s:", source, _maxPerSource);
+            return account is null
+                ? TryAdmit([sourceAxis], out admission)
+                : TryAdmit([sourceAxis, new Axis("a:", AccountKey(account), _maxPerAccount)], out admission);
+        }
+
+        /// <summary>
+        /// Takes one slot on every one of <paramref name="axes"/>, or on none when any of them is at
+        /// its cap: a refusal on one axis must not consume another.
+        /// </summary>
+        protected bool TryAdmit(ReadOnlySpan<Axis> axes, out Admission admission)
+        {
             var now = _clock();
-            var sourceWindow = Track(sourceKey, "s:", now);
-            var accountWindow = accountKey is null ? default : Track(accountKey, "a:", now);
-            // Each axis is reserved atomically: check-and-increment in one compare-and-swap, so N
-            // concurrent attempts against a window at cap-1 admit exactly one, not N. A separate
-            // read then increment let every in-flight attempt pass the read before any counted.
-            if (!TryReserve(sourceWindow, _maxPerSource, now, out var sourceStart)) return false;
-            var accountStart = default(DateTimeOffset);
-            if (accountKey is not null && !TryReserve(accountWindow, _maxPerAccount, now, out accountStart))
+            var slots = new Slot[axes.Length];
+            for (var i = 0; i < axes.Length; i++)
             {
-                // A refusal on the account axis must not consume the source axis.
-                Release(sourceWindow, sourceStart);
-                return false;
+                // Each axis is reserved atomically: check-and-increment in one compare-and-swap, so N
+                // concurrent attempts against a window at cap-1 admit exactly one, not N. A separate
+                // read then increment let every in-flight attempt pass the read before any counted.
+                var window = Track(axes[i], now);
+                if (!TryReserve(window, axes[i].Cap, now, out var start))
+                {
+                    Refund(new Admission(slots[..i]));
+                    admission = default;
+                    return false;
+                }
+                slots[i] = new Slot(window.Map, window.Key, start);
             }
-            admission = new Admission(
-                new Slot(sourceWindow.Map, sourceWindow.Key, sourceStart),
-                accountKey is null ? null : new Slot(accountWindow.Map, accountWindow.Key, accountStart));
+            admission = new Admission(slots);
             return true;
         }
 
         /// <summary>
-        /// Gives back the slots <paramref name="admission"/> took, on both axes, after the
+        /// Whether <paramref name="axis"/> is under its cap now, taking no slot. For an attempt whose
+        /// failure is counted afterwards with <see cref="Count"/>; the caller bounds how many of those
+        /// run at once on another axis.
+        /// </summary>
+        protected bool HasRoom(in Axis axis) => Taken(axis) < axis.Cap;
+
+        /// <summary>Counts one failure on <paramref name="axis"/>, past its cap too.</summary>
+        protected void Count(in Axis axis)
+        {
+            var now = _clock();
+            TryReserve(Track(axis, now), int.MaxValue, now, out _);
+        }
+
+        /// <summary>The slots taken on <paramref name="axis"/> in its current window.</summary>
+        protected int Taken(in Axis axis)
+        {
+            var now = _clock();
+            var window = Track(axis, now);
+            return window.Map.TryGetValue(window.Key, out var seen) && now - seen.Start < _window ? seen.Count : 0;
+        }
+
+        /// <summary>
+        /// One window an attempt is counted in. <paramref name="Prefix"/> keeps the axes apart and names
+        /// the overflow window; <paramref name="AlwaysTracked"/> gives the key a window of its own even
+        /// when the map is full, for a set of keys the caller bounds itself.
+        /// </summary>
+        internal readonly record struct Axis(string Prefix, string Key, int Cap, bool AlwaysTracked = false);
+
+        /// <summary>The key of an account name in any axis: its canonical form, hashed.</summary>
+        protected string AccountKey(string account) => HashAccountKey(CanonicalAccountName(account));
+
+        /// <summary>The limiter's clock, for a subtype that keeps times of its own.</summary>
+        protected DateTimeOffset Now => _clock();
+
+        /// <summary>
+        /// Gives back the slots <paramref name="admission"/> took, on every axis, after the
         /// credential verified. Each slot is released only while its window is still the one it
         /// was taken in (the same compare-and-swap <see cref="TryAdmit(string, string?)"/> uses), so
         /// a refund never credits a later window. A default <see cref="Admission"/> refunds nothing.
@@ -127,10 +172,8 @@ namespace BifrostQL.Server
         /// </summary>
         protected void Refund(in Admission admission)
         {
-            if (admission.Source is { } source)
-                Release((source.Map, source.Key), source.Start);
-            if (admission.Account is { } account)
-                Release((account.Map, account.Key), account.Start);
+            foreach (var slot in admission.Slots)
+                Release((slot.Map, slot.Key), slot.Start);
         }
 
         /// <summary>The window slot one admitted attempt took on one axis.</summary>
@@ -143,14 +186,11 @@ namespace BifrostQL.Server
         /// </summary>
         internal readonly struct Admission
         {
-            internal Admission(Slot source, Slot? account)
-            {
-                Source = source;
-                Account = account;
-            }
+            private readonly Slot[]? _slots;
 
-            internal Slot? Source { get; }
-            internal Slot? Account { get; }
+            internal Admission(Slot[] slots) => _slots = slots;
+
+            internal Slot[] Slots => _slots ?? [];
         }
 
         /// <summary>
@@ -159,12 +199,13 @@ namespace BifrostQL.Server
         /// them as empty, so dropping them changes no decision), else its axis's shared overflow
         /// window. Existing counters are never evicted, so a live decision is never dropped.
         /// </summary>
-        private (ConcurrentDictionary<string, Window> Map, string Key) Track(string key, string axis, DateTimeOffset now)
+        private (ConcurrentDictionary<string, Window> Map, string Key) Track(in Axis axis, DateTimeOffset now)
         {
-            if (_windows.ContainsKey(key) || _windows.Count < _maxTrackedKeys)
+            var key = axis.Prefix + axis.Key;
+            if (axis.AlwaysTracked || _windows.ContainsKey(key) || _windows.Count < _maxTrackedKeys)
                 return (_windows, key);
             TrySweepExpired(now);
-            return _windows.Count < _maxTrackedKeys ? (_windows, key) : (_overflow, axis);
+            return _windows.Count < _maxTrackedKeys ? (_windows, key) : (_overflow, axis.Prefix);
         }
 
         /// <summary>

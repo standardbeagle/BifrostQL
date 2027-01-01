@@ -233,6 +233,23 @@ namespace BifrostQL.Core.Crypto
             return Encoding.UTF8.GetString(plain);
         }
 
+        /// <summary>
+        /// Whether <paramref name="value"/> has the shape of an envelope: base64, a known format
+        /// byte, and room for the nonce and tag. Only <see cref="Decrypt"/> says that it is one.
+        /// </summary>
+        internal static bool IsEnvelopeShaped(string value)
+        {
+            var bytes = new byte[value.Length];
+            if (!Convert.TryFromBase64String(value, bytes, out var length) || length == 0)
+                return false;
+            return bytes[0] switch
+            {
+                FormatLegacy => length >= 1 + NonceSize + TagSize,
+                FormatVersioned => length >= 1 + KeyVersionSize + NonceSize + TagSize,
+                _ => false,
+            };
+        }
+
         private static byte[] DecodeEnvelope(string envelopeBase64)
         {
             ArgumentException.ThrowIfNullOrEmpty(envelopeBase64);

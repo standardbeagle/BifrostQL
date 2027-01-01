@@ -304,9 +304,6 @@ apply each breaking or behaviour-change step on the way.
   rows: the navigation links and the address now move the app, and the screens query `members`, as the server
   names it, not `main_members`.
 
-- **The HostedSpa sample asks for a sign-in for everything but its widgets.** Its rules name a grant on every other
-  action, `policy-actions: read[signed-in],create[signed-in]`, and `Program.cs` gives `signed-in` to every login, whatever
-  its role. An action with no bracket admits every caller, also one who has not signed in. `_grants` lists the new name.
 - **`_dbSchema` no longer calls a column writable that only the server fills.** `writable` is now `false` on identity,
   computed and `populate` columns, where `isReadOnly` is `true`, for every caller. `BifrostTable`, `useBifrostTable`,
   `FieldControl` and `usePolicy().writable()` follow it, so they no longer offer an editor whose value is not kept.

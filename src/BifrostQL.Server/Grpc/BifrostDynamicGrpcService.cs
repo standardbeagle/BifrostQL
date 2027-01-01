@@ -15,9 +15,8 @@ namespace BifrostQL.Server.Grpc
     ///
     /// <para>Every op class resolves identity through the SHARED <see cref="IBifrostAuthContextFactory"/>
     /// off the HTTP/2 request, executes reads through <see cref="IQueryIntentExecutor"/>, and funnels
-    /// all faults through <see cref="GrpcStatusMapper"/>. Bearer identity is a later slice: until then
-    /// an unauthenticated call yields an empty user context, which the pipeline treats as fail-closed
-    /// (scoped to nothing), never full unfiltered data.</para>
+    /// all faults through <see cref="GrpcStatusMapper"/>. A call with no valid identity is refused as
+    /// UNAUTHENTICATED by <see cref="GrpcIdentityGate"/> before any intent is built.</para>
     /// </summary>
     internal sealed class BifrostDynamicGrpcService
     {

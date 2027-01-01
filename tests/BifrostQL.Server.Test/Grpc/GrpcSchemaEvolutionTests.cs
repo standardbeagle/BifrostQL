@@ -67,12 +67,57 @@ namespace BifrostQL.Server.Test.Grpc
             afterReAdd["fax"].Should().NotBe(phoneNumber, "a removed number is reserved and never reused");
         }
 
+        /// <summary>
+        /// A write request is decoded by field number alone. If dropping a column moved a later
+        /// column of the same type onto its number, an old client's value would be stored in the
+        /// wrong column without an error.
+        /// </summary>
+        [Theory]
+        [InlineData("Insertorders")]
+        [InlineData("Updateorders")]
+        public void Write_requests_keep_every_surviving_number_when_a_column_is_removed_or_added(string method)
+        {
+            var v1 = new[] { Visible("orders", Orders("customer_id", "region", "status")) };
+            var m1 = GrpcFieldNumberManifest.Empty().Reconcile(v1);
+            var before = RowFields(DescriptorFor(v1, m1, writes: true), method + "Request");
+
+            var v2 = new[] { Visible("orders", Orders("customer_id", "status")) };
+            var m2 = m1.Reconcile(v2);
+            var removed = RowFields(DescriptorFor(v2, m2, writes: true), method + "Request");
+
+            var v3 = new[] { Visible("orders", Orders("customer_id", "status", "channel")) };
+            var added = RowFields(DescriptorFor(v3, m2.Reconcile(v3), writes: true), method + "Request");
+
+            foreach (var after in new[] { removed, added })
+                foreach (var name in new[] { "id", "customer_id", "status" })
+                    after[name].Should().Be(before[name], "{0} is still a column", name);
+            added["channel"].Should().NotBe(before["region"], "an old client still sends region under that number");
+            added.Values.Should().OnlyHaveUniqueItems();
+        }
+
+        /// <summary>A table that never lost a column keeps the numbers clients were generated with.</summary>
+        [Fact]
+        public void Control_write_requests_of_an_unchanged_table_number_keys_first_on_update_and_row_order_on_insert()
+        {
+            var v1 = new[] { Visible("orders", Orders("customer_id", "region", "status")) };
+            var set = DescriptorFor(v1, GrpcFieldNumberManifest.Empty().Reconcile(v1), writes: true);
+
+            RowFields(set, "InsertordersRequest").Should().BeEquivalentTo(new Dictionary<string, int>
+                { ["customer_id"] = 1, ["id"] = 2, ["region"] = 3, ["status"] = 4 });
+            RowFields(set, "UpdateordersRequest").Should().BeEquivalentTo(new Dictionary<string, int>
+                { ["id"] = 1, ["customer_id"] = 2, ["region"] = 3, ["status"] = 4 });
+        }
+
         // ---- helpers ----
 
+        private static ColumnDto[] Orders(params string[] columns) =>
+            columns.Select(c => Col(c, c == "customer_id" ? "int" : "varchar")).Prepend(Col("id", "int", pk: true)).ToArray();
+
         /// <summary>Builds the serialized descriptor set for a model version + carried-forward manifest.</summary>
-        private static FileDescriptorSet DescriptorFor(IReadOnlyList<VisibleTable> visible, GrpcFieldNumberManifest manifest)
+        private static FileDescriptorSet DescriptorFor(
+            IReadOnlyList<VisibleTable> visible, GrpcFieldNumberManifest manifest, bool writes = false)
         {
-            var contract = GrpcSchemaGenerator.BuildContract(visible, manifest);
+            var contract = GrpcSchemaGenerator.BuildContract(visible, manifest, _ => writes, _ => true);
             return FileDescriptorSet.Parser.ParseFrom(GrpcDescriptorSetWriter.Write(contract));
         }
 

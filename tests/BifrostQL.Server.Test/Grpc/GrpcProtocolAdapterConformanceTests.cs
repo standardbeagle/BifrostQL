@@ -249,15 +249,30 @@ namespace BifrostQL.Server.Test.Grpc
 
         protected override bool AdapterSupportsTableExistenceProbe => true;
 
-        protected override async Task<string> ProbeTableReadAsync(string table, ClaimsPrincipal principal)
+        // The write opt-in registers the table's write methods, so the write probe reaches the door.
+        protected override string ReadDeniedTableRule => $"*.{ReadDeniedTable} {{ policy-read-deny: secret; grpc-write: enabled }}";
+
+        protected override Task<string> ProbeTableReadAsync(string table, ClaimsPrincipal principal)
+            => TranscriptAsync(table, principal, Array.Empty<byte>(),
+                (MethodType.Unary, "Get"), (MethodType.Unary, "List"), (MethodType.ServerStreaming, "Stream"));
+
+        protected override async Task<string> ProbeTableWriteAsync(string table, ClaimsPrincipal principal)
+        {
+            var verbs = new[] { (MethodType.Unary, "Insert"), (MethodType.Unary, "Update"), (MethodType.Unary, "Delete") };
+            // No fields, field 1 = 999 as a varint, and bytes that are not a message.
+            var transcript = new StringBuilder();
+            foreach (var payload in new[] { Array.Empty<byte>(), new byte[] { 0x08, 0xE7, 0x07 }, new byte[] { 0xFF } })
+                transcript.Append(await TranscriptAsync(table, principal, payload, verbs));
+            return transcript.ToString();
+        }
+
+        private async Task<string> TranscriptAsync(
+            string table, ClaimsPrincipal principal, byte[] payload, params (MethodType Type, string Verb)[] calls)
         {
             var invoker = _channel!.CreateCallInvoker();
             var bytes = Marshallers.Create<byte[]>(v => v, b => b);
             var transcript = new StringBuilder();
-            foreach (var (type, verb) in new[]
-                     {
-                         (MethodType.Unary, "Get"), (MethodType.Unary, "List"), (MethodType.ServerStreaming, "Stream"),
-                     })
+            foreach (var (type, verb) in calls)
             {
                 var method = new Method<byte[], byte[]>(type, "bifrostql.BifrostQuery", verb + table, bytes, bytes);
                 var options = new CallOptions(IdentityFor(principal));
@@ -266,12 +281,12 @@ namespace BifrostQL.Server.Test.Grpc
                 {
                     if (type == MethodType.Unary)
                     {
-                        var response = await invoker.AsyncUnaryCall(method, null, options, Array.Empty<byte>());
+                        var response = await invoker.AsyncUnaryCall(method, null, options, payload);
                         transcript.Append("OK ").Append(Convert.ToHexString(response));
                     }
                     else
                     {
-                        using var call = invoker.AsyncServerStreamingCall(method, null, options, Array.Empty<byte>());
+                        using var call = invoker.AsyncServerStreamingCall(method, null, options, payload);
                         while (await call.ResponseStream.MoveNext(CancellationToken.None))
                             transcript.Append(Convert.ToHexString(call.ResponseStream.Current)).Append(';');
                         transcript.Append("OK");

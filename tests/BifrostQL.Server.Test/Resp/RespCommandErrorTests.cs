@@ -68,6 +68,10 @@ namespace BifrostQL.Server.Test.Resp
         }
 
         [Fact]
+        public void ReadOnlyCallerRefusal_MapsToNoPerm()
+            => RespCommandError.Map(BifrostQL.Core.Auth.ReadOnlyCaller.Refusal()).Should().Be(RespProtocol.AccessDeniedError);
+
+        [Fact]
         public void SchemaReloadedRefusal_MapsToTryAgain_WithTheFixedTextOnly()
         {
             // A read a reload overtook is retryable; the detail (table, endpoint) stays in the log.

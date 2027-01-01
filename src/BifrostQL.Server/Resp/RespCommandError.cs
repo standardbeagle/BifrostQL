@@ -1,3 +1,4 @@
+using BifrostQL.Core.Auth;
 using BifrostQL.Core.Resolvers;
 
 namespace BifrostQL.Server.Resp
@@ -35,7 +36,7 @@ namespace BifrostQL.Server.Resp
         {
             if (ex is RespRowCeilingExceededException ceiling)
                 return ceiling.WireMessage;
-            if (ex is BifrostExecutionError { ErrorCode: BifrostExecutionError.AccessDeniedCode })
+            if (ex is BifrostExecutionError { ErrorCode: BifrostExecutionError.AccessDeniedCode or ReadOnlyCaller.Code })
                 return RespProtocol.AccessDeniedError;
             if (ex is BifrostExecutionError { ErrorCode: QueryIntentExecutor.StaleModelCode })
                 return RespProtocol.SchemaReloadedError;

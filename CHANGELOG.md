@@ -89,6 +89,11 @@ apply each breaking or behaviour-change step on the way.
 
 ### Changed
 
+- **gRPC server reflection and the data calls share one contract.** Reflection describes the methods and fields the
+  caller's own calls serve, from the same model, with the field numbers the server decodes, in write requests too.
+  Each reflection request is answered from the schema as loaded at that moment. A caller who may not see a table's
+  whole key is shown `List`, `Stream` and `Insert` for it, not the methods that address a row by key. Export the
+  descriptor set again for clients generated from one.
 - **A trail entry shows each recorded column as the row itself does.** Blind-index and `visibility: hidden` columns
   are in neither image nor in `changed_columns`, for older entries too; blind-index columns are no longer recorded.
   `changed_columns` leaves out a column the caller may not read, and the policy applies to the key in `entity_id` and
@@ -132,6 +137,12 @@ apply each breaking or behaviour-change step on the way.
 
 - **An identity with more than one tenant value is refused.** The same value twice is still one value.
 
+- **`_hardDelete` on a table with `approval: enabled` is refused.** The change was queued as a plain delete, so an
+  approved one only marked the row deleted. The request now answers `ACCESS_DENIED`, "Hard delete on 'dbo.orders' is not
+  available: deletes of this table wait for approval, and an approved delete is a soft delete. Send the delete without
+  '_hardDelete'.", and nothing is queued. This holds for `_batch`, `delta` and mutation intents too. A change that is
+  already queued is still approved as a soft delete.
+
 ### Fixed
 
 - **`MGET` and `EXISTS` on text, date and GUID keys read each table in one statement.** Every key not found cost a
@@ -154,6 +165,8 @@ apply each breaking or behaviour-change step on the way.
   returns a number that names it. A cursor works only on the connection that was given it, for the same table, pattern
   and identity, until `ScanCursorTtl`; a connection holds 64 positions and drops the oldest. `ScanCursorSecret` is
   obsolete and ignored, so a cursor no longer works after a restart or on another instance.
+- **A SQLite table whose column names differ only in characters GraphQL does not allow loads.** `first-name` and
+  `first_name` become `first_name` and `first_name_1`, as on the other engines.
 - **The engine metrics count every write.** Only a write that changed a row was counted, always as a success, so a
   failing or refused write did not show, and writes had no durations. Each mutation field and each adapter write is
   now one `write` request with an outcome of `success`, `error` or `denied`, and records its transformer and SQL
@@ -188,6 +201,13 @@ apply each breaking or behaviour-change step on the way.
   `?legal-hold`, `?versionId`, the multipart parameters and any other query parameter that selects an operation the
   S3 endpoint does not have are refused for every method, and the object stays as it is. Reading `?partNumber=1` still
   returns the object, which has one part.
+- **An S3 download tells a browser how to show it.** Every object carries `X-Content-Type-Options: nosniff` and a
+  `Content-Disposition`: PNG, JPEG, GIF, WebP and PDF are `inline`, every other type is an `attachment`. A
+  `response-content-disposition` in the request can name the file and ask for an `attachment`. The stored
+  `Content-Type` is unchanged.
+- **An S3 upload the column or its bucket refuses answers `400`,** which an SDK does not retry:
+  `InvalidArgument` for a missing or unaccepted content type, `EntityTooLarge` for a file above the size limit, and
+  `InvalidRequest` for a column that takes its files through upload addresses (`upload`).
 - **A stdio MCP server ends when its client does.** When the client closed stdin, the process kept running. The host
   now stops, with exit code 0. If the session failed, the error is logged and the process ends with a non-zero exit
   code. A host that registers `BifrostMcpAdapter` and also serves HTTP stops too, so do not register it on a server

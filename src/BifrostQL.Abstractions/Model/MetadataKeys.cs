@@ -1304,6 +1304,8 @@ namespace BifrostQL.Core.Model
             /// <summary>
             /// Table-level many-to-many declaration. Format:
             /// <c>"TargetTable:JunctionTable[, TargetTable:JunctionTable...]"</c>.
+            /// <para>Both foreign keys of the junction table must be single-column; model load
+            /// refuses a composite one.</para>
             /// </summary>
             public const string ManyToMany = "many-to-many";
 

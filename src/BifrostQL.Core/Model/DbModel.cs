@@ -1050,12 +1050,10 @@ namespace BifrostQL.Core.Model
         /// what every consumer joins on — so on a composite bridge the join is broader than
         /// the relationship: it matches every row agreeing on the first column while ignoring
         /// the rest of the key (a tenant discriminator, typically). Auto-detection never
-        /// produces such a link (it filters composite FKs out); only an explicit
-        /// <c>many-to-many:</c> metadata declaration can, because it resolves its legs through
-        /// <c>SingleLink.ChildId</c>/<c>ParentId</c>. The flag exists so a consumer whose
-        /// correctness depends on the join being EXACT — LDAP group membership, where a
-        /// too-broad join publishes foreign entries' DNs — can refuse the link at model load
-        /// instead of silently joining on a partial key.</para>
+        /// produces such a link (it filters composite FKs out), and model load refuses a
+        /// <c>many-to-many:</c> metadata declaration that does. The flag is what that refusal, the
+        /// LDAP group-membership check and the query-time guard read, so no path ever joins on a
+        /// partial key.</para>
         /// </summary>
         public bool IsComposite { get; init; }
 

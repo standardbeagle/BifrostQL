@@ -81,6 +81,9 @@ apply each breaking or behaviour-change step on the way.
   the SQL editor, was missing from the Data tab for up to five minutes. The table now reads its rows again. A page
   that embeds the editor can ask for the same after its own writes with `notifyRowsChanged()`.
 
+- **A `many-to-many` entry over a composite foreign key is refused when the model loads.** It used to load and publish a
+  field that failed on every query. If you have one, remove the entry and read through the junction table instead.
+
 - **Several SQL results no longer run into each other.** They shared the pane by shrinking: the "Stopped at the
   error" line lay over the error, and a result of three rows showed one. The list of results scrolls instead.
 - **A pivot over too many columns says "more than 100 distinct values".** It gave 101 as the count, which is only

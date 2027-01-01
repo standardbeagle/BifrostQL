@@ -166,14 +166,60 @@ public sealed class ComputedColumnExpressionTests
     [Fact]
     public void Collector_ExpressionMetadata_ParsesNumericLiteralAsParameter()
     {
-        var model = BuildModelWithExprMetadata("bumped:Float:ROUND(firstName)");
+        var model = BuildModelWithExprMetadata("bumped:Float:ROUND(firstName, 2)");
         var table = model.GetTableFromDbName("People");
         var computed = ComputedColumnConfigCollector.Find(table, "bumped")!;
 
         var parameters = new SqlParameterCollection();
         var sql = computed.RenderExpression(table, SqlServerDialect.Instance, parameters);
 
-        sql.Should().Be("ROUND([first_name])");
+        sql.Should().Be("ROUND([first_name], @p0)");
+        parameters.Parameters.Should().ContainSingle().Which.Value.Should().BeOfType<long>().Which.Should().Be(2L);
+    }
+
+    /// <summary>PostgreSQL has no <c>round(numeric, bigint)</c>, so its dialect casts the digit count.</summary>
+    [Theory]
+    [InlineData("sqlserver", "ROUND([first_name], @p0)")]
+    [InlineData("postgres", "ROUND(\"first_name\", CAST(@p0 AS integer))")]
+    [InlineData("mysql", "ROUND(`first_name`, @p0)")]
+    [InlineData("sqlite", "ROUND(\"first_name\", @p0)")]
+    public void Collector_TwoArgumentRound_RendersForEveryDialect(string engine, string expected)
+    {
+        var table = BuildModelWithExprMetadata("rounded:Float:ROUND(firstName, 2)").GetTableFromDbName("People");
+
+        var sql = ComputedColumnConfigCollector.Find(table, "rounded")!
+            .RenderExpression(table, Dialect(engine), new SqlParameterCollection());
+
+        sql.Should().Be(expected);
+    }
+
+    private static ISqlDialect Dialect(string engine) => engine switch
+    {
+        "sqlserver" => SqlServerDialect.Instance,
+        "postgres" => PostgresDialect.Instance,
+        "mysql" => MySqlDialect.Instance,
+        _ => SqliteDialect.Instance,
+    };
+
+    /// <summary>
+    /// <c>ROUND(x)</c> is the only ROUND a PostgreSQL float column has; SQL Server needs the
+    /// digit count and gets it from its dialect.
+    /// </summary>
+    [Theory]
+    [InlineData("sqlserver", "ROUND([first_name], 0)")]
+    [InlineData("postgres", "ROUND(\"first_name\")")]
+    [InlineData("mysql", "ROUND(`first_name`)")]
+    [InlineData("sqlite", "ROUND(\"first_name\")")]
+    public void Collector_OneArgumentRound_RendersForEveryDialect(string engine, string expected)
+    {
+        var dialect = Dialect(engine);
+        var table = BuildModelWithExprMetadata("rounded:Float:ROUND(firstName)").GetTableFromDbName("People");
+        var parameters = new SqlParameterCollection();
+
+        var sql = ComputedColumnConfigCollector.Find(table, "rounded")!.RenderExpression(table, dialect, parameters);
+
+        sql.Should().Be(expected);
+        parameters.Parameters.Should().BeEmpty();
     }
 
     [Fact]

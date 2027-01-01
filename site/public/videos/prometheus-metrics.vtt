@@ -1,0 +1,110 @@
+WEBVTT
+
+00:00:00.000 --> 00:00:02.222
+On Tuesday, checkout stopped taking orders.
+
+00:00:02.222 --> 00:00:04.702
+Sam's servers stayed green because they were up,
+
+00:00:04.702 --> 00:00:06.355
+and nothing was watching orders.
+
+00:00:06.655 --> 00:00:09.330
+BifrostQL adds the numbers from the orders table.
+
+00:00:10.659 --> 00:00:12.699
+Prometheus can't read a table by itself,
+
+00:00:12.699 --> 00:00:14.840
+so usually somebody writes or runs another
+
+00:00:14.840 --> 00:00:17.084
+program in between. It's called an exporter.
+
+00:00:18.416 --> 00:00:21.095
+BifrostQL is a .NET library in front
+
+00:00:21.095 --> 00:00:23.849
+of the SQL database you already have.
+
+00:00:23.849 --> 00:00:27.422
+This metadata block on dbo.orders counts orders,
+
+00:00:27.422 --> 00:00:30.994
+adds up totals, and splits by region and status.
+
+00:00:32.399 --> 00:00:34.748
+Order numbers shouldn't be public,
+
+00:00:34.748 --> 00:00:37.028
+so /metrics needs a bearer token.
+
+00:00:37.028 --> 00:00:38.824
+Without it, curl gets 401.
+
+00:00:39.124 --> 00:00:41.614
+With it, shop_orders gives counts
+
+00:00:41.614 --> 00:00:44.179
+and shop_orders_sum gives dollars.
+
+00:00:46.403 --> 00:00:47.952
+Prometheus has that token,
+
+00:00:47.952 --> 00:00:50.634
+and its page of targets lists the shop as up.
+
+00:00:52.543 --> 00:00:55.219
+Sam asks Prometheus for the order total,
+
+00:00:55.219 --> 00:00:57.226
+then asks SQL Server. Both say
+
+00:00:57.526 --> 00:00:59.388
+852 dollars.
+
+00:01:01.210 --> 00:01:04.046
+Split by region, it's two orders in east and three
+
+00:01:04.046 --> 00:01:06.485
+in west, and each region gets its own line.
+
+00:01:09.323 --> 00:01:11.244
+Here's a graph of the dollar total.
+
+00:01:11.244 --> 00:01:13.605
+A hundred-dollar order lands in SQL Server.
+
+00:01:13.605 --> 00:01:14.703
+A few seconds later,
+
+00:01:15.053 --> 00:01:17.948
+the line steps up to 952 dollars.
+
+00:01:19.278 --> 00:01:21.756
+Prometheus asks every few seconds, so orders
+
+00:01:21.756 --> 00:01:24.066
+that land in between show up as one step.
+
+00:01:25.728 --> 00:01:27.507
+That's the same screen from Tuesday,
+
+00:01:27.507 --> 00:01:28.298
+and now it shows
+
+00:01:28.598 --> 00:01:30.345
+six orders beside the servers.
+
+00:01:30.345 --> 00:01:31.917
+When that number stays flat
+
+00:01:31.917 --> 00:01:33.839
+on a busy afternoon, Sam sees it.
+
+00:01:34.516 --> 00:01:36.199
+Sam has orders in Prometheus now,
+
+00:01:36.199 --> 00:01:37.678
+and didn't write an exporter.
+

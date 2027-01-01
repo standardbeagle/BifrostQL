@@ -1,7 +1,6 @@
 import { useMemo, useState } from 'react';
 import {
   FieldControl,
-  entityKeyToQueryName,
   useAppMetadata,
   useSession,
 } from '@bifrostql/app-shell';
@@ -11,6 +10,7 @@ import {
   buildInsertMutation,
 } from '@bifrostql/react';
 import { useWriteFeedback, WriteFeedbackRegion } from '../common/write-feedback';
+import { useQueryNames, withQueryNames } from '../common/query-names';
 
 /** Qualified entity key of the member_memberships link entity in the overlay. */
 const MEMBER_MEMBERSHIPS_ENTITY_KEY = 'main.member_memberships';
@@ -60,7 +60,8 @@ interface MembershipRow {
  * Mirrors the `HouseholdMembers` FK-free relationship-editor pattern. Must be
  * mounted within an `AppShellProvider`, inside `AppLayout` / `ProtectedRoute`.
  */
-export function MemberPlanAssignment() {
+function MemberPlanAssignmentScreen() {
+  const resolveName = useQueryNames();
   const { entities, isLoading: metadataLoading, isError, error } =
     useAppMetadata();
   const { permissions } = useSession();
@@ -69,16 +70,16 @@ export function MemberPlanAssignment() {
 
   const membershipEntity = entities[MEMBER_MEMBERSHIPS_ENTITY_KEY];
   const membershipQueryName = useMemo(
-    () => entityKeyToQueryName(MEMBER_MEMBERSHIPS_ENTITY_KEY),
-    [],
+    () => resolveName(MEMBER_MEMBERSHIPS_ENTITY_KEY),
+    [resolveName],
   );
   const membersQueryName = useMemo(
-    () => entityKeyToQueryName(MEMBERS_ENTITY_KEY),
-    [],
+    () => resolveName(MEMBERS_ENTITY_KEY),
+    [resolveName],
   );
   const plansQueryName = useMemo(
-    () => entityKeyToQueryName(PLANS_ENTITY_KEY),
-    [],
+    () => resolveName(PLANS_ENTITY_KEY),
+    [resolveName],
   );
 
   // Existing assignments.
@@ -277,3 +278,5 @@ export function MemberPlanAssignment() {
     </section>
   );
 }
+
+export const MemberPlanAssignment = withQueryNames(MemberPlanAssignmentScreen);

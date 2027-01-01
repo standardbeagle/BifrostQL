@@ -25,7 +25,7 @@
 # voice and render log. AGNT_ENGINE (a plain engine directory) overrides the
 # pin for engine development only.
 #
-# Env: BIFROST_VIDEO_HOST (build3), RENDER_CORES (8), RENDER_MEM (5G, about 1.5x the measured peak),
+# Env: BIFROST_VIDEO_HOST (build3), RENDER_CORES (3), RENDER_MEM (3G; most runs peak under 1.8 GB),
 #      AGNT_REF (dc230ac3), AGNT_REPO (~/work/core/agnt), AGNT_ENGINE.
 set -euo pipefail
 H=${BIFROST_VIDEO_HOST:-build3}
@@ -47,10 +47,17 @@ else
   engine=$pinned/engine
   export AGNT_ENGINE=$engine # for `voice`, run here
 fi
-CORES=${RENDER_CORES:-8}
-MEM=${RENDER_MEM:-5G}
+CORES=${RENDER_CORES:-3}
+MEM=${RENDER_MEM:-3G}
 
+# One sync of this checkout at a time: they share the runner's copy and its
+# manifest, and two at once delete each other's files there.
 sync() {
+  local lock=${TMPDIR:-/tmp}/bifrost-video-sync-$(basename "$repo").lock
+  ( flock 9; sync_files 9>&- ) 9> "$lock"
+}
+
+sync_files() {
   ssh "$H" "mkdir -p $RD/repo $RD/agnt/site/screenshots && cd $RD/repo && { [ -d .git ] || git init -q; }"
   # git's own view of the checkout (tracked + untracked, ignored excluded):
   # rsync's gitignore merge reads `!` as "clear the list", not negation.
@@ -92,7 +99,10 @@ sync() {
 }
 
 remote() { # remote <name> <command>: run booked in the remote checkout
-  ssh "$H" "cd $RD/repo && export AGNT_ENGINE=\$HOME/$RD/agnt/site/screenshots/engine PATH=\$HOME/.local/bin:\$PATH && fleet-run hold --name 'bifrost-video:$1' --kind job --cores $CORES --mem $MEM -- bash -lc $(printf %q "$2") </dev/null"
+  # The turn comes before the booking: a run that waits for another film holds no
+  # cores. The render lock inside the booking stays, for checkouts without the turn;
+  # taking that one first would hold it while waiting for cores they have booked.
+  ssh "$H" "cd $RD/repo && export AGNT_ENGINE=\$HOME/$RD/agnt/site/screenshots/engine PATH=\$HOME/.local/bin:\$PATH && flock -o /tmp/bifrost-video-turn.lock fleet-run hold --name 'bifrost-video:$1' --kind job --cores $CORES --mem $MEM -- bash -lc $(printf %q "$2") </dev/null"
 }
 
 cmd=${1:-}; shift || true

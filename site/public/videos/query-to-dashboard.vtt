@@ -1,0 +1,137 @@
+WEBVTT
+
+00:00:00.006 --> 00:00:02.472
+Here are 240 orders, a page at a time.
+
+00:00:02.472 --> 00:00:04.289
+Mondays, shop owner Sam asks
+
+00:00:04.289 --> 00:00:06.431
+Dana how many are open and where,
+
+00:00:06.681 --> 00:00:08.578
+then, "And just the west?"
+
+00:00:09.071 --> 00:00:11.873
+BifrostQL serves your SQL database as an API,
+
+00:00:11.873 --> 00:00:13.616
+and this is its desktop app.
+
+00:00:13.616 --> 00:00:15.173
+Dana opens Query builder,
+
+00:00:15.173 --> 00:00:17.539
+types open under status, and hits Run.
+
+00:00:20.402 --> 00:00:20.999
+That's
+
+00:00:21.249 --> 00:00:23.170
+73 open orders, though the list
+
+00:00:23.170 --> 00:00:24.968
+doesn't count them by region.
+
+00:00:25.550 --> 00:00:28.007
+Dana clicks Visualize, and the same query
+
+00:00:28.007 --> 00:00:30.524
+becomes a chart by Region, filter and all.
+
+00:00:31.013 --> 00:00:32.248
+West is highest with
+
+00:00:32.498 --> 00:00:33.397
+29.
+
+00:00:34.199 --> 00:00:35.534
+So it's ready Monday,
+
+00:00:35.534 --> 00:00:38.139
+Dana saves it as "Open orders by region."
+
+00:00:39.414 --> 00:00:42.409
+Does west fall behind, or just get more orders?
+
+00:00:42.409 --> 00:00:43.684
+Dana opens a Sankey,
+
+00:00:43.684 --> 00:00:45.978
+where band width is the order count,
+
+00:00:45.978 --> 00:00:48.846
+drawing all 240 orders from Region to Status.
+
+00:00:49.345 --> 00:00:50.278
+West got
+
+00:00:50.528 --> 00:00:53.107
+96 orders, 29 open, about three in ten,
+
+00:00:53.107 --> 00:00:55.290
+the same share as the whole shop.
+
+00:00:55.290 --> 00:00:57.869
+West isn't behind. It gets more orders.
+
+00:00:57.869 --> 00:01:00.250
+Dana saves it as "Region to status."
+
+00:01:01.734 --> 00:01:03.372
+Dana starts a dashboard called
+
+00:01:03.372 --> 00:01:05.338
+"Monday" and puts both charts on it.
+
+00:01:07.758 --> 00:01:09.620
+Next, Dana adds a count of orders,
+
+00:01:09.620 --> 00:01:12.139
+plus the orders themselves in a table for Sam.
+
+00:01:12.646 --> 00:01:14.302
+Dana adds a slicer on Status,
+
+00:01:14.302 --> 00:01:16.586
+a dropdown that filters the whole board.
+
+00:01:17.103 --> 00:01:19.592
+Dana saves it and clicks View dashboard.
+
+00:01:20.081 --> 00:01:22.499
+Next Monday, without touching a query,
+
+00:01:22.499 --> 00:01:23.836
+Dana just picks open.
+
+00:01:24.356 --> 00:01:25.730
+The count drops to
+
+00:01:25.980 --> 00:01:27.030
+73.
+
+00:01:27.552 --> 00:01:29.097
+Right on cue, Sam asks,
+
+00:01:29.097 --> 00:01:30.440
+"And just the west?"
+
+00:01:30.440 --> 00:01:32.119
+Dana clicks the west bar.
+
+00:01:32.619 --> 00:01:33.436
+That leaves
+
+00:01:33.736 --> 00:01:35.330
+29, and the flow chart,
+
+00:01:35.330 --> 00:01:37.270
+count, and table all follow.
+
+00:01:37.760 --> 00:01:40.145
+Sam gets the answer before the coffee cools.
+
+00:01:40.816 --> 00:01:43.386
+One dashboard now answers Sam's Monday question.
+

@@ -61,5 +61,15 @@ namespace BifrostQL.Core.Model
             return tables.FirstOrDefault(t =>
                 string.Equals(t.DbName, trimmed, StringComparison.OrdinalIgnoreCase));
         }
+
+        /// <summary>
+        /// Whether <paramref name="table"/> has every one of <paramref name="columns"/>, compared
+        /// without regard to case. Columns beyond those do not matter.
+        /// </summary>
+        internal static bool HasColumns(IDbTable table, IEnumerable<string> columns)
+        {
+            var names = table.Columns.Select(column => column.ColumnName).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            return columns.All(names.Contains);
+        }
     }
 }

@@ -142,6 +142,17 @@ public static class SchemaReadVisibility
         return ProjectTable(table, PolicyIdentity.FromUserContext(userContext));
     }
 
+    /// <summary>Whether the table's policy allows <paramref name="action"/> to the caller. Fails closed.</summary>
+    internal static bool Allows(IDbTable table, PolicyAction action, IDictionary<string, object?> userContext)
+        => PolicyAllowing(table, action, PolicyIdentity.FromUserContext(userContext)) is not null;
+
+    /// <summary>
+    /// Whether <c>_dbSchema</c> lists <paramref name="table"/> to the caller: they may read it and at
+    /// least one of its columns is visible to them.
+    /// </summary>
+    internal static bool IsListed(IDbTable table, IDictionary<string, object?> userContext)
+        => ProjectTable(table, userContext) is { Columns.Count: > 0 };
+
     /// <summary>
     /// The tables among <paramref name="candidates"/> (the matches of one client-supplied name)
     /// that the name stands for when this caller asks for <paramref name="action"/>: those the

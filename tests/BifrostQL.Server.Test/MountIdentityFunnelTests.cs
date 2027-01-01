@@ -270,8 +270,11 @@ namespace BifrostQL.Server.Test
                 using var small = await client.SendAsync(Post("{", ValidPrincipal()));
                 await AssertGraphQlShapedError(small, HttpStatusCode.BadRequest);
 
+                // Over the 1 KB limit, yet small enough for HttpClient to send in one write with its
+                // headers (it buffers 4 KB): the server closes the connection when it refuses the
+                // body, and a client still writing then gets a broken pipe and never reads the 413.
                 using var request = Post(
-                    "{\"query\":\"{ widgets { data { id } } }\",\"variables\":{\"f\":\"" + new string('A', 8192) + "\"}}",
+                    "{\"query\":\"{ widgets { data { id } } }\",\"variables\":{\"f\":\"" + new string('A', 2048) + "\"}}",
                     ValidPrincipal());
                 request.Headers.TransferEncodingChunked = chunked;
                 using var response = await client.SendAsync(request);

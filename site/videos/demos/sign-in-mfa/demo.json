@@ -1,0 +1,79 @@
+{
+  "name": "sign-in-mfa",
+  "posterAt": 60.0,
+  "setup": {
+    "upstream": "./upstream.mjs",
+    "waitFor": "http://127.0.0.1:5566/",
+    "upstreamReadyMs": 180000
+  },
+  "segments": [
+    {
+      "id": "film",
+      "type": "browser",
+      "raw": true,
+      "contentFrame": "app",
+      "url": "http://127.0.0.1:5566/",
+      "script": "./segments/film.mjs",
+      "endAt": "mark:tagline-0.7"
+    },
+    {
+      "id": "card-outro",
+      "title": "Local sign-in and a second factor",
+      "sub": "BifrostQL is a .NET library that reads your SQL database, serves it as a GraphQL API, and includes local sign-in with a second factor."
+    }
+  ],
+  "narration": {
+    "segments": [
+      {
+        "id": "n1",
+        "text": "This shop's internal tool runs on SQL Server and needs sign-in. Add sessions, lockout, a second factor, recovery codes, and an audit trail, <#0.2#> and you've built an identity system."
+      },
+      {
+        "id": "n2",
+        "text": "BifrostQL reads the shop's SQL database and serves it as a GraphQL API. Two calls in the host add local sign-in to your app_users table."
+      },
+      {
+        "id": "n3",
+        "text": "The host still brings the users table, the sign-in page, encryption keys, and a /graphql gate. You handle sign-up and password resets too.",
+        "minimax": {
+          "emotion": "calm"
+        }
+      },
+      {
+        "id": "n4",
+        "text": "Ada Park packs orders for the north region. A second factor is required, so her right password tells her to enroll first, <#0.2#> and orders still gives 401."
+      },
+      {
+        "id": "n5",
+        "text": "Enrolling gives a secret and an otpauth address for the page's QR code. Her authenticator takes it, she types six digits, <#0.2#> and ten recovery codes appear once. She'll want to save those."
+      },
+      {
+        "id": "n6",
+        "text": "Her sign-in carries her tenant and roles, so orders now returns north's three rows: 1, 3, and 4. Updating order 1 stamps her I.D., 2.",
+        "minimax": {
+          "emotion": "happy"
+        }
+      },
+      {
+        "id": "n7",
+        "text": "She signs out and back in. Her password returns a challenge with no cookie, and reusing her first code gets 401. <#0.2#> The next opens her session."
+      },
+      {
+        "id": "n8",
+        "text": "Try a copy of her old cookie, <#0.2#> and it gets 401. Each session is a row on the server, so signing out ends every copy."
+      },
+      {
+        "id": "n9",
+        "text": "In SQL Server, Ada's secret is sealed, no recovery code is readable, and the audit table has a line for every step. <#0.2#> GraphQL can't query them.",
+        "minimax": {
+          "emotion": "happy"
+        }
+      },
+      {
+        "id": "n10",
+        "at": "card-outro+0.35",
+        "text": "Ada signs in with two factors. You didn't build an identity system."
+      }
+    ]
+  }
+}

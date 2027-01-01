@@ -1,0 +1,119 @@
+WEBVTT
+
+00:00:00.169 --> 00:00:01.800
+This grid of all orders is a lot
+
+00:00:01.800 --> 00:00:03.482
+when Dana's taking a phone order.
+
+00:00:03.732 --> 00:00:07.115
+Sam, the owner, wants them by region on paper.
+
+00:00:07.616 --> 00:00:10.665
+BifrostQL serves your SQL database as an API,
+
+00:00:10.665 --> 00:00:12.563
+and this is its desktop app.
+
+00:00:12.563 --> 00:00:15.341
+Dana opens Form builder and picks Orders.
+
+00:00:15.962 --> 00:00:17.466
+Nobody typed in those fields;
+
+00:00:17.466 --> 00:00:19.229
+they come straight from the table.
+
+00:00:19.733 --> 00:00:21.470
+For phone calls, Dana renames
+
+00:00:21.470 --> 00:00:22.967
+Status to "Order status",
+
+00:00:22.967 --> 00:00:24.405
+switches to two columns,
+
+00:00:24.405 --> 00:00:25.902
+saves, and runs the form.
+
+00:00:26.746 --> 00:00:28.486
+That's record 1 of 5, Ada Park.
+
+00:00:28.486 --> 00:00:30.674
+Because a foreign key links the tables,
+
+00:00:30.674 --> 00:00:32.358
+the items sit under the order:
+
+00:00:32.658 --> 00:00:34.776
+one Trail tent and two Headlamps.
+
+00:00:35.269 --> 00:00:38.377
+The phone rings. Chloe Webb wants three Headlamps,
+
+00:00:38.377 --> 00:00:40.862
+so Dana fills in a new order right here:
+
+00:00:40.862 --> 00:00:42.727
+Chloe, region north, and open.
+
+00:00:43.218 --> 00:00:45.370
+And right away, it's order 6.
+
+00:00:45.872 --> 00:00:47.745
+The Headlamps go on the same page,
+
+00:00:47.745 --> 00:00:50.279
+right under the order. Dana picks the product,
+
+00:00:50.279 --> 00:00:52.262
+types 3 for quantity, and it's done.
+
+00:00:52.778 --> 00:00:55.453
+SQL Server has Chloe's order now, item and all.
+
+00:00:56.363 --> 00:00:59.048
+Now it's Sam's turn to get that printout.
+
+00:00:59.048 --> 00:01:01.209
+In Reports, Sam names one "Orders
+
+00:01:01.209 --> 00:01:03.043
+by region" and picks Orders.
+
+00:01:03.555 --> 00:01:05.659
+To keep the page easy to read,
+
+00:01:05.659 --> 00:01:08.254
+Sam ticks I.D., customer, and status,
+
+00:01:08.254 --> 00:01:11.199
+groups the report by Region, and saves it.
+
+00:01:11.720 --> 00:01:13.775
+So east has 2, north has 1,
+
+00:01:13.775 --> 00:01:16.287
+which is Chloe's, and west has 3.
+
+00:01:16.587 --> 00:01:17.741
+That's 6 in all.
+
+00:01:18.265 --> 00:01:19.454
+Sam clicks Print.
+
+00:01:19.951 --> 00:01:22.049
+Here's the page the printer gets,
+
+00:01:22.049 --> 00:01:23.701
+as a PDF: the date on top,
+
+00:01:23.701 --> 00:01:26.562
+each region with its count, all on one sheet.
+
+00:01:27.216 --> 00:01:28.879
+Dana has one order per call.
+
+00:01:28.879 --> 00:01:30.483
+Sam's paper is on the wall.
+

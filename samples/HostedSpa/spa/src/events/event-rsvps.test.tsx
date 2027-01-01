@@ -5,6 +5,7 @@ import { PathProvider, Routes, Route } from '@standardbeagle/virtual-router';
 import { AppShellProvider } from '@bifrostql/app-shell';
 import type { AppMetadata } from '@bifrostql/app-shell';
 import { EventRsvps } from './event-rsvps';
+import { answerSchemaQuery } from '../test-support/server-schema';
 
 const ENDPOINT = 'http://localhost:5000/graphql';
 
@@ -106,6 +107,10 @@ function createFetchMock(
   graphqlRequests = [];
   return vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === 'string' ? input : input.toString();
+    const schema = answerSchemaQuery(init);
+    if (schema) {
+      return schema;
+    }
 
     if (url.includes('/auth/session')) {
       if (identity === null) {
@@ -156,23 +161,23 @@ function createFetchMock(
           ok: true,
           status: 200,
           statusText: 'OK',
-          json: () => Promise.resolve({ data: { main_event_rsvps: 1 } }),
+          json: () => Promise.resolve({ data: { event_rsvps: 1 } }),
         } as Response);
       }
-      if (/main_members/.test(body.query)) {
+      if (/\bmembers\b/.test(body.query)) {
         return Promise.resolve({
           ok: true,
           status: 200,
           statusText: 'OK',
-          json: () => Promise.resolve({ data: { main_members: paged(memberRows) } }),
+          json: () => Promise.resolve({ data: { members: paged(memberRows) } }),
         } as Response);
       }
-      if (/main_events/.test(body.query)) {
+      if (/\bevents\b/.test(body.query)) {
         return Promise.resolve({
           ok: true,
           status: 200,
           statusText: 'OK',
-          json: () => Promise.resolve({ data: { main_events: paged([eventRow]) } }),
+          json: () => Promise.resolve({ data: { events: paged([eventRow]) } }),
         } as Response);
       }
     }
@@ -181,7 +186,7 @@ function createFetchMock(
       ok: true,
       status: 200,
       statusText: 'OK',
-      json: () => Promise.resolve({ data: { main_event_rsvps: paged(rsvpRows) } }),
+      json: () => Promise.resolve({ data: { event_rsvps: paged(rsvpRows) } }),
     } as Response);
   });
 }

@@ -54,24 +54,17 @@ await runUpstream('tenant-app', WORK, async (stage) => {
   await stage.startVite('app', {config: path.join(APP, 'vite.config.mjs'), port: PORTS.app,
     env: {BIFROST_REPO: REPO, BIFROST_HOST: `http://127.0.0.1:${PORTS.host}`, VITE_FIELDSTONE_TOKENS: JSON.stringify(people.tokens)}});
 
-  let hostFile = null;
   let hostLine = '';
   stage.actions['start-host'] = async () => {
     const h = await stage.startHost('host', {db, port: PORTS.host, provider: 'sqlserver', metadata: METADATA,
       ...people.host, readyHeaders: people.headers.ana, project: HOST_PROJECT});
-    hostFile = h.appsettings;
     hostLine = `$ dotnet BifrostHost.dll  ✓ ready in ${(h.readyMs / 1000).toFixed(1)} s`;
     return {url: h.url, readyMs: h.readyMs, line: hostLine};
   };
   // The host's appsettings.json as it is on disk, password masked; the two
   // tenant lines marked. The signing key is not in the file.
   stage.routes['/settings'] = async () => {
-    const a = JSON.parse(fs.readFileSync(hostFile, 'utf8'));
-    if (a.JwtSettings?.Bearer?.SigningKey) throw new Error('the signing key leaked into the host appsettings.json');
-    a.ConnectionStrings.bifrost = a.ConnectionStrings.bifrost.replace(/(Password|Pwd)=[^;]*/i, '$1=•••');
-    delete a.Logging;
-    delete a.BifrostQL.Path; delete a.BifrostQL.Playground;
-    return {body: settingsPage('appsettings.json', 'the BifrostQL host · password masked', a,
+    return {body: settingsPage('appsettings.json', 'the BifrostQL host · password masked', stage.shownSettings('host'),
       {mark: [TENANT_RULE, TENANT_KEY], footer: hostLine, size: 22, collapse: ['ConnectionStrings', 'JwtSettings']})};
   };
 

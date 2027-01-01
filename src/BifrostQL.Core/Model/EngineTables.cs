@@ -85,7 +85,7 @@ namespace BifrostQL.Core.Model
                 var kind = ReferenceEquals(table, outbox) || ReferenceEquals(table, baseOutbox)
                     ? EngineTable.Outbox
                     : references.FirstOrDefault(r => ModelTableReference.Find([table], r.Table) is not null
-                                                          && (r.IsOwn || HasColumns(table, r.Kind)))?.Kind;
+                                                          && (r.IsOwn || ModelTableReference.HasColumns(table, r.Kind.Columns)))?.Kind;
                 if (kind is null)
                     continue;
                 all.Add(table, kind);
@@ -156,9 +156,5 @@ namespace BifrostQL.Core.Model
             string.Equals(
                 SignInTables.NamedVisibility(_baseRules, additionalMetadata, table.TableSchema, table.DbName),
                 MetadataKeys.Ui.Visible, StringComparison.OrdinalIgnoreCase);
-
-        private static bool HasColumns(IDbTable table, EngineTable kind) =>
-            kind.Columns.All(c => table.Columns.Any(
-                column => string.Equals(column.ColumnName, c, StringComparison.OrdinalIgnoreCase)));
     }
 }

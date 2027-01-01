@@ -1,0 +1,116 @@
+WEBVTT
+
+00:00:00.097 --> 00:00:02.143
+Sam runs the shop and asks Priya,
+
+00:00:02.143 --> 00:00:04.188
+its developer, to change a price,
+
+00:00:04.488 --> 00:00:06.453
+again. The Admin page is empty:
+
+00:00:06.453 --> 00:00:09.241
+every table needed lists, forms, and checks.
+
+00:00:09.741 --> 00:00:11.932
+BifrostQL already serves the shop's
+
+00:00:11.932 --> 00:00:13.810
+SQL database as a GraphQL API,
+
+00:00:13.810 --> 00:00:16.252
+and it comes with a React table editor.
+
+00:00:16.252 --> 00:00:18.067
+The editor needs React Query,
+
+00:00:18.067 --> 00:00:21.135
+so Priya adds both packages with one npm install.
+
+00:00:21.655 --> 00:00:24.341
+Priya puts one component on the Admin page,
+
+00:00:24.341 --> 00:00:26.965
+gives it one address, /graphql, and saves.
+
+00:00:27.482 --> 00:00:29.089
+Four tables appear right away.
+
+00:00:29.389 --> 00:00:30.712
+Priya never listed them,
+
+00:00:30.712 --> 00:00:33.248
+because BifrostQL read them from the database.
+
+00:00:33.748 --> 00:00:36.009
+Now Sam takes over. In Products,
+
+00:00:36.009 --> 00:00:38.765
+Sam double-clicks the Headlamp's 32.00,
+
+00:00:38.765 --> 00:00:40.743
+enters a new price of 29.50,
+
+00:00:40.743 --> 00:00:43.923
+and confirms the change by clicking Save all.
+
+00:00:46.735 --> 00:00:48.295
+SQL Server itself says
+
+00:00:48.545 --> 00:00:51.255
+29.50. It's really in the database.
+
+00:00:51.766 --> 00:00:53.282
+What if Sam's finger slips?
+
+00:00:53.282 --> 00:00:55.136
+One line in the server's settings
+
+00:00:55.136 --> 00:00:56.821
+says a price can't go below 0.
+
+00:00:58.072 --> 00:01:00.476
+To test it, Sam opens the Headlamp's
+
+00:01:00.476 --> 00:01:02.012
+form and types minus 1.
+
+00:01:03.465 --> 00:01:05.563
+Right away, the form says,
+
+00:01:05.563 --> 00:01:07.742
+"Price must be at least 0."
+
+00:01:09.407 --> 00:01:11.213
+And what happens without the form?
+
+00:01:11.213 --> 00:01:12.646
+Priya sends that same minus
+
+00:01:12.646 --> 00:01:13.974
+1 straight to the server.
+
+00:01:14.475 --> 00:01:17.336
+It's refused again, and the Headlamp still costs
+
+00:01:17.586 --> 00:01:20.283
+29.50. The rule sits in the server,
+
+00:01:20.283 --> 00:01:22.826
+so the form isn't the only guard.
+
+00:01:23.328 --> 00:01:25.376
+Here's Priya's code beside the live page.
+
+00:01:25.726 --> 00:01:27.988
+Yes, that's really the whole Admin page:
+
+00:01:27.988 --> 00:01:30.815
+one component, just ten lines of code in the file.
+
+00:01:31.583 --> 00:01:33.731
+The next price change is Sam's,
+
+00:01:33.731 --> 00:01:35.256
+and Priya isn't asked.
+

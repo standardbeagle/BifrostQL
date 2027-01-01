@@ -6,6 +6,7 @@ import { AppShellProvider } from '@bifrostql/app-shell';
 import type { ColumnConfig } from '@bifrostql/react';
 import { ExportButton } from './export-button';
 import * as csvExport from './csv-export';
+import { answerSchemaQuery } from '../test-support/server-schema';
 
 const ENDPOINT = 'http://localhost:5000/graphql';
 
@@ -75,6 +76,10 @@ function createFetchMock(identity: TestIdentity, rowCount = 1) {
   const rows = invoiceRows(rowCount);
   return vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === 'string' ? input : input.toString();
+    const schema = answerSchemaQuery(init);
+    if (schema) {
+      return schema;
+    }
 
     if (url.includes('/auth/session')) {
       return Promise.resolve({
@@ -111,7 +116,7 @@ function createFetchMock(identity: TestIdentity, rowCount = 1) {
       json: () =>
         Promise.resolve({
           data: {
-            main_dues_invoices: paged(rows.slice(0, limit), rows.length),
+            dues_invoices: paged(rows.slice(0, limit), rows.length),
           },
         }),
     } as Response);
@@ -123,7 +128,7 @@ function renderButton(columns: ColumnConfig[]) {
     <PathProvider path="/reports/unpaid-dues">
       <AppShellProvider config={{ endpoint: ENDPOINT }}>
         <ExportButton
-          queryName="main_dues_invoices"
+          queryName="dues_invoices"
           columns={columns}
           fileName="dues"
         />

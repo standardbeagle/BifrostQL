@@ -1,0 +1,90 @@
+{
+  "name": "many-doors-one-lock",
+  "posterAt": 78.6,
+  "setup": {
+    "upstream": "./upstream.mjs",
+    "waitFor": "http://127.0.0.1:5381/",
+    "upstreamReadyMs": 180000
+  },
+  "segments": [
+    {
+      "id": "film",
+      "type": "browser",
+      "raw": true,
+      "contentFrame": "app",
+      "url": "http://127.0.0.1:5381/",
+      "script": "./segments/film.mjs",
+      "keep": [
+        [
+          "mark:open",
+          "end"
+        ]
+      ],
+      "endAt": "mark:tagline-0.7"
+    },
+    {
+      "id": "card-outro",
+      "title": "Many doors, one lock",
+      "sub": "BifrostQL stands in front of your SQL database and enforces one set of access rules across GraphQL, Postgres, Redis, and gRPC."
+    }
+  ],
+  "narration": {
+    "segments": [
+      {
+        "id": "n1",
+        "text": "Sam's shop has one SQL Server database reached over GraphQL, Postgres, Redis, and gRPC. With separate rules, forgetting one <#0.2#> shows a customer's email. BifrostQL answers all four, keeping rules in one place."
+      },
+      {
+        "id": "n2",
+        "text": "Priya supports the west region and shouldn't see customer emails. Sam has Priya test the rules with all four clients."
+      },
+      {
+        "id": "n3",
+        "text": "The customers table has a full email column. Each login says which region it belongs to. Sam writes two lines: read customers without email, and keep orders to that region."
+      },
+      {
+        "id": "n4",
+        "text": "First, Priya asks GraphQL for email and gets refused. Drop email, <#0.15#> and three names come back: Ada Park, Ben Ortiz, and Chloe Webb."
+      },
+      {
+        "id": "n5",
+        "text": "Select star shows two columns and no email. Ask for email, <#0.2#> and psql says the column doesn't exist."
+      },
+      {
+        "id": "n6",
+        "text": "Sorting can leak too, because row order hints at addresses you can't see. Priya sorts by email, then filters on it. <#0.2#> Both are refused in psql and GraphQL."
+      },
+      {
+        "id": "n7",
+        "text": "Both redis-cli and grpcurl return Ada Park. Neither shows an email."
+      },
+      {
+        "id": "n8",
+        "text": "What about orders? SQL Server holds five, three west and two east. grpcurl gives Priya <#0.15#> 1, 3, and 4."
+      },
+      {
+        "id": "n9",
+        "text": "In redis-cli, west's order 1 comes back. East's order 2 returns nil, <#0.2#> the same as order 999, which doesn't exist.",
+        "minimax": {
+          "emotion": "calm"
+        }
+      },
+      {
+        "id": "n10",
+        "text": "Deleting order 2 in redis-cli answers <#0.2#> zero, because for Priya there's no order 2. Sam checks SQL Server directly. Order 2 is still there.",
+        "minimax": {
+          "emotion": "calm"
+        }
+      },
+      {
+        "id": "n11",
+        "text": "psql and GraphQL match grpcurl: orders 1, 3, and 4."
+      },
+      {
+        "id": "n12",
+        "text": "Sam's two lines cover all four clients.",
+        "at": "card-outro+0.35"
+      }
+    ]
+  }
+}

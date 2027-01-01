@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // Dry-run a demo's browser segment against its live stage, without the agnt
 // engine: no recording, no narration, no stagecraft. It brings the upstream
-// up, opens the frame page at 1280x720 (what the engine's 1920x1080 at
-// uiZoom 1.5 gives the apps), and runs the segment with a stand-in driver
+// up, opens the frame page at the size the film gives the apps (1280x653: the
+// 1920x1080 picture at uiZoom 1.5, less the caption band), and runs the segment with a stand-in driver
 // whose clicks are real mouse clicks at the target's centre, as the engine's
 // are. A take that passes here fails on camera only for camera reasons
 // (off-camera targets, timing). Minutes faster than a render: use it while
@@ -34,6 +34,10 @@ const segs = segId.split(',').map((id) => {
   return s;
 });
 const seg = segs[0];
+const viewport = {
+  width: Math.round(spec.viewport.width / spec.uiZoom),
+  height: Math.floor((spec.viewport.height - (spec.captionBand || 0)) / spec.uiZoom),
+};
 const out = path.join(dir, 'out', 'dry-run');
 fs.rmSync(out, {recursive: true, force: true});
 fs.mkdirSync(out, {recursive: true});
@@ -54,7 +58,11 @@ try {
     await new Promise((r) => setTimeout(r, 500));
   }
   browser = await chromium.launch({args: ['--disable-gpu']});
-  page = await (await browser.newContext({viewport: {width: 1280, height: 720}})).newPage();
+  page = await (await browser.newContext({viewport})).newPage();
+  // What the browser itself complains about: a blank frame has its reason here.
+  page.on('pageerror', (e) => console.log(`[dry ${stamp()}] page error: ${String(e.stack || e).slice(0, 600)}`));
+  page.on('console', (m) => { if (m.type() === 'error') console.log(`[dry ${stamp()}] console error: ${m.text().slice(0, 400)}`); });
+  page.on('requestfailed', (r) => console.log(`[dry ${stamp()}] request failed: ${r.url()} ${r.failure()?.errorText}`));
   await page.goto(frameUrl);
   const contentFrame = seg.contentFrame || 'app';
   const cf = () => page.frames().find((f) => f.name() === contentFrame);
@@ -73,7 +81,7 @@ try {
   const noop = async () => {};
   const shots = [];
   const d = {
-    page, cf, env: {}, uiZoom: 1, viewport: {width: 1280, height: 720},
+    page, cf, env: {}, uiZoom: 1, viewport,
     // A mark is a screenshot; a mark named probe-* also saves both frames' aria trees.
     mark: (m) => {
       console.log(`[dry ${stamp()}] mark ${m}`);
@@ -102,10 +110,18 @@ try {
       await page.waitForTimeout(opts.after ?? 250);
     },
     async type(t, text, {delay = 38, ...opts} = {}) { await d.click(t, opts); await page.keyboard.type(text, {delay: 5}); },
-    focus: noop, frame: noop, push: noop, unfocus: noop, label: async (t) => { await box(t); }, clearLabels: noop,
+    focus: async (t) => { await box(t); }, frame: async (ts) => { for (const t of [ts].flat()) await box(t); }, push: noop, unfocus: noop, label: async (t) => { await box(t); }, clearLabels: noop,
     badge: noop, unbadge: noop, hud: async (lines) => { console.log(`[dry ${stamp()}] hud: ${JSON.stringify(lines[lines.length - 1])}`); },
     unhud: noop, hudAppend: noop, term: noop, termLine: noop, unterm: noop, pill: noop, unpill: noop, score: noop,
-    lane: noop, snapshot: async () => 'data:image/jpeg;base64,' + (await page.screenshot({type: 'jpeg'})).toString('base64'), wipe: noop, compare: noop, uncompare: noop, drag: noop,
+    lane: noop, snapshot: async () => 'data:image/jpeg;base64,' + (await page.screenshot({type: 'jpeg'})).toString('base64'), wipe: noop, compare: noop, uncompare: noop,
+    async drag(points) {
+      const at = [];
+      for (const p of points) { if (typeof p.x === 'number' && !('width' in p)) at.push(p); else { const b = await box(p); at.push({x: b.x + b.width / 2, y: b.y + b.height / 2}); } }
+      await page.mouse.move(at[0].x, at[0].y);
+      await page.mouse.down();
+      for (const p of at.slice(1)) await page.mouse.move(p.x, p.y, {steps: 8});
+      await page.mouse.up();
+    },
   };
   const after = (process.env.DRY_AFTER || '').split(',').filter(Boolean);
   for (const [i, s] of segs.entries()) {

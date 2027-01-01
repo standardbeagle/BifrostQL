@@ -1,15 +1,17 @@
 ---
 title: "Multi-Tenant SaaS Back Office with BifrostQL"
-description: "Build a multi-tenant PostgreSQL SaaS back office with BifrostQL using server-side tenant-filter isolation, soft delete, audit columns, and local user auth."
+description: "Isolate tenants in a shared PostgreSQL SaaS database with BifrostQL using tenant-filter rules, local auth, soft delete, audit columns, and support access."
 ---
 
 import DemoVideo from '../../../components/DemoVideo.astro';
 
+Suppose you run a B2B SaaS back office where every customer's crews, jobs, and invoices share one PostgreSQL database, and one missed `WHERE tenant_id = ...` clause exposes another company's rows. With BifrostQL, one `tenant-filter` rule (a metadata rule that injects the tenant predicate on the server) scopes every tenant-owned table's reads, joins, aggregates, and writes to the signed-in company. If users belong to multiple organizations or need org hierarchies, use the [Multi-Tenant Org Model](/BifrostQL/guides/org-model/) instead of one tenant per user.
+
 :::note[Simulated case study]
-Fieldstone is fictional; the tenant-isolation configuration is real. This walkthrough shows the pattern behind a multi-tenant SaaS back office on BifrostQL: one database, a `tenant_id` column, and a server that adds the tenant predicate to every query and mutation.
+Fieldstone is a fictional landscaping SaaS company, and the host setup and metadata below are real. The table layout illustrates the schema behind the walkthrough.
 :::
 
-The recording below runs the same pattern on SQL Server, with a `TenantId` column instead of `tenant_id`. Two metadata lines (`tenant-filter` on every table with a `TenantId`, and `tenant-context-key` naming the token claim that carries the tenant) scope one React screen to each company. An update aimed at another company's job changes zero rows, and an insert that names another company's tenant id is stored under the caller's. SQL is read after each step.
+The recording below uses SQL Server and a `TenantId` column. Because the rule names the column, the database engine makes no difference.
 
 <DemoVideo
   scene="tenant-app"
@@ -17,111 +19,106 @@ The recording below runs the same pattern on SQL Server, with a `TenantId` colum
   description="A report query without its tenant clause leaks another company's rows; two metadata lines on a BifrostQL host scope the same React screen to each company, leave another company's job untouched by an update, and overwrite a spoofed tenant id on insert."
 />
 
-## The situation
+## One rule, two tenants
 
-Fieldstone sells field-service management to landscaping companies: crews, jobs, schedules, invoices. Classic B2B SaaS shape:
+One metadata line enforces tenant isolation across Fieldstone's tenant-owned tables in `public`:
 
-- **One PostgreSQL database** for all customers. Every tenant-owned table has a `tenant_id` column.
-- Each customer gets a **back office** — their staff manage their own crews and jobs.
-- Fieldstone's own support team occasionally needs **cross-tenant** visibility to debug.
-
+```text
+public.*|has(tenant_id) { tenant-filter: tenant_id; }
 ```
+
+Each metadata rule has three parts: which tables to match (`public.*`), an optional condition on their columns (`|has(tenant_id)`), and `key: value` settings in braces (`{ tenant-filter: tenant_id; }`).
+
+Fieldstone pairs the [embeddable editor](/BifrostQL/guides/embedded-editor/) with custom screens, and none of the client code mentions tenants. Every company sends the exact same GraphQL query:
+
+```graphql
+{
+  jobs(filter: { status: { _eq: "scheduled" } }, sort: [scheduled_on_asc], limit: 50) {
+    data {
+      job_id
+      customer_name
+      crews { name }
+    }
+  }
+}
+```
+
+When Ann (signed in for `tenant-a`) runs that query, she gets her company's two scheduled jobs:
+
+```json
+{
+  "data": {
+    "jobs": {
+      "data": [
+        {
+          "job_id": 104,
+          "customer_name": "Oakridge HOA",
+          "crews": { "name": "North Lawn" }
+        },
+        {
+          "job_id": 105,
+          "customer_name": "Pine Court",
+          "crews": { "name": "North Lawn" }
+        }
+      ]
+    }
+  }
+}
+```
+
+When Bob (signed in for `tenant-b`) runs the exact same query, he gets only his company's row:
+
+```json
+{
+  "data": {
+    "jobs": {
+      "data": [
+        {
+          "job_id": 2001,
+          "customer_name": "Birch Mall",
+          "crews": { "name": "South Hedge" }
+        }
+      ]
+    }
+  }
+}
+```
+
+### Hostile requests
+
+A caller editing requests in browser dev tools can send any `tenant_id` filter, primary key, or foreign key they like, and they still receive none of another company's rows:
+
+- **Hostile read filters return empty results.** Passing `filter: { tenant_id: { _eq: "tenant-b" } }` as `tenant-a` intersects with the server's injected `tenant_id = 'tenant-a'` predicate and returns `[]`. Joins on `tenant-filter` tables carry the predicate on both sides, so joining `jobs` to `crews` returns only `tenant-a` crews.
+- **Cross-tenant updates and deletes touch zero rows.** Updating or deleting another company's primary key returns `0` (or `"0"` for a string or UUID primary key) with no error and leaves the row untouched, without revealing whether that key exists.
+- **Spoofed inserts are overwritten, and cross-tenant foreign keys are refused.** An insert passing `tenant_id: "tenant-b"` is stored under the caller's own tenant (`tenant-a`). An insert or update whose foreign key (`crew_id`) points at another tenant's crew fails with `ACCESS_DENIED` in `extensions.code` (GraphQL's structured error code field) and the message `A referenced row is not available.`, the same error returned for a missing row.
+
+### What `tenant-filter` doesn't cover
+
+On matched tables, the rule adds the tenant predicate to reads, joins, nested links, aggregates, updates, and deletes, and stamps inserts with the caller's tenant. Plan around three boundaries:
+
+- **Tables without a `tenant_id` column stay unfiltered.** That keeps shared catalog tables like `plans` readable by signed-in callers, and it means any tenant-owned table missing a `tenant_id` column gets no isolation.
+- **Raw SQL (`_rawQuery`) runs outside table rules.** Role-gated raw SQL skips `tenant-filter`, `visibility: hidden`, soft-delete filtering, and authorization policies.
+- **Tables added after startup wait for a schema reload.** The `public.*|has(tenant_id)` selector resolves when BifrostQL loads the database model, so after adding a new table you must restart the host or trigger `POST /_schema-reload` as a schema admin.
+
+## The database
+
+Fieldstone stores tenant data, accounts, and shared plan records in one PostgreSQL database:
+
+```text
 public.crews      (crew_id PK, tenant_id, name, ...)
 public.jobs       (job_id PK, tenant_id, crew_id FK, customer_name, status,
                    scheduled_on, deleted_at, deleted_by,
                    created_on, created_by, updated_on, updated_by)
 public.invoices   (invoice_id PK, tenant_id, job_id FK, total, status, ...)
 public.app_users  (id PK, email, password_hash, display_name, tenant_id, roles)
-public.plans      (plan_id PK, name, ...)        -- global, not tenant-owned
+public.plans      (plan_id PK, name, ...)        -- shared catalog, no tenant_id
 ```
 
-**Constraints:**
+The client never supplies a tenant ID, and the server never trusts one from the client. `crews`, `jobs`, and `invoices` stay isolated per customer, `plans` stays shared across tenants, `app_users` stays hidden from GraphQL, and Fieldstone's support team gets explicit cross-tenant access.
 
-1. A tenant's user must never read or write another tenant's rows, including through filters, joins, or mutations.
-2. Application developers must not be able to *forget* the tenant clause. History says someone always forgets one `WHERE`.
-3. Fieldstone support can see across tenants, but that must be an explicit role, not the default.
-4. Deleting a job archives it (soft delete) with attribution.
+## 1. Configure the isolation rules
 
-## The plan
-
-The client never sends a tenant ID, and the server never trusts one. The tenant comes from the authenticated identity, and a server-side transformer injects it into every query and mutation on every tenant-owned table.
-
-| Constraint | BifrostQL feature |
-|------------|-------------------|
-| Isolation on every query/join/mutation | `tenant-filter` [metadata](/BifrostQL/reference/configuration/) → `TenantFilterTransformer` and `TenantMutationTransformer` (priority range 0–99: security transformers run before everything else) |
-| Impossible to forget | Selector `public.*\|has(tenant_id)` applies the rule to every table that has the column — including tables added next year |
-| Support cross-tenant visibility | Role-gated `_rawQuery` (`raw-sql: enabled`, `raw-sql-role`) for read-only investigation, or a separate support endpoint without `tenant-filter` |
-| Soft delete with attribution | `soft-delete`, `soft-delete-by` (with `:root { user-audit-key: user_id; }`) |
-
-## Walkthrough
-
-### 1. Identity carries the tenant
-
-Add the `BifrostQL.Ngsql` package for PostgreSQL support and register `PostgresDbConnFactory` before configuring services. Users log in with [local auth](/BifrostQL/guides/authentication/); the `app_users` table already has `tenant_id` and `roles` columns, which match `AddBifrostLocalAuth`'s defaults:
-
-```sql
-CREATE TABLE public.app_users (
-    id            BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    email         TEXT NOT NULL UNIQUE,
-    password_hash TEXT NOT NULL,
-    display_name  TEXT NOT NULL,
-    tenant_id     TEXT,
-    roles         TEXT
-);
-```
-
-```csharp
-using BifrostQL.Core.Crypto;
-using BifrostQL.Core.Model;
-using BifrostQL.Ngsql;
-using BifrostQL.Server;
-using BifrostQL.Server.Auth;
-
-DbConnFactoryResolver.Register(
-    BifrostDbProvider.PostgreSql,
-    cs => new PostgresDbConnFactory(cs));
-
-var builder = WebApplication.CreateBuilder(args);
-
-// Local auth requires a TOTP second factor by default; its secrets are sealed with
-// field encryption, so the host supplies a root key and a durable data-key store.
-builder.Services.AddSingleton<IRootKeyProvider>(
-    ConfigRootKeyProvider.FromBase64(builder.Configuration["Bifrost:RootKey"]!));
-builder.Services.AddSingleton<IDataEncryptionKeyStore>(
-    new FileDataEncryptionKeyStore("/var/lib/bifrost/keys"));
-
-builder.Services.AddBifrostLocalAuth(
-    builder.Configuration.GetConnectionString("bifrost")!,
-    options => options.MfaKeyRef = "config:mfa");
-
-builder.Services.AddBifrostQL(o => o.BindStandardConfig(builder.Configuration));
-
-var app = builder.Build();
-app.UseAuthentication();
-app.UseBifrostLocalAuth();
-
-// DisableAuth is true, so UseBifrostQL() installs no login gate; gate /graphql here.
-app.UseWhen(
-    ctx => ctx.Request.Path.StartsWithSegments("/graphql"),
-    branch => branch.Use(async (ctx, next) =>
-    {
-        if (ctx.User.Identity?.IsAuthenticated != true)
-        {
-            ctx.Response.StatusCode = StatusCodes.Status401Unauthorized;
-            return;
-        }
-        await next();
-    }));
-
-app.UseBifrostQL();
-await app.RunAsync();
-```
-
-To provision the first user, hash the password with ASP.NET Core's `PasswordHasher<string>` (`new PasswordHasher<string>().HashPassword(email, password)`) and insert the row into `public.app_users`. Because `RequireMfa` is enabled by default, a new user's first `POST /auth/login` returns `200` with `{"status":"mfa-enrollment-required","challenge":null,"expiresAt":null}` and an enrollment-only session cookie that is accepted only on `/auth/mfa/enroll`, `/auth/mfa/enroll/confirm`, and `/auth/logout` until TOTP enrollment completes. A deployment that does not require a second factor opts out explicitly with `options.RequireMfa = false`.
-
-A successful login produces an `AppIdentity` whose `TenantId` comes from the user's row. `IdentityContextMapper` writes it into the user context under the `tenant_id` key — which is exactly what the tenant filter reads. `TenantId` is stored as a string, and BifrostQL coerces it to the target column's CLR type before binding the SQL parameter (`uuid` to `Guid`, `integer`/`int4`/`serial` to `int`, `bigint`/`int8`/`bigserial` to `long`, and `text`/`varchar` to `string`). If a tenant claim cannot be converted to the column's type, the request is refused with `ACCESS_DENIED` (`Tenant context value is invalid for the target column.`). If Fieldstone later moves to OIDC (say, Microsoft 365 with `tid` → `TenantId`), nothing below changes: the transformer reads the mapped identity, not the provider.
-
-### 2. Isolation as configuration
+All isolation, soft-delete, audit, and row-limit rules live in the `Metadata` array of `appsettings.json`. Fieldstone sets `"DisableAuth": true` so startup doesn't demand a `JwtSettings` section, because Step 2 wires local authentication and a `/graphql` login gate instead. `Bifrost:RootKey` sits outside `BifrostQL` by host convention; `Program.cs` reads that key itself and passes it to the encryption provider.
 
 ```json
 {
@@ -155,136 +152,276 @@ A successful login produces an `AppIdentity` whose `TenantId` comes from the use
 }
 ```
 
-When you use local auth without `JwtSettings`, `BindStandardConfig` requires `"DisableAuth": true` so startup doesn't demand an OIDC/JWT section. `app.UseAuthentication()` still populates `HttpContext.User` from the local-auth cookie, and `BifrostHttpMiddleware` projects that identity into the user context. Because `"DisableAuth": true` turns off BifrostQL's built-in login gate, `Program.cs` above has its own check in front of `/graphql` that returns 401 to a caller who hasn't signed in. That means global tables such as `plans` need a sign-in too. Tenant-filtered tables still refuse a caller without a tenant with `ACCESS_DENIED`. An omitted `limit` argument defaults to 100 rows, bounded by `max-query-rows`, which defaults to 10,000 when unset.
+Keep the database password and `Bifrost:RootKey` out of source control, and supply them from environment variables or a secret store in production.
 
-The tenant rule is the one that matters:
+Each group of rules handles one concern:
 
-```
-public.*|has(tenant_id) { tenant-filter: tenant_id; }
-```
+- **Tenant scoping (`public.*|has(tenant_id)`)**: The selector applies `tenant-filter` to every table in `public` that has a `tenant_id` column (`crews`, `jobs`, and `invoices`). Every other table rule sees only the tenant's rows.
+- **Hidden accounts (`public.app_users { visibility: hidden; }`)**: `public.app_users` holds the email addresses, password hashes, and roles that local sign-in reads, and BifrostQL exposes every table unless metadata hides it. Although `app_users` has a `tenant_id` column, `visibility: hidden` removes it from the GraphQL schema so no table query or mutation can reach accounts for any role. Signing in still works because local auth reads `app_users` directly outside GraphQL, so you manage accounts and roles in a migration, a script, or your own admin tool.
+- **Soft delete (`soft-delete`, `soft-delete-by`)**: Soft delete marks a row deleted with a timestamp instead of removing it. Deleting a job stamps `deleted_at` with the deletion time and `deleted_by` with the caller's `user_id`, and returns `1`. Normal queries hide that row afterward, though any signed-in user in that tenant can still read their own tenant's archived rows by passing `_includeDeleted: true` or `_onlyDeleted: true` (the same pattern as the [Two-Tier Admin Case Study](/BifrostQL/case-studies/two-tier-admin/)).
+- **Database root and audit user key (`:root`, `user-audit-key: user_id`)**: `:root` sets options on the whole database instead of one table. Local auth puts the signed-in account's `app_users.id` into the user context as `user_id`, so `user-audit-key: user_id` feeds both `soft-delete-by` and the `populate` audit rules.
+- **Audit columns (`populate`)**: The four `populate` rules (`created-on`, `created-by`, `updated-on`, `updated-by`) fill those audit columns on matching tables in `public`.
+- **Row label (`label: name`)**: `label: name` tells the editor which column displays a crew's label.
+- **Query row cap (`max-query-rows: 500`)**: `max-query-rows: 500` caps explicit `limit` values.
+- **Raw SQL (`raw-sql: disabled`)**: `raw-sql: disabled` keeps `_rawQuery` out of the schema.
+- **Generic table endpoint (`generic-table: disabled`)**: `generic-table: disabled` turns off the untyped generic table endpoint.
 
-- The `|has(tenant_id)` selector targets **every table that has the column** — `crews`, `jobs`, `invoices` today, and any tenant-owned table added later. A new table with a `tenant_id` column is isolated on the day it's created, with no config change. Because the server injects the predicate from metadata, query authors do not write tenant clauses by hand.
-- `plans` and other global tables don't have the column, so they're untouched — every tenant can read the plan catalog.
-- `public.app_users` holds the email addresses, password hashes, and roles that built-in sign-in reads, and BifrostQL serves every table unless a metadata rule says otherwise. Although `app_users` has a `tenant_id` column and falls under the tenant rule, `public.app_users { visibility: hidden; }` goes further by taking the table out of the GraphQL schema so no query or mutation can reach accounts for any role. Signing in still works because it reads the table directly and doesn't go through GraphQL, which means you manage accounts and roles outside this API in a migration, a script, or your own administration tool.
-- The filter applies to **reads, joins, and writes**. A query for `jobs` gets the tenant predicate; a join from `jobs` to `crews` gets it on both sides; an update or delete can only hit rows in the caller's tenant. Inserts are stamped with the caller's tenant, and a write whose foreign key points at another tenant's parent row is refused with `ACCESS_DENIED` (`A referenced row is not available.`).
+See the [Configuration reference](/BifrostQL/reference/configuration/) for every metadata key.
 
-Because the tenant filter is a security-priority module (0–99), it runs before any data-filtering or app-level transformers — nothing downstream sees un-scoped rows.
+## 2. Wire up the host and local auth
 
-### 3. The back office never mentions tenants
+Add `BifrostQL.Server` and `BifrostQL.Ngsql` (the PostgreSQL dialect package) to your ASP.NET Core project:
 
-The client is the [embeddable editor](/BifrostQL/guides/embedded-editor/) plus bespoke screens, and none of it contains tenant logic.
-
-```graphql
-{
-  jobs(filter: { status: { _eq: "scheduled" } }, sort: [scheduled_on_asc], limit: 50) {
-    data {
-      job_id
-      customer_name
-      scheduled_on
-      crews { name }
-    }
-  }
-}
+```bash
+dotnet add package BifrostQL.Server
+dotnet add package BifrostQL.Ngsql
 ```
 
-```json
-{
-  "data": {
-    "jobs": {
-      "data": [
+Fieldstone uses BifrostQL's built-in [local authentication](/BifrostQL/guides/authentication/), which reads accounts from `public.app_users`. The `tenant_id` and `roles` columns match `AddBifrostLocalAuth`'s defaults:
+
+```sql
+CREATE TABLE public.app_users (
+    id            BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    email         TEXT NOT NULL UNIQUE,
+    password_hash TEXT NOT NULL,
+    display_name  TEXT NOT NULL,
+    tenant_id     TEXT,
+    roles         TEXT
+);
+```
+
+Dialect packages don't register themselves, so `Program.cs` registers `PostgresDbConnFactory` first. Local auth requires MFA (multi-factor authentication) using TOTP (time-based one-time passwords) by default and seals TOTP secrets with field encryption. That's why `Program.cs` reads `Bifrost:RootKey`, registers a persistent, writable key directory (backed up alongside your database; `/var/lib/bifrost/keys` is an example path), and sets `options.MfaKeyRef = "config:mfa"` (the key reference used to seal MFA secrets). See [Authentication](/BifrostQL/guides/authentication/) for generating a root key and configuring MFA field encryption.
+
+```csharp
+using BifrostQL.Core.Crypto;
+using BifrostQL.Core.Model;
+using BifrostQL.Ngsql;
+using BifrostQL.Server;
+using BifrostQL.Server.Auth;
+
+DbConnFactoryResolver.Register(
+    BifrostDbProvider.PostgreSql,
+    cs => new PostgresDbConnFactory(cs));
+
+var builder = WebApplication.CreateBuilder(args);
+
+// Local auth requires TOTP MFA by default and seals secrets with field encryption.
+builder.Services.AddSingleton<IRootKeyProvider>(
+    ConfigRootKeyProvider.FromBase64(builder.Configuration["Bifrost:RootKey"]!));
+builder.Services.AddSingleton<IDataEncryptionKeyStore>(
+    new FileDataEncryptionKeyStore("/var/lib/bifrost/keys"));
+
+builder.Services.AddBifrostLocalAuth(
+    builder.Configuration.GetConnectionString("bifrost")!,
+    options => options.MfaKeyRef = "config:mfa");
+
+builder.Services.AddBifrostQL(o => o.BindStandardConfig(builder.Configuration));
+
+var app = builder.Build();
+app.UseAuthentication();
+app.UseBifrostLocalAuth();
+
+// Gate /graphql because DisableAuth is true.
+app.UseWhen(
+    ctx => ctx.Request.Path.StartsWithSegments("/graphql"),
+    branch => branch.Use(async (ctx, next) =>
+    {
+        if (ctx.User.Identity?.IsAuthenticated != true)
         {
-          "job_id": 104,
-          "customer_name": "Oakridge HOA",
-          "scheduled_on": "2026-07-08",
-          "crews": { "name": "North Lawn" }
+            ctx.Response.StatusCode = StatusCodes.Status401Unauthorized;
+            return;
         }
-      ]
-    }
-  }
-}
+        await next();
+    }));
+
+app.UseBifrostQL();
+await app.RunAsync();
 ```
 
-Two users at two different landscaping companies run this identical query and get disjoint results. There is no `tenantId` variable to leak, log, or tamper with. A hostile user modifying requests in dev tools has nothing to modify — the tenant predicate is added server-side from the session.
+`app.UseAuthentication()` loads `HttpContext.User` from the local-auth cookie, and BifrostQL projects the user's `app_users.id` into `user_id` and `tenant_id` into `tenant_id` in the user context. BifrostQL converts that `tenant_id` string to the target column's .NET runtime (CLR) type (see [Tenant ID column type coercion](#tenant-id-column-type-coercion)), and an unconvertible value fails with `ACCESS_DENIED`.
 
-Soft delete behaves the same way it did in the [two-tier admin case study](/BifrostQL/case-studies/two-tier-admin/): "delete" a job and the server stamps `deleted_at`/`deleted_by`; the row vanishes from every subsequent query.
+Without the `app.UseWhen` gate in `Program.cs`, `"DisableAuth": true` lets anonymous callers and callers holding an enrollment-only MFA cookie reach `/graphql` as unauthenticated users. Tenant-filtered tables still refuse those callers with `ACCESS_DENIED`, while global tables such as `plans` remain readable. The `app.UseWhen` check puts a login gate back in front of `/graphql` and returns `401` until the caller holds a full authenticated session, so global tables require signing in too.
 
-### 4. Support access is an explicit exception
+If Fieldstone later moves to OIDC (OpenID Connect), such as Microsoft 365 mapping `tid` into the user context's `tenant_id` key, none of the metadata rules change because `tenant-filter` reads the mapped user context key regardless of the auth provider.
 
-`TenantFilterTransformer` and `TenantMutationTransformer` have **no bypass role**. Fieldstone's support staff exist in `app_users` with no tenant (`tenant_id` `NULL`), so `IdentityContextMapper` omits `tenant_id` from their user context. Any read or write they send to a `tenant-filter` table fails closed with an `ACCESS_DENIED` error (`Tenant context required but not found...`).
+<details>
+<summary>Provisioning the first user and the default MFA enrollment flow</summary>
 
-Do not replace `tenant-filter` with `auto-filter` and `auto-filter-bypass-role` on the customer endpoint. `auto-filter` scopes reads and writes, but `auto-filter-bypass-role` lifts both for support, and `auto-filter` has no cross-tenant foreign-key check: only `tenant-filter` refuses a write whose foreign key points at another tenant's row. Under either transformer, a tenant user whose session lacks `tenant_id` (or carries a null `tenant_id`) receives an `ACCESS_DENIED` error in `extensions.code` instead of cross-tenant rows.
+To provision the first user, hash the password with ASP.NET Core's `PasswordHasher<string>` (`new PasswordHasher<string>().HashPassword(email, password)`) and insert the row into `public.app_users`.
 
-Two patterns give support cross-tenant visibility while keeping `tenant-filter` intact for tenant callers:
+Because `RequireMfa` is `true` by default, an unenrolled user's first `POST /auth/login` returns `200` with `{"status":"mfa-enrollment-required","challenge":null,"expiresAt":null}` and an enrollment-only session cookie. That cookie is accepted only on `/auth/mfa/enroll`, `/auth/mfa/enroll/confirm`, and `/auth/logout` until TOTP enrollment finishes. If a deployment doesn't require a second factor, opt out explicitly with `options.RequireMfa = false`.
 
-1. **Read-only cross-tenant investigation on the same endpoint via `_rawQuery`.** Replace `raw-sql: disabled;` in `:root` with:
+</details>
 
-```json
-":root { raw-sql: enabled; raw-sql-role: fieldstone-support; raw-sql-timeout: 30; raw-sql-max-rows: 1000; generic-table: disabled; max-query-rows: 500; }"
+## 3. Give support cross-tenant access
+
+`tenant-filter` has no bypass role. Provision support users in `public.app_users` with `tenant_id` set to `NULL` and a comma-delimited `roles` value (such as `'fieldstone-support'` or `'dispatcher,fieldstone-support'`):
+
+```sql
+INSERT INTO public.app_users (email, password_hash, display_name, tenant_id, roles)
+VALUES ('fay@fieldstone.example', '<hash>', 'Fay', NULL, 'fieldstone-support');
 ```
 
-`RawSqlQueryResolver` checks `raw-sql-role` against the authenticated principal without requiring `tenant_id`, and executes parameterized `SELECT`-only statements inside a rolled-back read-only transaction (the same [raw SQL pattern](/BifrostQL/case-studies/two-tier-admin/) as the two-tier admin case study). Tenant users without `fieldstone-support` are refused, and every table field on `/graphql` keeps full read and write `tenant-filter` enforcement. Note the trade-off: `_rawQuery` bypasses table-level controls (including soft-delete filtering and authorization policies) and can read any table the database connection can read.
+Because Fay's user context has no `tenant_id`, any read or write she sends to a `tenant-filter` table fails closed with `ACCESS_DENIED`, while global tables such as `plans` remain readable.
 
-2. **Shaped cross-tenant GraphQL access via a separate support endpoint.** If support needs cross-tenant access through the shaped GraphQL API — keeping soft-delete filtering hidden and audit columns stamped — mount a second endpoint with `AddBifrostEndpoints` (or a separate support host) whose `Metadata` keeps `soft-delete` and `populate` rules without `tenant-filter`, and restrict that endpoint to callers holding `fieldstone-support`.
+You might be tempted to swap `tenant-filter` for `auto-filter` (a general context filter) with `auto-filter-bypass-role` on the customer endpoint. Don't do that for tenant isolation: callers holding the bypass role skip filtering on both reads and writes, and `auto-filter` has no cross-tenant foreign-key check.
 
-For richer sharing shapes — users belonging to multiple organizations, org hierarchies — see the [Multi-Tenant Org Model guide](/BifrostQL/guides/org-model/), which extends this pattern with `OrgIds`.
+Two patterns give support cross-tenant access while keeping `tenant-filter` intact on customer tables:
 
-### 5. Testing the fence
+1. **Read-only cross-tenant investigation on `/graphql` via `_rawQuery`.**
 
-Isolation rules deserve tests that try to break them. Fieldstone's integration suite logs in as tenant A and asserts three things against tenant B's seeded data:
+   Before turning `_rawQuery` on, check what the API's database login can read. With the shared `"bifrost"` connection string from Step 1, every support user who can run `_rawQuery` can also read soft-deleted rows, `public.app_users` (password hashes included), and the `_bifrost_auth_*` tables. Because `AddBifrostLocalAuth` takes its own connection string, give the API a database login of its own without `SELECT` rights on `public.app_users` or `_bifrost_auth_*`, and pass a dedicated sign-in login to `AddBifrostLocalAuth`. The [Two-Tier Admin Case Study](/BifrostQL/case-studies/two-tier-admin/) shows that split-login grant setup (demonstrated there on SQL Server).
 
-1. **Read:** `jobs` returns no tenant-B rows even with `filter: { tenant_id: { _eq: "tenant-b" } }` — an explicit filter for another tenant intersects with the injected predicate and yields nothing, rather than overriding it.
-2. **Join:** a join traversal from a tenant-A row can't surface tenant-B rows on the far side.
-3. **Write:** an update targeting a tenant-B primary key affects zero rows and returns `0` (or `"0"` for a string or UUID primary key) without raising an error or revealing whether the key exists. An insert or update whose foreign key (`crew_id`) references a tenant-B crew fails with `ACCESS_DENIED` (`A referenced row is not available.`).
+   With `raw-sql: disabled` from Step 1, querying `_rawQuery` fails schema validation (`Cannot query field '_rawQuery' on type 'database'.`). Replace the second `:root` entry in `appsettings.json` with:
+
+   ```json
+   ":root { raw-sql: enabled; raw-sql-role: fieldstone-support; raw-sql-timeout: 30; raw-sql-max-rows: 1000; generic-table: disabled; max-query-rows: 500; }"
+   ```
+
+   `_rawQuery` checks `raw-sql-role` without requiring `tenant_id`, so Fay can run parameterized `SELECT` statements across both companies while tenant-filtered table fields on `/graphql` stay blocked by `tenant-filter`; global tables such as `plans` stay readable for Fay. Tenant users who lack `fieldstone-support` are refused with `BIFROST_EXECUTION_ERROR` rather than `ACCESS_DENIED`.
+
+   BifrostQL validates the SQL text before running it, so a write keyword such as `DELETE` inside a `WITH` clause fails validation immediately. On PostgreSQL, `_rawQuery` also executes inside a `READ ONLY` transaction that rolls back after the query completes (see the [Two-Tier Admin Case Study](/BifrostQL/case-studies/two-tier-admin/) for an example query).
+
+2. **Shaped cross-tenant GraphQL access on a separate support endpoint.**
+
+   If support needs shaped GraphQL queries with `visibility: hidden`, soft-delete filtering, and audit columns still active, mount a second endpoint (for example `/support/graphql`) with `AddBifrostEndpoints` (see [Host Options](/BifrostQL/reference/host-options/)) or run a separate support host. Give that endpoint the same `public.app_users { visibility: hidden; }`, `soft-delete`, and `populate` rules without `tenant-filter`.
+
+   Removing `tenant-filter` opens every tenant's rows for both reading and writing. If support should only inspect data, add `policy-actions: read` on the tenant tables in the support endpoint's metadata:
+
+   ```text
+   public.*|has(tenant_id) { policy-actions: read; }
+   ```
+
+   Gate `/support/graphql` with the same `app.UseWhen` pattern from Step 2, adding a role check after the `401` check:
+
+   ```csharp
+   if (!ctx.User.IsInRole("fieldstone-support"))
+   {
+       ctx.Response.StatusCode = StatusCodes.Status403Forbidden;
+       return;
+   }
+   ```
+
+## 4. Test the tenant boundary
+
+Run an integration test against the real `/graphql` endpoint so the test exercises authentication, metadata loading, and SQL execution together. This test checks that `tenant-a` sees its own seeded job, gets none of `tenant-b`'s jobs, gets `0` when updating `tenant-b`'s job `2001`, and leaves job `2001`'s status unchanged when `tenant-b` reads it back.
+
+Seed both logins, one crew and job `104` for `tenant-a`, and a crew and job `2001` (`status = 'scheduled'`) for `tenant-b`. Unlike the opening example, which includes jobs `104` and `105`, this test seeds only job `104` for `tenant-a`:
+
+```sql
+-- Generate '<hash>' with new PasswordHasher<string>().HashPassword(email, "TestPassword123!").
+INSERT INTO public.app_users (email, password_hash, display_name, tenant_id, roles) VALUES
+  ('dispatch@tenant-a.example', '<hash>', 'Ann', 'tenant-a', 'dispatcher'),
+  ('dispatch@tenant-b.example', '<hash>', 'Bob', 'tenant-b', 'dispatcher');
+
+INSERT INTO public.crews (crew_id, tenant_id, name) VALUES
+  (1, 'tenant-a', 'North Lawn'),
+  (2, 'tenant-b', 'South Hedge');
+
+INSERT INTO public.jobs (job_id, tenant_id, crew_id, customer_name, status) VALUES
+  (104,  'tenant-a', 1, 'Oakridge HOA', 'scheduled'),
+  (2001, 'tenant-b', 2, 'Birch Mall',   'scheduled');
+```
+
+Configure the test host with `options.RequireMfa = false` so `POST /auth/login` (which takes the account's email in the `login` field) returns `204 No Content` with a full session cookie. In the outline below, `PostGraphQlAsync` is your test fixture's helper that posts a GraphQL query to `/graphql` with `_client`'s cookie and parses the JSON response:
 
 ```csharp
 [Fact]
-public async Task TenantA_CannotReadJoinOrUpdate_TenantBJobs()
+public async Task TenantA_SeesOwnJobs_NotTenantB_AndUpdateOfJob2001ReturnsZero()
 {
-    // Test host runs with options.RequireMfa = false so /auth/login issues a full session cookie.
-    var login = await _client.PostAsJsonAsync("/auth/login", new
+    var loginA = await _client.PostAsJsonAsync("/auth/login", new
     {
         login = "dispatch@tenant-a.example",
         password = "TestPassword123!"
     });
-    login.StatusCode.Should().Be(HttpStatusCode.NoContent);
+    loginA.StatusCode.Should().Be(HttpStatusCode.NoContent);
 
-    // 1. Read: explicit filter for tenant B intersects with tenant A's injected filter.
-    var readDoc = await PostGraphQlAsync(
+    // 1. Explicit filter for tenant B intersects with tenant A's filter and returns empty.
+    var filteredDoc = await PostGraphQlAsync(
         """{ jobs(filter: { tenant_id: { _eq: "tenant-b" } }) { data { job_id } } }""");
-    readDoc.RootElement
+    filteredDoc.RootElement
         .GetProperty("data").GetProperty("jobs").GetProperty("data")
         .GetArrayLength().Should().Be(0);
 
-    // 2. Join: joined crews belong only to tenant A.
-    var joinDoc = await PostGraphQlAsync(
-        """{ jobs { data { job_id crews { crew_id tenant_id } } } }""");
-    foreach (var job in joinDoc.RootElement
-        .GetProperty("data").GetProperty("jobs").GetProperty("data").EnumerateArray())
-    {
-        job.GetProperty("crews").GetProperty("tenant_id").GetString().Should().Be("tenant-a");
-    }
+    // 2. Unfiltered read returns tenant A's seeded job and none of tenant B's.
+    var ownDoc = await PostGraphQlAsync(
+        """{ jobs { data { job_id tenant_id crews { tenant_id } } } }""");
+    var ownJobs = ownDoc.RootElement
+        .GetProperty("data").GetProperty("jobs").GetProperty("data")
+        .EnumerateArray().ToList();
+    ownJobs.Should().ContainSingle(j => j.GetProperty("job_id").GetInt32() == 104);
+    ownJobs.Should().OnlyContain(j =>
+        j.GetProperty("tenant_id").GetString() == "tenant-a" &&
+        j.GetProperty("crews").GetProperty("tenant_id").GetString() == "tenant-a");
 
-    // 3. Write: updating tenant B's job_id (2001) affects zero rows and returns 0.
+    // 3. Updating tenant B's job 2001 returns 0 with no error.
     var writeDoc = await PostGraphQlAsync(
         """mutation { jobs(update: { job_id: 2001, status: "cancelled" }) }""");
     writeDoc.RootElement.TryGetProperty("errors", out _).Should().BeFalse();
     writeDoc.RootElement.GetProperty("data").GetProperty("jobs").GetInt32().Should().Be(0);
+
+    // 4. Read job 2001 as tenant B to verify its status did not change.
+    var loginB = await _client.PostAsJsonAsync("/auth/login", new
+    {
+        login = "dispatch@tenant-b.example",
+        password = "TestPassword123!"
+    });
+    loginB.StatusCode.Should().Be(HttpStatusCode.NoContent);
+
+    var verifyDoc = await PostGraphQlAsync(
+        """{ jobs(filter: { job_id: { _eq: 2001 } }) { data { status } } }""");
+    verifyDoc.RootElement
+        .GetProperty("data").GetProperty("jobs").GetProperty("data")[0]
+        .GetProperty("status").GetString().Should().Be("scheduled");
 }
 ```
 
-These tests run against the real GraphQL endpoint rather than the transformers in isolation, so they cover the full pipeline.
+## Reference: defaults and errors
 
-## What we didn't have to build
+### Defaults and limits
 
-- A tenant-scoping convention every query author must remember
-- Repository-layer guards re-implemented per table
-- Per-tenant databases or schemas (with their migration fan-out)
-- A separate investigation service for read-only support queries (`_rawQuery` is role-gated on the same endpoint)
-- Client-side tenant plumbing (context, headers, route params)
+| Setting | Default | Behavior |
+|---|---|---|
+| `RequireMfa` | `true` | Local auth requires TOTP enrollment unless you set `options.RequireMfa = false`. |
+| Query `limit` argument | `100` rows | Omitting `limit` returns at most `100` rows. |
+| `max-query-rows` | `10,000` rows | An explicit `limit` argument is capped by `max-query-rows`; Fieldstone sets it to `500` in `:root`. |
+| `tenant-filter` bypass role | None | A missing or `NULL` `tenant_id` always fails closed on tenant-filtered tables. |
+| Multiple tenant values | Refused | An identity carrying more than one distinct tenant value is refused; repeating the same value counts as one. |
 
-## Where to go deeper
+<details id="tenant-id-column-type-coercion">
+<summary>Tenant ID column type coercion for non-text columns</summary>
 
-- [Multi-Tenant Org Model](/BifrostQL/guides/org-model/) — multi-org membership and richer sharing
-- [Module System](/BifrostQL/guides/modules/) — transformer priorities and how security modules compose
-- [Authentication](/BifrostQL/guides/authentication/) — the identity contract that feeds the tenant filter
-- [Configuration reference](/BifrostQL/reference/configuration/) — `tenant-filter`, `auto-filter`, and friends
+BifrostQL stores the user's `tenant_id` as a string and coerces it to the target column's CLR type before binding the SQL parameter. If a value can't convert to the target type, the request fails with `ACCESS_DENIED` (`Tenant context value is invalid for the target column.`).
+
+| PostgreSQL column type | Target CLR type |
+|---|---|
+| `uuid` | `Guid` |
+| `integer`, `int4`, `serial` | `int` |
+| `bigint`, `int8`, `bigserial` | `long` |
+| `text`, `varchar` | `string` |
+
+</details>
+
+### Error responses
+
+| Situation | Error code or response | Quoted message |
+|---|---|---|
+| Unauthenticated or unenrolled MFA caller hits `/graphql` (rejected by the `app.UseWhen` gate) | HTTP `401 Unauthorized` | - |
+| Authenticated caller lacking `fieldstone-support` hits `/support/graphql` (Pattern 2) | HTTP `403 Forbidden` | - |
+| Caller without `tenant_id` queries or mutates a `tenant-filter` table | `ACCESS_DENIED` | `Tenant context required but not found. Expected 'tenant_id' in user context for table 'public.jobs'.` |
+| Session `tenant_id` can't convert to the target column's CLR type | `ACCESS_DENIED` | `Tenant context value is invalid for the target column.` |
+| Insert or update references a foreign key in another tenant | `ACCESS_DENIED` | `A referenced row is not available.` |
+| Update or delete targets another tenant's primary key (no error, zero rows changed) | `0` (or `"0"` for string/UUID PK) | - |
+| Caller queries `_rawQuery` while `raw-sql: disabled` | Schema validation error | `Cannot query field '_rawQuery' on type 'database'.` |
+| Caller lacking `fieldstone-support` queries `_rawQuery` | `BIFROST_EXECUTION_ERROR` | - |
+| Write keyword (such as `DELETE` in a `WITH` clause) sent to `_rawQuery` | Validation error | `SQL validation failed: Forbidden SQL keyword detected: DELETE` |
+
+## Related
+
+- [Multi-Tenant Org Model](/BifrostQL/guides/org-model/): add multi-org membership and org hierarchies when one tenant per user isn't enough.
+- [Module System](/BifrostQL/guides/modules/): check transformer priority bands and how security modules compose.
+- [Authentication](/BifrostQL/guides/authentication/): configure local auth, MFA field encryption, or OIDC/JWT claims that feed the tenant filter.
+- [Configuration reference](/BifrostQL/reference/configuration/): look up `tenant-filter`, `auto-filter`, soft delete, `populate`, and raw SQL metadata keys.
+- [Host Options](/BifrostQL/reference/host-options/): mount a second endpoint with `AddBifrostEndpoints` for a separate support route.
+- [Embeddable Data Editor](/BifrostQL/guides/embedded-editor/): attach a ready-made back-office table editor to your tenant-scoped API.
+- [Two-Tier Admin Case Study](/BifrostQL/case-studies/two-tier-admin/): see soft delete, a `_rawQuery` example, and split database logins (shown on SQL Server).

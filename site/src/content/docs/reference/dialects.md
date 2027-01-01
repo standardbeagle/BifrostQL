@@ -234,7 +234,7 @@ On PostgreSQL, a text-bound parameter is explicitly cast (`@p::<type>`) for colu
 | Value sent | Column type | Result |
 |------------|-------------|--------|
 | Valid text value | Cast-list type (such as `uuid`, `date`, `numeric`) | Cast to the column type; works as a key, foreign key, and filter value. |
-| Malformed text (bad `uuid`, bad date, out-of-range number) | Cast-list type | Fails with `INVALID_VALUE` (derived from PostgreSQL SQLSTATE; SQL Server reports no SQLSTATE, so its conversion errors stay `DATABASE_ERROR`). |
+| Malformed text (bad `uuid`, bad date, out-of-range number) | Cast-list type | Fails with `INVALID_VALUE`, read from PostgreSQL's SQLSTATE. SQL Server and MySQL conversion errors answer `INVALID_VALUE` from their error numbers too; MySQL compares text with a number leniently, so that comparison is no error, while a bad date is. |
 | Non-integer (for example, `1.5`) | Integer key | Binds bare: matches no row on a read or delete, answers `LOCK_ROW_NOT_FOUND` on a lock, and is refused first with `INVALID_VALUE` on an update. |
 | `decimal` or `double` | Integer key | Binds bare and scans the whole table instead of using the index. |
 | `double` or `decimal` | `real` (`float4`) | Narrowed to `real`; past `real` precision it reaches another row (`16777217` finds the row holding `16777216`). |

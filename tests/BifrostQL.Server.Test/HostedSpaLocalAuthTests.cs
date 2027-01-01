@@ -59,6 +59,60 @@ namespace BifrostQL.Server.Test
         }
 
         [Fact]
+        public async Task Login_WithTheBodyTheSpaLoginPagePosts_OpensASession()
+        {
+            // login-request.json is the body login.test.tsx holds the page to.
+            var body = await File.ReadAllTextAsync(Path.Combine(
+                RepositoryRoot(), "samples", "HostedSpa", "spa", "src", "auth", "login-request.json"));
+            var client = _factory.CreateClient();
+
+            var login = await client.PostAsync(
+                "/auth/login", new StringContent(body, System.Text.Encoding.UTF8, "application/json"));
+
+            login.StatusCode.Should().Be(HttpStatusCode.NoContent);
+            var session = await client.GetAsync("/auth/session");
+            session.StatusCode.Should().Be(HttpStatusCode.OK);
+            using var doc = JsonDocument.Parse(await session.Content.ReadAsStringAsync());
+            // Local auth issues no permission names, so no screen of the SPA may require one.
+            doc.RootElement.GetProperty("permissions").GetArrayLength().Should().Be(0);
+        }
+
+        [Fact]
+        public async Task TheTableNamesTheSpaTestsAssume_AreTheOnesTheHostServes()
+        {
+            var assumed = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(
+                RepositoryRoot(), "samples", "HostedSpa", "spa", "src", "test-support", "server-tables.json")));
+            var client = _factory.CreateClient();
+            var login = await client.PostAsJsonAsync(
+                "/auth/login",
+                new { login = SampleDatabase.FirstAdminEmail, password = SampleDatabase.FirstAdminPassword });
+            login.StatusCode.Should().Be(HttpStatusCode.NoContent);
+
+            var response = await client.PostAsJsonAsync(
+                "/graphql", new { query = "{ _dbSchema { schema dbName graphQlName } }" });
+
+            using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+            var served = doc.RootElement.GetProperty("data").GetProperty("_dbSchema")
+                .EnumerateArray().Select(TableName).ToList();
+            var expected = assumed.RootElement.EnumerateArray().Select(TableName).ToList();
+            expected.Should().NotBeEmpty();
+            served.Should().Contain(expected);
+        }
+
+        private static (string?, string?, string?) TableName(JsonElement table)
+            => (table.GetProperty("schema").GetString(),
+                table.GetProperty("dbName").GetString(),
+                table.GetProperty("graphQlName").GetString());
+
+        private static string RepositoryRoot()
+        {
+            var directory = new DirectoryInfo(AppContext.BaseDirectory);
+            while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "BifrostQL.sln")))
+                directory = directory.Parent;
+            return directory?.FullName ?? throw new InvalidOperationException("BifrostQL.sln not found.");
+        }
+
+        [Fact]
         public async Task Login_WithWrongPassword_IsRejected()
         {
             // Arrange

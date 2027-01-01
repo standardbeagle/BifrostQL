@@ -170,21 +170,21 @@ Soft delete (not `shop`'s columns) pairs a table rule with `:root`:
 
 ## Other Front Doors
 
-Alongside GraphQL, seven [protocol adapters](https://dev.standardbeagle.com/BifrostQL/concepts/protocol-adapters/) share the tenant, policy, and mutation pipeline. On one host, an order changed through GraphQL read as `shipped` in `psql`, `redis-cli`, and OData, while another region's login got nothing from any of them. Each protocol uses its own sign-in (pgwire password, Redis user, HTTP Basic, bearer token), then applies the same rules.
+Alongside GraphQL, seven [front doors](https://dev.standardbeagle.com/BifrostQL/concepts/protocol-adapters/) share the tenant, policy, and mutation pipeline. On one host, an order changed through GraphQL read as `shipped` in `psql`, `redis-cli`, and OData, while another region's login got nothing from any of them. Each uses its own sign-in, then applies the same rules.
 
 | Protocol | Port or path | What it can do |
 |----------|--------------|----------------|
 | [PostgreSQL wire (pgwire)](https://dev.standardbeagle.com/BifrostQL/guides/pgwire/) | `5432` | Read-only `SELECT` subset for BI tools |
 | [Redis wire (RESP)](https://dev.standardbeagle.com/BifrostQL/guides/resp/) | `6379` | Reads; writes opt-in |
 | [LDAP](https://dev.standardbeagle.com/BifrostQL/guides/ldap/) | `389` | Directory over tables |
-| [gRPC](https://dev.standardbeagle.com/BifrostQL/guides/grpc/) | `5090` | Typed RPC over schema |
+| [gRPC](https://dev.standardbeagle.com/BifrostQL/guides/grpc/) | `5090` | Typed RPC; reads, writes opt-in |
 | [OData v4](https://dev.standardbeagle.com/BifrostQL/guides/odata/) | `/odata` | Read-only OData v4 |
 | [S3 objects](https://dev.standardbeagle.com/BifrostQL/guides/s3/) | `/s3` | S3-compatible object API |
 | [MCP server](https://dev.standardbeagle.com/BifrostQL/guides/mcp-server/) | `stdio`, `/mcp` | Agent tools (`src/BifrostQL.Mcp`, not on NuGet) |
 
-Every adapter starts off; port-based ones bind loopback until widened, and `pgwire` and `RESP` need your TLS cert and credential store.
+All start off; port-based ones bind loopback until widened. `pgwire`, `RESP`, and `LDAP` all need your TLS certificate and a login store you write.
 
-Apart from those seven, `BifrostQL.Server` adds four HTTP/WebSocket endpoints: [Binary WebSocket transport](https://dev.standardbeagle.com/BifrostQL/guides/binary-transport/), [Prometheus metrics](https://dev.standardbeagle.com/BifrostQL/guides/prometheus/), [RSS/Atom feeds](https://dev.standardbeagle.com/BifrostQL/guides/feeds/), and [LLM chat endpoints](https://dev.standardbeagle.com/BifrostQL/guides/llm-chat/).
+`BifrostQL.Server` also adds HTTP/WebSocket endpoints: [Binary WebSocket transport](https://dev.standardbeagle.com/BifrostQL/guides/binary-transport/), [Prometheus metrics](https://dev.standardbeagle.com/BifrostQL/guides/prometheus/), [RSS/Atom feeds](https://dev.standardbeagle.com/BifrostQL/guides/feeds/), and [LLM chat endpoints](https://dev.standardbeagle.com/BifrostQL/guides/llm-chat/).
 
 ## Databases
 

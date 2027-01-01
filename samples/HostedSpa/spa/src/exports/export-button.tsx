@@ -7,7 +7,7 @@ import { serializeCsv, downloadCsv } from './csv-export';
 export interface ExportButtonProps {
   /**
    * BifrostQL GraphQL query field name to export — the same `query` name the
-   * screen's `BifrostTable` is bound to (e.g. `members`, `main_dues_invoices`).
+   * screen's `BifrostTable` is bound to (e.g. `members`, `dues_invoices`).
    */
   queryName: string;
   /**

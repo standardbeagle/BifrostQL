@@ -1,0 +1,532 @@
+---
+title: "S3-Compatible Object Storage Endpoint"
+description: "Serve files attached to SQL file columns over an S3-compatible SigV4 API in BifrostQL. Configure S3Options, connect AWS CLI or rclone, and opt into writes."
+---
+
+import DemoVideo from '../../../components/DemoVideo.astro';
+
+Your shop hangs invoices off `orders`, photos off `products`, and guides off `product_manuals`. A backup job, an accountant's sync, and an internal script each want plain files, so somebody builds an export service. BifrostQL's S3-compatible endpoint is a [protocol adapter](/BifrostQL/concepts/protocol-adapters/) that exposes tables with file columns as S3 buckets under the same row and tenant rules as GraphQL:
+
+```text
+$ aws --endpoint-url http://localhost:5000/s3 s3 ls
+1970-01-01 00:00:00 orders
+1970-01-01 00:00:00 product-manuals
+1970-01-01 00:00:00 products
+```
+
+Each file column appears as a folder inside its table's bucket, so order 1's `invoice` column is `s3://orders/invoice/1`. A file column holds a JSON pointer in SQL while the bytes live in its storage provider; for outbound storage or GraphQL uploads, see [Storing Files in Database Columns](/BifrostQL/guides/file-storage/).
+
+<DemoVideo scene="s3-files" title="Invoices from SQL Server in your S3 tool" description="Point the AWS CLI and rclone at BifrostQL with S3 enabled as Priya's west key lists only invoice/1 and invoice/3, uploads order 4's invoice, and copies those three PDFs into a folder without invoice/2." />
+
+## Set up the shop database and endpoint
+
+You need a .NET host running BifrostQL against the sample [shop database](https://github.com/standardbeagle/BifrostQL/blob/main/site/videos/demos/quickstart/db/shop.sql) (see [Quickstart](/BifrostQL/getting-started/) if you don't have one yet), the AWS CLI, and two small, different PDFs under 100 KB saved as `./sample.pdf` and `./new-invoice-4.pdf`. The SQL in this walkthrough is for SQL Server. Here we use `orders` and `products` plus the `product_manuals` table added below, where each order belongs to `west` or `east` and callers sign in with S3 access keys.
+
+<details>
+<summary>SQL to add the file columns and product_manuals table</summary>
+
+```sql
+ALTER TABLE products ADD photo NVARCHAR(MAX) NULL;
+ALTER TABLE orders ADD invoice NVARCHAR(MAX) NULL;
+CREATE TABLE product_manuals (
+    id INT IDENTITY PRIMARY KEY,
+    product_id INT NOT NULL REFERENCES products(id),
+    title NVARCHAR(100) NOT NULL,
+    manual NVARCHAR(MAX) NULL
+);
+INSERT INTO product_manuals (product_id, title)
+VALUES (1, 'Trail tent setup'), (2, 'Camp stove safety');
+```
+
+</details>
+
+Add these rules under `BifrostQL:Metadata` in `appsettings.json`. Each entry names a target (`:root`, a table, or a column) followed by its rules in braces; see [Metadata Key Reference](/BifrostQL/reference/metadata-keys/). `:root` configures local storage, `tenant-filter: region` scopes `orders` by its `region` column, and the three `file` rules expose those columns over S3:
+
+```json
+{
+  "BifrostQL": {
+    "Metadata": [
+      ":root { storage: `bucket:/srv/shop-files;provider:local` }",
+      "dbo.orders { tenant-filter: region }",
+      "dbo.orders.invoice { file: `type:document;maxSize:100000;accept:application/pdf` }",
+      "dbo.products.photo { file: `type:image;maxSize:100000;accept:image/png` }",
+      "dbo.product_manuals.manual { file: `type:document;maxSize:100000` }"
+    ]
+  }
+}
+```
+
+`/srv/shop-files` is a folder on the host's machine that must exist and that the host's user must be able to write to; any such folder will do.
+
+S3 clients authenticate with AWS Signature Version 4 (SigV4), an HMAC signing scheme that proves a caller knows an access key's secret. BifrostQL looks up keys through `IS3AccessKeyStore` in `BifrostQL.Server.S3`. Register a store with `west` and `east` keys, mapping each to a `ClaimsPrincipal` carrying `ClaimTypes.NameIdentifier` and `LocalAuthClaims.Tenant`. Keep the two meanings of region separate: `west` and `east` are shop regions in `orders.region`, while `us-east-1` is the AWS region name that server and client only have to agree on. Also, `tenant-filter: region` names the database column; a claim named `region` won't match:
+
+```csharp
+using System.Security.Claims;
+using BifrostQL.Server.Auth;
+using BifrostQL.Server.S3;
+
+public sealed class MyAccessKeyStore : IS3AccessKeyStore
+{
+    private readonly Dictionary<string, S3AccessKey> _keys;
+
+    public MyAccessKeyStore(IConfiguration config)
+    {
+        // Load credentials from your secret store or configuration; never hard-code real secrets.
+        _keys = new Dictionary<string, S3AccessKey>(StringComparer.Ordinal)
+        {
+            [config["S3:WestKeyId"]!] = BuildKey(config["S3:WestKeyId"]!, config["S3:WestSecret"]!, "svc-west", "west"),
+            [config["S3:EastKeyId"]!] = BuildKey(config["S3:EastKeyId"]!, config["S3:EastSecret"]!, "svc-east", "east"),
+        };
+    }
+
+    private static S3AccessKey BuildKey(string id, string secret, string subject, string tenant)
+    {
+        var principal = new ClaimsPrincipal(new ClaimsIdentity(
+            new[]
+            {
+                new Claim(ClaimTypes.NameIdentifier, subject),
+                new Claim(LocalAuthClaims.Tenant, tenant),
+            },
+            authenticationType: "s3"));
+
+        return new S3AccessKey(id, secret, principal, Enabled: true);
+    }
+
+    public Task<S3AccessKey?> FindAsync(string accessKeyId, CancellationToken cancellationToken)
+    {
+        if (_keys.TryGetValue(accessKeyId, out var key) && key.Enabled)
+            return Task.FromResult<S3AccessKey?>(key);
+
+        return Task.FromResult<S3AccessKey?>(null);
+    }
+}
+```
+
+Wire the endpoint in `Program.cs`. Keep `EnableWrites = true` here to upload sample PDFs below, or leave it `false` for a read-only host:
+
+```csharp
+builder.Services.AddBifrostQL(o => o
+    // ... your database and module setup ...
+    .AddS3Endpoint(s3 =>
+    {
+        // AddS3Endpoint sets Enabled = true before this callback; set false to disable.
+        s3.Region = "us-east-1";             // AWS region SigV4 requests must match
+        s3.PathPrefix = "/s3";               // URL prefix; default "/s3"
+        s3.EnableWrites = true;              // default false; needed to upload sample files below
+        // s3.ContinuationTokenSecret = "…"; // private HMAC secret so list pages survive restarts
+    }));
+
+builder.Services.AddSingleton<IS3AccessKeyStore, MyAccessKeyStore>();
+
+var app = builder.Build();
+app.UseBifrostS3();   // no-op when disabled, safe to call unconditionally
+app.UseBifrostQL();
+```
+
+Missing `IS3AccessKeyStore` stops startup with `InvalidOperationException`. Enabling S3, enabling writes, or omitting `ContinuationTokenSecret` (which falls back to a per-instance random key) each logs a startup warning. On a host with one database and sign-in, call `app.UseBifrostS3()` before `app.UseBifrostQL()` so the default auth gate doesn't intercept S3 requests.
+
+> **Use HTTPS outside local development.** These examples use `http://localhost:5000/s3` locally. SigV4 keeps `SecretAccessKey` off the wire, yet headers, presigned URLs, keys, and file bytes cross in cleartext unless Kestrel or a reverse proxy terminates TLS.
+
+## Configure keys, upload, and download with AWS CLI
+
+User secrets load only when the host runs in `Development`. Save the four placeholder credentials in user secrets for your host, start it on port 5000, and configure matching AWS CLI profiles with the same values (never commit real secrets):
+
+```bash
+# Host side: run in your BifrostQL project directory, then start the host
+dotnet user-secrets init
+dotnet user-secrets set "S3:WestKeyId"  "SHOPWESTKEY0001"
+dotnet user-secrets set "S3:WestSecret" "west-demo-secret-change-me"
+dotnet user-secrets set "S3:EastKeyId"  "SHOPEASTKEY0001"
+dotnet user-secrets set "S3:EastSecret" "east-demo-secret-change-me"
+ASPNETCORE_ENVIRONMENT=Development dotnet run --urls http://localhost:5000
+
+# Client side: matching AWS CLI profiles
+aws configure --profile west set aws_access_key_id     SHOPWESTKEY0001
+aws configure --profile west set aws_secret_access_key west-demo-secret-change-me
+aws configure --profile west set region                us-east-1
+
+aws configure --profile east set aws_access_key_id     SHOPEASTKEY0001
+aws configure --profile east set aws_secret_access_key east-demo-secret-change-me
+aws configure --profile east set region                us-east-1
+
+export AWS_PROFILE=west
+```
+
+Run `aws --endpoint-url http://localhost:5000/s3 s3 ls` to confirm you get the three buckets shown above. `product_manuals` becomes `product-manuals` because `_` isn't legal in bucket names, and bucket creation dates are always `1970-01-01`.
+
+Attach `./sample.pdf` to `west` orders 1 and 3 and `east` order 2 (you can also attach files through GraphQL in [Storing Files in Database Columns](/BifrostQL/guides/file-storage/)):
+
+```bash
+aws --endpoint-url http://localhost:5000/s3 s3api put-object \
+  --bucket orders --key invoice/1 --body ./sample.pdf --content-type application/pdf
+aws --endpoint-url http://localhost:5000/s3 s3api put-object \
+  --bucket orders --key invoice/3 --body ./sample.pdf --content-type application/pdf
+AWS_PROFILE=east aws --endpoint-url http://localhost:5000/s3 s3api put-object \
+  --bucket orders --key invoice/2 --body ./sample.pdf --content-type application/pdf
+```
+
+Each upload returns a quoted MD5 `ETag`. List `orders` at the root, where the `invoice` column shows up as a folder that `aws` marks `PRE`, then list recursively as `west` and `east`:
+
+```bash
+aws --endpoint-url http://localhost:5000/s3 s3 ls s3://orders/
+aws --endpoint-url http://localhost:5000/s3 s3 ls --recursive s3://orders/
+AWS_PROFILE=east aws --endpoint-url http://localhost:5000/s3 s3 ls --recursive s3://orders/
+```
+
+```text
+# s3 ls s3://orders/
+                           PRE invoice/
+
+# s3 ls --recursive s3://orders/  (west profile)
+2026-12-31 22:29:53        594 invoice/1
+2026-12-31 22:29:53        594 invoice/3
+
+# s3 ls --recursive s3://orders/  (east profile)
+2026-12-31 22:29:53        594 invoice/2
+```
+
+The size, timestamp, and hash will be those of your own PDF.
+
+Download order 1's invoice as `west`, hash it, and compare its MD5 and byte size with SQL:
+
+```bash
+aws --endpoint-url http://localhost:5000/s3 s3 cp s3://orders/invoice/1 ./invoice-1.pdf
+md5sum ./invoice-1.pdf   # or: md5 ./invoice-1.pdf on macOS
+wc -c ./invoice-1.pdf
+```
+
+```text
+download: s3://orders/invoice/1 to ./invoice-1.pdf
+```
+
+```sql
+SELECT JSON_VALUE(invoice, '$.ETag') AS etag, JSON_VALUE(invoice, '$.Size') AS size
+FROM orders WHERE id = 1;
+```
+
+Your hash matches `etag` and the byte length matches `size`. Requesting `east` order 2 as `west` returns `404`:
+
+```bash
+aws --endpoint-url http://localhost:5000/s3 s3 cp s3://orders/invoice/2 ./invoice-2.pdf
+```
+
+```text
+An error occurred (404) when calling the HeadObject operation: Key "invoice/2" does not exist
+```
+
+### If a step fails
+
+- An empty `401` means `UseBifrostS3()` ran after `UseBifrostQL()` on a host with sign-in; move `UseBifrostS3()` first.
+- A `403 SignatureDoesNotMatch` error means the key ID is unknown, disabled, or paired with the wrong secret.
+- A `400 AuthorizationHeaderMalformed` error means your AWS `region` differs from `S3Options.Region`, or `host` or `x-amz-date` wasn't signed.
+- A `NoSuchBucket` error on `orders` after `s3 ls` listed it means your principal lacks `LocalAuthClaims.Tenant`.
+- A `501 NotImplemented` error on upload means `EnableWrites` is `false`, or you ran plain `aws s3 cp` instead of `s3api put-object`.
+- A `400 InvalidArgument` error on upload means the content type is missing or outside `accept` (`application/pdf` for `invoice`).
+- A `404 NoSuchKey` error on upload means that row doesn't exist or belongs to the other region.
+- An invalid metadata rule doesn't stop startup, yet GraphQL requests return HTTP 200 with `The server's BifrostQL configuration is invalid; an operator must correct it. The server log names the problem.`; check the server log for the table, key, and reason.
+
+## Copy files with rclone
+
+With `provider = Other`, rclone defaults to `ListObjects` v1 and sends `CreateBucket` before uploading, and both return `501`. Add `list_version = 2`, `no_check_bucket = true`, and `force_path_style = true` (putting the bucket name in the URL path) to `rclone.conf`:
+
+```ini
+# rclone.conf - placeholder credentials for the west key; do not commit real ones.
+[bifrost]
+type              = s3
+provider          = Other
+access_key_id     = SHOPWESTKEY0001
+secret_access_key = west-demo-secret-change-me
+region            = us-east-1
+endpoint          = http://localhost:5000/s3
+force_path_style  = true
+list_version      = 2
+no_check_bucket   = true
+```
+
+List buckets and keys, download a file, copy a column locally, and check hashes (`lsf -R` prints files before the folder):
+
+```bash
+rclone lsd bifrost:
+rclone lsf bifrost:orders/
+rclone lsf -R bifrost:orders/
+rclone copyto bifrost:orders/invoice/1 ./invoice-1.pdf
+rclone copy bifrost:orders/invoice ./invoices
+rclone md5sum bifrost:orders/invoice
+```
+
+```text
+# rclone lsf bifrost:orders/
+invoice/
+
+# rclone lsf -R bifrost:orders/
+invoice/1
+invoice/3
+invoice/
+```
+
+Copying `east` order 2 with the `west` remote exits `0` without writing a file because rclone lists first and finds no visible key.
+
+Order 4 belongs to `west` and has no invoice yet. Because rclone guesses a content type from the file name and `invoice/4` has no extension, pass `--header-upload` to satisfy `invoice`'s `application/pdf` rule. The second command replaces `invoice/4` with a server-side copy of `invoice/1`, and the third clears `invoice/4` again:
+
+```bash
+rclone copyto ./new-invoice-4.pdf bifrost:orders/invoice/4 --header-upload "Content-Type: application/pdf"
+rclone copyto bifrost:orders/invoice/1 bifrost:orders/invoice/4
+rclone delete bifrost:orders/invoice/4
+```
+
+## Presigned links and the .NET SDK
+
+A presigned URL puts a time-limited SigV4 signature in the query string so callers download without keys:
+
+```bash
+aws --endpoint-url http://localhost:5000/s3 s3 presign s3://orders/invoice/1 --expires-in 900
+```
+
+```text
+http://localhost:5000/s3/orders/invoice/1?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=SHOPWESTKEY0001%2F20261231%2Fus-east-1%2Fs3%2Faws4_request&X-Amz-Date=20261231T223041Z&X-Amz-Expires=900&X-Amz-SignedHeaders=host&X-Amz-Signature=<signature>
+```
+
+```bash
+curl -D - -o ./invoice-1-presigned.pdf '<presigned-url>'
+```
+
+Fetching that URL with `curl` returns HTTP `200`, `application/pdf`, and the stored bytes. Presigned URLs allow `GET` and `HEAD` only: presigned writes fail with `403 AccessDenied`, and a `GET` URL won't work for `HEAD`. An altered path returns `SignatureDoesNotMatch`, and `west` presigning an `east` row returns `404 NoSuchKey`.
+
+In the AWS SDK for .NET, set `ForcePathStyle = true` and `AuthenticationRegion`, pass `west`'s key ID and secret, and set `UseChunkEncoding = false` on `PutObjectRequest` for single-part uploads:
+
+```csharp
+using Amazon.S3;
+using Amazon.S3.Model;
+
+// Use west's two values from your user secrets (never hard-code real credentials).
+var accessKeyId = "SHOPWESTKEY0001";
+var secretAccessKey = "west-demo-secret-change-me";
+
+var config = new AmazonS3Config
+{
+    ServiceURL = "http://localhost:5000/s3",
+    AuthenticationRegion = "us-east-1",
+    ForcePathStyle = true,
+};
+
+using var client = new AmazonS3Client(accessKeyId, secretAccessKey, config);
+
+var page = await client.ListObjectsV2Async(new ListObjectsV2Request
+{
+    BucketName = "orders",
+    Prefix = "invoice/",
+});
+
+var url = client.GetPreSignedURL(new GetPreSignedUrlRequest
+{
+    BucketName = "orders",
+    Key = "invoice/1",
+    Verb = HttpVerb.GET,
+    Expires = DateTime.UtcNow.AddMinutes(15),
+});
+
+// Requires EnableWrites = true
+await client.PutObjectAsync(new PutObjectRequest
+{
+    BucketName = "orders",
+    Key = "invoice/4",
+    FilePath = "./new-invoice-4.pdf",
+    ContentType = "application/pdf",
+    UseChunkEncoding = false,
+});
+```
+
+## Optional writes
+
+`PutObject`, `CopyObject`, and `DeleteObject` stay off until `s3.EnableWrites = true`. While off, a signed `PUT` or `DELETE` returns an authenticated `501 NotImplemented`, and a presigned `PUT` or `DELETE` returns `403 AccessDenied` in any case.
+
+Writes only update or clear an existing row's file column and never create or delete rows. `DeleteObject` sets the column `NULL` and removes the stored file while keeping the row, and repeating it returns `204`.
+
+Default `aws s3 cp` uploads send chunked `STREAMING-*` signing and return `501`. Use `aws s3api put-object`, or set `AWS_REQUEST_CHECKSUM_CALCULATION=when_required` with `aws s3 cp` over HTTP or HTTPS:
+
+```bash
+# Single-part upload with user metadata
+aws --endpoint-url http://localhost:5000/s3 s3api put-object \
+  --bucket orders --key invoice/4 --body ./new-invoice-4.pdf \
+  --content-type application/pdf --metadata source=accounting
+
+# Single-part upload via s3 cp (HTTP or HTTPS)
+AWS_REQUEST_CHECKSUM_CALCULATION=when_required \
+  aws --endpoint-url http://localhost:5000/s3 s3 cp ./new-invoice-4.pdf s3://orders/invoice/4
+
+# Server-side copy and delete
+aws --endpoint-url http://localhost:5000/s3 s3 cp s3://orders/invoice/1 s3://orders/invoice/4
+aws --endpoint-url http://localhost:5000/s3 s3 rm s3://orders/invoice/4
+```
+
+```text
+# s3api put-object
+{ "ETag": "\"0ae9487835b6bbed1839b1a1d3861f47\"" }
+
+# s3 cp (server-side copy)
+copy: s3://orders/invoice/1 to s3://orders/invoice/4
+
+# s3 rm
+delete: s3://orders/invoice/4
+```
+
+Uploads and copies enforce four rules:
+
+- Missing content types or types outside `accept` or the bucket's `mimetypes` return `400 InvalidArgument`, while files over `maxSize`, the bucket's `maxsize`, or `MaxBodyBytes` return `400 EntityTooLarge`.
+- Columns using `upload:hosted` or `upload:presigned` refuse S3 writes with `400 InvalidRequest`.
+- `PutObject` stores `x-amz-meta-*` headers up to `MaxMetadataBytes` and echoes them on `GetObject` and `HeadObject`.
+- `CopyObject` defaults to `COPY`, keeping the source's content type and metadata, or accepts `REPLACE`; self-copy requires `REPLACE` or returns `400 InvalidRequest`.
+
+## Buckets and object keys
+
+For a table with a `file` column, the bucket is the table's name in lower case, with `-` in place of `_`. A resulting name shorter than 3 or longer than 63 characters, shaped like an IP address, or using characters other than lowercase letters, digits, `.`, and `-` gets no bucket. A table whose lowercased name matches the bucket directly owns it; only when none matches does BifrostQL match a table with `_` in place of `-`. If two tables still map to one bucket (such as `Docs` and `docs`), that bucket answers `404 NoSuchBucket`.
+
+Object keys follow `{column}/{pk0}/{pk1}/...` in declared key order. `BigInt` keys render as decimal strings, and each component is percent-encoded outside `[A-Za-z0-9_-]`. For example, an `order_receipts` table keyed on `(order_id, line_no)` with file column `receipt`, and a `price_lists` table with string key `2026/04.pdf` and column `body`, map like this:
+
+```bash
+# Composite key on order_receipts: order_id = 1001, line_no = 5
+aws --endpoint-url http://localhost:5000/s3 s3 cp s3://order-receipts/receipt/1001/5 ./receipt.pdf
+
+# Percent-encoded string key on price_lists: "2026/04.pdf" -> "2026%2F04%2Epdf"
+aws --endpoint-url http://localhost:5000/s3 s3 cp s3://price-lists/body/2026%2F04%2Epdf ./price-list.pdf
+```
+
+## Downloads, ranges, and conditionals
+
+`HeadObject` and `GetObject` return `Accept-Ranges: bytes`, `Content-Length`, `Content-Type`, user metadata, and a quoted single-part MD5 `ETag` with no `-N` suffix. Every download carries `X-Content-Type-Options: nosniff` and `Content-Disposition`, using `inline` for PNG, JPEG, GIF, WebP, and PDF and `attachment` for every other type. A request's `response-content-disposition` parameter can name the file and ask for `attachment`, though it can't make other types inline; other `response-*` overrides have no effect.
+
+RFC 7232 conditionals run before ranges: matching `If-None-Match` returns `304`, and failed `If-Match` or `If-Unmodified-Since` returns `412`. One satisfiable `Range` (`bytes=0-7`) returns `206 Partial Content`, an unsatisfiable range returns `416 InvalidRange`, and multi-range or malformed headers return `200` with the full object.
+
+## Signing and continuation tokens
+
+The endpoint accepts SigV4 headers and presigned queries only. Leaving `host` or `x-amz-date` out of `SignedHeaders` returns `400 AuthorizationHeaderMalformed`. Leaving any other `x-amz-*` header out of `SignedHeaders` returns `403 AccessDenied` before signature verification, which stops replay attacks such as turning `PutObject` into `CopyObject`. `PutObject` requires `Content-Length` and either a concrete `x-amz-content-sha256` digest or `UNSIGNED-PAYLOAD`.
+
+`ListObjectsV2` continuation tokens are HMAC cursors bound to bucket, prefix, delimiter, page size, and caller identity. Tampered, expired, or mismatched tokens return `400 InvalidArgument`.
+
+## Security guarantees
+
+`IS3AccessKeyStore.FindAsync(accessKeyId, ct)` returns `S3AccessKey(AccessKeyId, SecretAccessKey, Principal, Enabled)` fail-closed, and rows are read and written through the same rules as in GraphQL:
+
+- Unknown access keys must return `null` so authentication never falls back to an ambient identity.
+- Both `null` and `Enabled == false` return `403 SignatureDoesNotMatch`, so callers can't distinguish disabled keys from unknown ones.
+- Each key's `Principal` needs a non-empty `authenticationType` and `ClaimTypes.NameIdentifier` and is projected through `IBifrostAuthContextFactory`.
+- Reads resolve the owning row before touching storage, and writes run through the mutation pipeline with no direct SQL or provider deletes.
+- Pipeline tenant filters isolate `orders`: cross-tenant reads, uploads, and copies return `404 NoSuchKey`, deletes return `204` without touching the row, and listings omit other tenants and soft-deleted rows.
+- `products` and `product_manuals` have no `tenant-filter` rule in this shop configuration, so both keys see every file in them.
+- Key encoding eliminates `/`, `.`, `..`, and empty segments against path traversal, and each write gets a new storage file name.
+- Missing, unreadable, cross-tenant, and malformed keys all return `404 NoSuchKey`.
+- Listings skip read-denied file columns, and tables with a read-denied key column or no readable file columns vanish from `ListBuckets` and return `404 NoSuchBucket`.
+
+## Listing key ordering and indexing
+
+S3 expects UTF-8 alphabetical key order, so `invoice/10` sorts before `invoice/9`. When every key column formats identically in SQL and .NET, BifrostQL pages in SQL under a binary collation (`COLLATE "C"` on PostgreSQL, `BINARY` on MySQL and SQLite, `Latin1_General_100_BIN2` on SQL Server), where each page starts after the last key of the page before; otherwise it sorts keys in .NET up to `MaxInMemoryListKeys`.
+
+Each SQL page seeks `max-keys + 1` rows, filters `NULL` file columns in SQL, and respects `max-query-rows`, the model's per-query row ceiling. Without an index on the key expression, the database computes it for every row on each seek. Delimiter rollups run at most 32 seeks per page, returning a shorter or empty truncated page with a continuation token when more are needed.
+
+### Which key types sort in SQL
+
+| Engine | Sorts in SQL | Sorts in .NET (`MaxInMemoryListKeys`) |
+|--------|--------------|---------------------------------------|
+| PostgreSQL | Integers, `numeric`, `real`, `double precision`, `boolean`, text, `char(n)`, `uuid`, `bytea`, dates and times, and text-read types (`money`, `inet`, enums). | `numeric` with scale above 28. |
+| SQL Server | Integers, `bit`, `decimal` or `numeric`, `money`, text, `uniqueidentifier`, binary, `rowversion`, and date or time types. | `float`, `real`, and `decimal` with scale above 28. |
+| MySQL | Integers, `bit`, `year`, `decimal`, `double`, text, `enum`, `set`, binary, and dates or times (`tinyint(1)` and `char(36)` key as `bool` and `Guid`). | `float`, and `decimal` with scale above 28. |
+| SQLite | Columns without `REAL` affinity, including integer, text, blob, and reals in `NUMERIC` or untyped columns. | Columns with `REAL` affinity (`REAL`, `FLOAT`, `DOUBLE`). |
+
+In-memory buckets read at most `MaxInMemoryListKeys + 1` rows, narrowed by `max-query-rows`, return `400 InvalidArgument` over the cap, and scan once per page. Rows with an empty key (`''` or an empty blob) have no object key.
+
+<details>
+<summary>Float rounding, SQLite affinity, and engine version floors</summary>
+
+SQL Server's `FORMAT` and `CONVERT`, SQLite's `printf`, and MySQL's `FLOAT` don't produce shortest round-trip float text, and decimal scales above 28 exceed CLR `decimal`, so those columns sort in .NET. On SQLite, a real in a non-`REAL` column sorts in SQL and can disagree with .NET at digit 17; the server fails a page on order disagreement, though a prefix reaching that digit can omit the row, so declare float keys as `REAL`. PostgreSQL 12 or later is required for `real` and `double precision` keys, and MySQL 8.0.14 or later is required for `DOUBLE` keys.
+
+</details>
+
+### Indexing the object key
+
+An index on the key expression lets SQL read each page in key order instead of scanning the table. These statements index `docs (k integer PRIMARY KEY, body ... NULL)` with file column `body`:
+
+```sql
+-- PostgreSQL
+CREATE INDEX docs_s3_key ON docs ((CAST(k AS text) COLLATE "C"));
+
+-- MySQL 8.0.13+ (functional index)
+CREATE INDEX docs_s3_key ON docs ((CAST(CAST(k AS CHAR) AS BINARY)));
+
+-- SQL Server: persisted computed column, indexed and covering the file column
+ALTER TABLE docs ADD s3_key AS (CONVERT(varchar(20), k) COLLATE Latin1_General_100_BIN2) PERSISTED;
+CREATE INDEX docs_s3_key ON docs (s3_key) INCLUDE (body);
+```
+
+Your index expression must match the cast and binary collation BifrostQL generates for the key column so the query planner uses it. SQL Server can't index text-key expressions and SQLite can't index key expressions because both contain subqueries.
+
+## Supported operations
+
+| Operation | HTTP | Behavior |
+|-----------|------|----------|
+| `ListBuckets` | `GET /s3/` | Lists legal buckets with readable keys and file columns. |
+| `ListObjectsV2` | `GET /s3/{bucket}?list-type=2` | Pages keys by prefix, delimiter, `max-keys`, `start-after`, and token. |
+| `GetObject` | `GET /s3/{bucket}/{key}` | Streams bytes with conditionals, one range, and `?partNumber=1`. |
+| `HeadObject` | `HEAD /s3/{bucket}/{key}` | Returns `GetObject` headers with no body, including `?partNumber=1`. |
+| `PutObject` | `PUT /s3/{bucket}/{key}` | Replaces an existing row's file when `EnableWrites` is `true`. |
+| `CopyObject` | `PUT` + `x-amz-copy-source` | Copies an object server-side when `EnableWrites` is `true`. |
+| `DeleteObject` | `DELETE /s3/{bucket}/{key}` | Clears the column and deletes the file when `EnableWrites` is `true`. |
+
+`GET` and `HEAD` with `?partNumber=1` return the object so AWS SDK transfer managers can open downloads. Any other part number, any part number on a write, and any query parameter selecting an unsupported operation (`?uploads`, `?uploadId`, `?tagging`, `?acl`, `?retention`, `?legal-hold`, `?versionId`, `?versioning`, `?lifecycle`, `?replication`, `?website`) returns an authenticated `501 NotImplemented` and changes nothing. Parameters that don't select an operation, such as `x-id`, presigned `x-amz-*`, and `response-*`, are ignored.
+
+Multipart uploads (`UploadPartCopy` included), bucket create or delete, presigned writes, SigV2, chunked `STREAMING-*` uploads, `ListObjects` v1, and `multipart/byteranges` are also omitted.
+
+## S3Options reference
+
+| Option | Default | Effect |
+|--------|---------|--------|
+| `Enabled` | `false` | The endpoint runs when `true`; `AddS3Endpoint` sets `true` before your callback. |
+| `EnableWrites` | `false` | `PutObject`, `CopyObject`, and `DeleteObject` run only when this is `true`. |
+| `Region` | `us-east-1` | Every SigV4 credential scope must match this AWS region. |
+| `PathPrefix` | `/s3` | The middleware serves S3 requests under this URL prefix. |
+| `Endpoint` | `null` | Multi-database hosts name the target GraphQL path here; leave `null` for one endpoint. |
+| `MaxClockSkew` | `15 min` | The verifier rejects timestamps farther than this from server time. |
+| `MaxPresignedExpiry` | `7 days` | The verifier rejects presigned URLs with a longer `X-Amz-Expires`. |
+| `MaxBodyBytes` | `64 MiB` | The endpoint limits uploads and copies to this size, replacing Kestrel's default when writes are on. |
+| `MaxHeaderBytes` | `16 KiB` | The endpoint rejects requests with larger total headers before reading the body. |
+| `MaxUrlLength` | `8 KiB` | The endpoint rejects raw URLs (path plus query) longer than this. |
+| `MaxMetadataBytes` | `2 KiB` | `PutObject` limits summed `x-amz-meta-*` headers to this size. |
+| `DefaultMaxKeys` | `1000` | `ListObjectsV2` uses this page size when `max-keys` is omitted. |
+| `MaxKeysLimit` | `1000` | `ListObjectsV2` clamps any larger `max-keys` to this ceiling. |
+| `MaxInMemoryListKeys` | `10000` | Buckets sorted in .NET stop at this row count (minimum 1, narrowed by `max-query-rows`). |
+| `ContinuationTokenTtl` | `15 min` | Continuation tokens expire after this duration. |
+| `ContinuationTokenSecret` | `null` | This private HMAC secret lets continuation tokens survive restarts and scale-out, and clients must never learn it. |
+
+## Error mapping
+
+Errors return S3 XML envelopes with `<Code>`, `<Message>`, and `<RequestId>`, except answers to `HEAD`, which have no body, and the empty `401` from the host's own sign-in gate:
+
+| HTTP | XML `<Code>` | When it happens |
+|------|--------------|-----------------|
+| `400` | `AuthorizationHeaderMalformed` | `Authorization`, `x-amz-date`, `x-amz-content-sha256`, or `Region` failed, or `host` or `x-amz-date` wasn't signed. |
+| `400` | `AuthorizationQueryParametersError` | Presigned parameters or `Region` failed, or `X-Amz-Expires` is `<= 0` or past `MaxPresignedExpiry`. |
+| `400` | `XAmzContentSHA256Mismatch` | A concrete `x-amz-content-sha256` digest didn't match the uploaded body's SHA-256. |
+| `400` | `InvalidArgument` | A URL, header, `max-keys`, token, `MaxInMemoryListKeys`, `x-amz-meta-*`, copy header, missing content type, or `accept`/bucket `mimetypes` check failed. |
+| `400` | `InvalidRequest` | A self-copy omitted `x-amz-metadata-directive: REPLACE`, or a write hit an `upload:hosted` or `upload:presigned` column. |
+| `400` | `EntityTooLarge` | The body or copy source exceeded `MaxBodyBytes`, the column's `maxSize`, or the bucket's `maxsize`. |
+| `400` | `IncompleteBody` | The `PutObject` byte count didn't match `Content-Length`. |
+| `403` | `AccessDenied` | `Authorization` is missing, a presigned verb isn't `GET` or `HEAD`, another `x-amz-*` header wasn't signed, a presigned URL expired (`Request has expired.`), or `IBifrostAuthContextFactory` rejected the principal. |
+| `403` | `SignatureDoesNotMatch` | The signature failed, or the key ID is unknown or disabled. |
+| `403` | `RequestTimeTooSkewed` | The request timestamp is outside `MaxClockSkew`. |
+| `404` | `NoSuchKey` / `NoSuchBucket` | The object is missing, unreadable, cross-tenant, or malformed, or the bucket is unknown, unreadable, or ambiguous. |
+| `409` | `OperationAborted` | The write hit a conflict (`CONFLICT` or `EXCLUSION_VIOLATION`). |
+| `411` | `MissingContentLength` | A `PutObject` request omitted `Content-Length`. |
+| `412` | `PreconditionFailed` | An `If-Match` or `If-Unmodified-Since` check failed. |
+| `416` | `InvalidRange` | The `Range` header isn't satisfiable (`Content-Range: bytes */{totalLength}`). |
+| `501` | `NotImplemented` | The operation or operation-selecting parameter isn't supported, writes are off, `list-type=2` is missing, or the upload uses `STREAMING-*`. |
+| `500` | `InternalError` | A server or database fault occurred; the client gets a generic XML error while the server logs details at Error. |
+
+`DeleteObject` returns `204` when it clears the pointer, the row has no file, or the key isn't visible. A visible row whose delete changes zero rows returns `404 NoSuchKey`; conflicts return `409` and faults return `500`.
+
+## Related
+
+- [Storing Files in Database Columns](/BifrostQL/guides/file-storage/): configure `file` and `storage` metadata and outbound storage providers.
+- [Protocol Adapters: One Secure Query Pipeline](/BifrostQL/concepts/protocol-adapters/): see how front doors share the query and identity pipeline.
+- [Authentication: Local Login, MFA, OIDC, and JWT](/BifrostQL/guides/authentication/): configure claim mapping and `IBifrostAuthContextFactory`.
+- [Postgres Wire Protocol (pgwire)](/BifrostQL/guides/pgwire/) and [Redis Wire Protocol (RESP)](/BifrostQL/guides/resp/): explore sibling protocol adapters.
+- [Host Options Reference](/BifrostQL/reference/host-options/): check server registration methods and `S3Options` defaults.
+- [Metadata Key Reference](/BifrostQL/reference/metadata-keys/): look up `file`, `storage`, `tenant-filter`, and `max-query-rows`.

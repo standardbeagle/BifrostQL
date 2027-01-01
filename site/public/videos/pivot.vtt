@@ -1,0 +1,83 @@
+WEBVTT
+
+00:00:00.113 --> 00:00:02.018
+Dana can spare one packer,
+
+00:00:02.018 --> 00:00:05.021
+so which region has the most open orders?
+
+00:00:05.021 --> 00:00:08.024
+Here's Orders: 240 rows, page after page.
+
+00:00:08.274 --> 00:00:09.509
+Good luck counting those.
+
+00:00:10.006 --> 00:00:13.041
+BifrostQL serves your SQL database as an API;
+
+00:00:13.041 --> 00:00:14.660
+this is its desktop app.
+
+00:00:14.660 --> 00:00:16.953
+Dana opens Pivot and picks Orders.
+
+00:00:17.689 --> 00:00:19.860
+Dana drags Region to Rows,
+
+00:00:19.860 --> 00:00:23.034
+Status to Columns, and I.D. to Values.
+
+00:00:23.548 --> 00:00:24.632
+Nobody wrote a query,
+
+00:00:24.932 --> 00:00:27.235
+and there's the count for every region and status.
+
+00:00:27.889 --> 00:00:30.711
+Down the open column, east has 22,
+
+00:00:30.711 --> 00:00:32.537
+north 15, south 7, and
+
+00:00:32.887 --> 00:00:36.421
+west 29, out of 73 open orders.
+
+00:00:36.917 --> 00:00:38.797
+To show the packer which orders,
+
+00:00:38.797 --> 00:00:41.148
+Dana clicks 29 in west's row under open.
+
+00:00:41.660 --> 00:00:44.884
+The Orders grid opens with exactly those 29 rows,
+
+00:00:44.884 --> 00:00:47.121
+already filtered to west and open.
+
+00:00:47.629 --> 00:00:49.782
+Back in Pivot, Dana saves "Orders
+
+00:00:49.782 --> 00:00:52.523
+by region and status", then exports a CSV.
+
+00:00:52.523 --> 00:00:55.003
+There's west's line right in the file,
+
+00:00:55.003 --> 00:00:57.026
+with the same counts and total.
+
+00:00:57.536 --> 00:00:58.539
+That settles it.
+
+00:00:58.839 --> 00:01:00.141
+The packer goes west,
+
+00:01:00.141 --> 00:01:02.559
+with a list of exactly those 29 orders.
+
+00:01:03.416 --> 00:01:05.424
+Next time, the saved pivot answers
+
+00:01:05.424 --> 00:01:07.136
+Dana's question in one click.
+

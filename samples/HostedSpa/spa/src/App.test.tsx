@@ -3,6 +3,8 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { PathProvider } from '@standardbeagle/virtual-router';
 import App from './App';
+import { HashPathProvider } from './common/hash-path-provider';
+import { answerSchemaQuery } from './test-support/server-schema';
 
 /** Identity contract mirror — see app-shell `AppIdentity`. */
 interface TestIdentity {
@@ -38,9 +40,15 @@ function createFetchMock(
   identity: TestIdentity | null,
   /** The session a successful `/auth/login` opens. */
   afterLogin?: TestIdentity,
+  /** Entities of the app-metadata overlay. */
+  entities: Record<string, unknown> = {},
 ) {
   return vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === 'string' ? input : input.toString();
+    const schema = answerSchemaQuery(init);
+    if (schema) {
+      return schema;
+    }
 
     if (url.includes('/auth/login')) {
       const body = JSON.parse(init?.body as string) as Record<string, unknown>;
@@ -90,7 +98,7 @@ function createFetchMock(
         ok: true,
         status: 200,
         statusText: 'OK',
-        json: () => Promise.resolve({ entities: {} }),
+        json: () => Promise.resolve({ entities }),
       } as Response);
     }
 
@@ -171,6 +179,42 @@ describe('App auth gating', () => {
       expect(screen.getByTestId(testId)).toBeInTheDocument(),
     );
     expect(screen.queryByText(/403/)).not.toBeInTheDocument();
+  });
+
+  it('reaches the member list from the navigation', async () => {
+    window.location.hash = '';
+    globalThis.fetch = createFetchMock(identityWith([]), undefined, {
+      'main.members': { label: 'Members', fields: {} },
+    });
+    render(
+      <HashPathProvider>
+        <App />
+      </HashPathProvider>,
+    );
+
+    await userEvent.click(
+      await screen.findByRole('link', { name: 'Members' }),
+    );
+
+    await waitFor(() =>
+      expect(screen.getByTestId('member-list')).toBeInTheDocument(),
+    );
+    expect(window.location.hash).toBe('#/members');
+  });
+
+  it('opens the screen the address names', async () => {
+    window.location.hash = '#/members';
+    globalThis.fetch = createFetchMock(identityWith([]));
+
+    render(
+      <HashPathProvider>
+        <App />
+      </HashPathProvider>,
+    );
+
+    await waitFor(() =>
+      expect(screen.getByTestId('member-list-missing')).toBeInTheDocument(),
+    );
   });
 
   it('leaves the login screen once the sign-in succeeds', async () => {

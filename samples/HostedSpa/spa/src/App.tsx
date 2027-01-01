@@ -3,8 +3,8 @@ import { Routes, Route, useNavigate } from '@standardbeagle/virtual-router';
 import {
   AppShellProvider,
   AppLayout,
-  AppNav,
   ProtectedRoute,
+  useAppMetadata,
   useSession,
 } from '@bifrostql/app-shell';
 import { BifrostContext } from '@bifrostql/react';
@@ -29,25 +29,20 @@ import { EmailSegments } from './segments/email-segments';
 import { Dashboard } from './dashboard/dashboard';
 
 /**
- * The dashboard summary screen, as a nav entry.
- *
- * Like the reports, the dashboard is not an overlay entity, so {@link AppNav}
- * cannot surface it on its own; it is appended to the entity-driven nav via
- * `AppNav`'s `children` render-prop. It leads the appended links because it is
- * the SPA's default landing route (see the `/` route below).
+ * The entity screens, as nav entries: the overlay key of each and its route. An
+ * entry shows when the overlay declares the entity, under the overlay's label.
  */
-const DASHBOARD_NAV_ITEM = { path: '/dashboard', label: 'Dashboard' };
+const ENTITY_NAV_ITEMS = [
+  { key: 'main.members', path: '/members' },
+  { key: 'main.membership_plans', path: '/plans' },
+  { key: 'main.member_memberships', path: '/memberships' },
+  { key: 'main.dues_payments', path: '/payments' },
+  { key: 'main.events', path: '/events' },
+];
 
-/**
- * The dues/membership reports, as nav entries.
- *
- * Reports are read-only filtered views over existing overlay entities, not
- * entities themselves, so {@link AppNav} — which is entity-driven — cannot
- * surface them on its own. They are appended to the entity-driven nav via
- * `AppNav`'s `children` render-prop. Routing asks for a signed-in session, as for
- * the rest of the SPA.
- */
-const REPORT_NAV_ITEMS = [
+/** The screens that are not entities: the dashboard and the reports. */
+const SCREEN_NAV_ITEMS = [
+  { path: '/dashboard', label: 'Dashboard' },
   { path: '/reports/unpaid-dues', label: 'Unpaid Dues' },
   { path: '/reports/upcoming-renewals', label: 'Upcoming Renewals' },
   { path: '/reports/expired-memberships', label: 'Expired Memberships' },
@@ -57,35 +52,27 @@ const REPORT_NAV_ITEMS = [
 ];
 
 /**
- * Navigation for the SPA: the entity-driven {@link AppNav} entries followed by
- * the dues/membership report links. Mirrors `AppNav`'s default `<nav>` markup
- * so the reports sit in the same list as the entity entries.
+ * Navigation for the SPA. App-shell's `AppNav` lists an entity only to a session
+ * holding a `<entity>.read` permission, which no login of this sample holds, and
+ * links it by entity key, which is no route here.
  */
 function MembershipNav() {
+  const { entities } = useAppMetadata();
+  const entityItems = ENTITY_NAV_ITEMS.flatMap(({ key, path }) => {
+    const entity = entities[key];
+    return entity ? [{ path, label: entity.label ?? key }] : [];
+  });
+
   return (
-    <AppNav>
-      {(items) => (
-        <nav aria-label="Application navigation">
-          <ul>
-            {items.map((item) => (
-              <li key={item.key}>
-                <a href={`#/${item.key}`}>{item.label}</a>
-              </li>
-            ))}
-            <li key={DASHBOARD_NAV_ITEM.path}>
-              <a href={`#${DASHBOARD_NAV_ITEM.path}`}>
-                {DASHBOARD_NAV_ITEM.label}
-              </a>
-            </li>
-            {REPORT_NAV_ITEMS.map((item) => (
-              <li key={item.path}>
-                <a href={`#${item.path}`}>{item.label}</a>
-              </li>
-            ))}
-          </ul>
-        </nav>
-      )}
-    </AppNav>
+    <nav aria-label="Application navigation">
+      <ul>
+        {[...entityItems, ...SCREEN_NAV_ITEMS].map((item) => (
+          <li key={item.path}>
+            <a href={`#${item.path}`}>{item.label}</a>
+          </li>
+        ))}
+      </ul>
+    </nav>
   );
 }
 
@@ -140,7 +127,7 @@ function AppHeader() {
  *
  * Composes the app-shell stack: {@link AppShellProvider} wires `BifrostProvider`
  * (same-origin `/graphql`) and `SessionProvider` (same-origin auth session);
- * {@link AppLayout} provides the chrome with a metadata-driven {@link AppNav}
+ * {@link AppLayout} provides the chrome with the {@link MembershipNav} links
  * and an {@link AppHeader} carrying the logout control; {@link ProtectedRoute}
  * asks for a signed-in session on every screen but sign-in, redirecting
  * unauthenticated visitors to the `/login` route, which renders {@link Login}.
@@ -206,8 +193,8 @@ function App() {
           {/*
             Households reuse the single-route-with-`new`-sentinel pattern from
             members: `HouseholdForm` reads `:id` and treats `new` as create
-            mode. The household nav entry comes from the overlay's
-            `navPlacement: main` via `AppNav`, so no nav wiring is needed here.
+            mode. There is no household list, so there is no nav
+            entry for them.
           */}
           <Route path="/households/:id">
             <ProtectedRoute onUnauthenticated={redirectToLogin}>
@@ -216,8 +203,7 @@ function App() {
           </Route>
           {/*
             Membership plans reuse the members pattern: a list route plus a
-            single `:id`-with-`new`-sentinel form route. The plan nav entry
-            comes from the overlay's `navPlacement: main` via `AppNav`.
+            single `:id`-with-`new`-sentinel form route. `MembershipNav` links it.
           */}
           <Route path="/plans">
             <ProtectedRoute onUnauthenticated={redirectToLogin}>
@@ -231,8 +217,7 @@ function App() {
           </Route>
           {/*
             Member-plan assignment: a single screen listing and creating
-            `member_memberships` links. Nav entry comes from the overlay's
-            `member_memberships` `navPlacement: main` via `AppNav`.
+            `member_memberships` links. `MembershipNav` links it.
           */}
           <Route path="/memberships">
             <ProtectedRoute onUnauthenticated={redirectToLogin}>
@@ -242,8 +227,7 @@ function App() {
           {/*
             Record-payment: a single screen listing recorded `dues_payments`
             and recording new ones against an open `dues_invoices`, advancing
-            the linked `member_memberships` status. Nav entry comes from the
-            overlay's `dues_payments` `navPlacement: main` via `AppNav`.
+            the linked `member_memberships` status. `MembershipNav` links it.
           */}
           <Route path="/payments">
             <ProtectedRoute onUnauthenticated={redirectToLogin}>
@@ -252,8 +236,7 @@ function App() {
           </Route>
           {/*
             Events reuse the members pattern: a list route plus a single
-            `:id`-with-`new`-sentinel form route. The events nav entry comes
-            from the overlay's `main.events` `navPlacement: main` via `AppNav`.
+            `:id`-with-`new`-sentinel form route. `MembershipNav` links it.
           */}
           <Route path="/events">
             <ProtectedRoute onUnauthenticated={redirectToLogin}>
@@ -288,8 +271,7 @@ function App() {
           {/*
             Dues/membership reports: read-only filtered `BifrostTable` views
             over the `dues_invoices` / `member_memberships` entities. They are
-            not overlay entities, so their nav entries are appended by
-            `MembershipNav` rather than coming from `AppNav` directly.
+            not overlay entities; `MembershipNav` lists them itself.
           */}
           <Route path="/reports/unpaid-dues">
             <ProtectedRoute onUnauthenticated={redirectToLogin}>
@@ -310,7 +292,7 @@ function App() {
             Event-attendance reports: read-only `BifrostTable` views over the
             `main.event_attendance` entity, grouped by event or by member via a
             server-side sort. Like the dues reports, they are not overlay
-            entities, so their nav entries are appended by `MembershipNav`.
+            entities; `MembershipNav` lists them itself.
           */}
           <Route path="/reports/attendance-by-event">
             <ProtectedRoute onUnauthenticated={redirectToLogin}>
@@ -327,8 +309,7 @@ function App() {
             audience definitions and renders the matching audience for a
             selected segment via a filtered `BifrostTable`. Definition-and-
             audience only — no sending infrastructure. Like the other reports
-            it is not an overlay entity, so its nav entry is appended by
-            `MembershipNav`.
+            it is not an overlay entity; `MembershipNav` lists it itself.
           */}
           <Route path="/reports/email-segments">
             <ProtectedRoute onUnauthenticated={redirectToLogin}>

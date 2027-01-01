@@ -281,11 +281,12 @@ diagnose the cause.
   `IBifrostAuthContextFactory` rejected the returned `ClaimsPrincipal`. Confirm
   the `ClaimsIdentity` sets an `authenticationType` (so `IsAuthenticated` is
   `true`) and includes a subject claim (`ClaimTypes.NameIdentifier` or `sub`).
-- **`ERR too many authentication attempts; try again later.`:** The pre-auth
-  rate limiter tripped. Defaults are `MaxAuthAttemptsPerAccount = 10` and
-  `MaxAuthAttemptsPerSource = 100` per `AuthRateLimitWindow` (default `1`
-  minute). Wait for the window to reset or raise the limits for pools that
-  reconnect frequently.
+- **`ERR too many authentication attempts; try again later.`:** A limit on
+  failed sign-ins was reached. Defaults per `AuthRateLimitWindow` (`1` minute)
+  are `MaxAuthAttemptsPerAccount = 10` from one address to one account,
+  `MaxAuthAttemptsPerSource = 100` from one address, and
+  `MaxAuthAttemptsPerAccountAcrossSources = 100` to one account. Correct the
+  password and wait for the window to end.
 - **`ERR max number of clients reached` (or immediate close on TLS):**
   Concurrent sessions reached `RespWireOptions.MaxConnections` (default `100`,
   reserved at accept before the TLS handshake). Lower client pool size or raise

@@ -72,6 +72,18 @@ apply each breaking or behaviour-change step on the way.
 
 ## Unreleased
 
+- **Breaking: the sign-in limits of the Redis and PostgreSQL doors count failures, as the LDAP door's do.** A sign-in
+  does not count. `MaxAuthAttemptsPerAccount` is per address and account, with a default of 10 at both doors. The new `MaxAuthAttemptsPerAccountAcrossSources` (100) limits one account over all addresses, and
+  an address that signed in to the account in the last 24 hours is not refused by it. Raise `MaxAuthAttemptsPerAccount` for
+  a connection pool that opens more than 10 connections at once before its first sign-in.
+- **Breaking: `RespWireOptions.PasswordHashIterations` (100000) and `PasswordHashAlgorithm` (`HMACSHA512`) declare the
+  password hashes of the Redis door's credential store.** The defaults are those of ASP.NET Core's `PasswordHasher` since
+  .NET 7. A login whose hash has other settings is refused with `WRONGPASS`, and the server log names it. A store with
+  hashes of its own settings, or from an earlier .NET, sets the two options.
+- **`PgWireOptions.DecoySaltSecret` keeps the SCRAM salt for an unknown login name the same across restarts and
+  instances.** Without it each instance makes a key at start, and a warning says so.
+- **A sign-in the credential store gives no answer for does not count toward the limits** of the LDAP, Redis and
+  PostgreSQL doors. `ILdapBindObserver` gets it as the new outcome `StoreUnavailable`.
 - **A server-rendered insert form checks a key the user types.** `BifrostFormValidator` skipped every primary key, so a blank key, or text in a number key, passed validation on a table whose key the database doesn't generate, although `BifrostFormBuilder` marks that field required. A posted key is now checked like any other field; a key that isn't posted is still left to the database.
 - **A table shows rows written elsewhere in the desktop app.** A record saved in a form, or changed by a statement in
   the SQL editor, was missing from the Data tab for up to five minutes. The table now reads its rows again. A page

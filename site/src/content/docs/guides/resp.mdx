@@ -84,9 +84,12 @@ The RESP port is a listener of its own. Your hosting URLs (`UseUrls`, `ASPNETCOR
 | `AuthenticationTimeout` | `30s` | Cumulative deadline from accept for a connection to authenticate, never reset by traffic. Does not apply after authentication or when `RequireAuthentication` is `false`. |
 | `IdleTimeout` | `10m` | Maximum time an authenticated connection may sit with no command before closing. `Timeout.InfiniteTimeSpan` disables it. |
 | `WriteTimeout` | `1m` | Maximum time a single reply write or flush may stall on a peer that is not reading. Must be positive and finite, or startup fails. Applies even when `IdleTimeout` is disabled. |
-| `MaxAuthAttemptsPerSource` | `100` | Authentication attempts admitted from one source per `AuthRateLimitWindow`. Peers with no known address share one bucket, so reconnecting never buys a fresh budget. |
-| `MaxAuthAttemptsPerAccount` | `10` | Authentication attempts admitted against one account name per `AuthRateLimitWindow`, across all sources. |
-| `AuthRateLimitWindow` | `1m` | Fixed window both authentication-attempt caps count over. Over either cap, the attempt returns `-ERR too many authentication attempts; try again later.` before any credential lookup. |
+| `PasswordHashIterations` | `100000` | PBKDF2 iteration count of every password hash in the credential store. A login whose hash has another is refused with `WRONGPASS`, and the log names it. |
+| `PasswordHashAlgorithm` | `HMACSHA512` | PBKDF2 algorithm of every password hash in the credential store. A login that differs is refused the same way. |
+| `MaxAuthAttemptsPerSource` | `100` | Failed authentication attempts admitted from one address per `AuthRateLimitWindow`, over all accounts. Peers with no known address share one count. |
+| `MaxAuthAttemptsPerAccount` | `10` | Failed authentication attempts admitted from one address to one account name per `AuthRateLimitWindow`. |
+| `MaxAuthAttemptsPerAccountAcrossSources` | `100` | Failed authentication attempts admitted to one account name per `AuthRateLimitWindow`, from all addresses together. An address that signed in to the account in the last 24 hours is not refused by it. |
+| `AuthRateLimitWindow` | `1m` | Fixed window the three authentication limits count over. A sign-in does not count, and neither does an attempt the credential store gave no answer for. Over a limit, the attempt returns `-ERR too many authentication attempts; try again later.` before any credential lookup. |
 | `ScanCursorSecret` | `null` | HMAC secret for `SCAN` cursors. Set it to keep cursors valid across restarts and instances; when `null`, a per-instance random key is generated and a startup warning notes that cursors will not survive a restart or resolve on another instance. |
 | `ScanCursorTtl` | `10m` | How long an issued `SCAN` cursor stays valid. An expired cursor returns `-ERR invalid cursor`, identical to a forged one. |
 
@@ -169,7 +172,10 @@ to a `RespLogin(PasswordHash, Principal)`:
   shared secret (API key, client secret, password), produced with the username as the
   user argument: `new PasswordHasher<string>().HashPassword(username, secret)`. The
   store never holds the plaintext secret; the `AUTH` password is verified against the
-  hash.
+  hash. Every hash must have the iteration count and algorithm that
+  `PasswordHashIterations` and `PasswordHashAlgorithm` declare. The defaults are those of
+  `PasswordHasher` since .NET 7. For hashes made by an earlier version, set `10000` and
+  `KeyDerivationPrf.HMACSHA256`.
 - **`Principal`** — the `ClaimsPrincipal` that login maps to. This is the *candidate*
   identity only: it is still projected through
   [`IBifrostAuthContextFactory`](/BifrostQL/guides/protocol-adapters/#identity-the-auth-context-factory),
@@ -185,8 +191,8 @@ projects to a non-empty Bifrost user context. The tenant and policy claims on th
 mapped principal scope every subsequent read and write. There is no anonymous access
 unless a deployment explicitly sets `RequireAuthentication = false`.
 
-The connection handler runs password verification against a precomputed dummy hash
-for an unknown username, so an unknown user and a wrong password perform the same
+The connection handler verifies an unknown username against a hash with the declared
+iteration count and algorithm, so an unknown user and a wrong password perform the same
 hash work. Production stores backed by a database should keep `FindAsync` lookup
 cost uniform for missing and present usernames so lookup latency does not reveal
 whether an account exists.
@@ -476,7 +482,7 @@ same way.
 | `-NOAUTH Authentication required.` | An identity-bearing command ran before `AUTH` succeeded (`HELLO` without inline `AUTH` returns the `NOAUTH HELLO …` variant). |
 | `-WRONGPASS invalid username-password pair or user is disabled.` | Unknown username, wrong password, or candidate principal failed `IBifrostAuthContextFactory` projection. |
 | `-ERR a credentialed AUTH requires a confidential transport (configure ServerCertificate on the listener, or set AllowCleartextAuth for development)` | `AUTH` or `HELLO … AUTH` sent over cleartext while `AllowCleartextAuth` is `false`. |
-| `-ERR too many authentication attempts; try again later.` | Per-source (`MaxAuthAttemptsPerSource`) or per-account (`MaxAuthAttemptsPerAccount`) limit reached within `AuthRateLimitWindow`. |
+| `-ERR too many authentication attempts; try again later.` | `MaxAuthAttemptsPerSource`, `MaxAuthAttemptsPerAccount` or `MaxAuthAttemptsPerAccountAcrossSources` reached within `AuthRateLimitWindow`. |
 | `-ERR Protocol error: unauthenticated command frame refused.` | Pre-auth frame exceeded `MaxPreAuthFrameLength`, exceeded 7 bulk strings, or used inline/nested framing. Connection closes. |
 | `-ERR max number of clients reached` | `MaxConnections` reached on a cleartext listener, followed by close. On a TLS listener, excess connections are aborted before the handshake. |
 | `-ERR unknown table '<name>'` | Table does not exist, or on a read command the caller is denied read access to it. |

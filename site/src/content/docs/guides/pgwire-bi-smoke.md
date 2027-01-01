@@ -242,11 +242,13 @@ Confirm for each tool (`psql`, Grafana, and Metabase):
   `ServerCertificate` is set (the listener throws at startup without it). A
   self-signed certificate works with `sslmode=require` (not `verify-full`).
 - **`28P01` (`password authentication failed.`):** Either the username or secret
-  does not match `IPgCredentialStore`, or the authentication rate limit tripped.
-  `MaxAuthAttemptsPerSource` and `MaxAuthAttemptsPerAccount` each default to
-  `100` attempts per `AuthRateLimitWindow` (default `1` minute) and answer with
-  the same `28P01` error as a wrong password. Wait for the window to reset or
-  raise the limits for pools that reconnect frequently.
+  does not match `IPgCredentialStore`, or a limit on failed sign-ins was reached,
+  which answers with the same error. Defaults per `AuthRateLimitWindow` (`1`
+  minute) are `MaxAuthAttemptsPerAccount = 10` from one address to one login,
+  `MaxAuthAttemptsPerSource = 100` from one address, and
+  `MaxAuthAttemptsPerAccountAcrossSources = 100` to one login. Wait for the
+  window to end. Raise `MaxAuthAttemptsPerAccount` for a pool that opens more
+  than 10 connections at once before its first sign-in.
 - **`28000` (`authenticated login does not map to an authorized identity.`):**
   `IBifrostAuthContextFactory` rejected the principal from
   `IPgCredentialStore`. Confirm the `ClaimsIdentity` sets an

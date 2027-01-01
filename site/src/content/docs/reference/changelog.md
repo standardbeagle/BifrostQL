@@ -25,6 +25,18 @@ their fixes are in the full changelog.
 
 ### Changed
 
+- **Breaking: the sign-in limits of the Redis and PostgreSQL doors count failures, as the LDAP door's do.** A sign-in
+  does not count. `MaxAuthAttemptsPerAccount` is per address and account, with a default of 10 at both doors. The new `MaxAuthAttemptsPerAccountAcrossSources` (100) limits one account over all addresses, and
+  an address that signed in to the account in the last 24 hours is not refused by it. Raise `MaxAuthAttemptsPerAccount` for
+  a connection pool that opens more than 10 connections at once before its first sign-in.
+- **Breaking: `RespWireOptions.PasswordHashIterations` (100000) and `PasswordHashAlgorithm` (`HMACSHA512`) declare the
+  password hashes of the Redis door's credential store.** The defaults are those of ASP.NET Core's `PasswordHasher` since
+  .NET 7. A login whose hash has other settings is refused with `WRONGPASS`, and the server log names it. A store with
+  hashes of its own settings, or from an earlier .NET, sets the two options.
+- **`PgWireOptions.DecoySaltSecret` keeps the SCRAM salt for an unknown login name the same across restarts and
+  instances.** Without it each instance makes a key at start, and a warning says so.
+- **A sign-in the credential store gives no answer for does not count toward the limits** of the LDAP, Redis and
+  PostgreSQL doors. `ILdapBindObserver` gets it as the new outcome `StoreUnavailable`.
 - **Breaking: the table `AddBifrostLocalAuth` signs users in from is served only when a rule names it.** No endpoint
   and no profile serves a table named as `LocalAuthOptions.UserTable` until the endpoint's base metadata names it without
   a wildcard and sets it visible: `dbo.app_users { visibility: visible; policy-actions: read }`, with the actions your

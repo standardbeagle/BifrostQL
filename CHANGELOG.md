@@ -94,6 +94,12 @@ apply each breaking or behaviour-change step on the way.
   Each reflection request is answered from the schema as loaded at that moment. A caller who may not see a table's
   whole key is shown `List`, `Stream` and `Insert` for it, not the methods that address a row by key. Export the
   descriptor set again for clients generated from one.
+- **RESP, gRPC and the MCP write tools find the table of a write by one rule.** The name stands for a table the caller
+  may read or, when there is none, one its policy lets it write with that operation. With neither, the answer is the
+  one for an unknown table, whatever else the request holds. `policy-actions: update` without `read` is enough to
+  update. A front door of your own can use `SchemaReadVisibility.AddressableTables`.
+- **A read-only caller's write is refused as a permission error on RESP, gRPC and MCP**: `-NOPERM`,
+  `PERMISSION_DENIED` and `access_denied`.
 - **A trail entry shows each recorded column as the row itself does.** Blind-index and `visibility: hidden` columns
   are in neither image nor in `changed_columns`, for older entries too; blind-index columns are no longer recorded.
   `changed_columns` leaves out a column the caller may not read, and the policy applies to the key in `entity_id` and
@@ -145,6 +151,52 @@ apply each breaking or behaviour-change step on the way.
 
 ### Fixed
 
+- **What an approved change sets off follows the usual rules.** A workflow started by an approved change now runs its
+  writes like any other write: `encrypt` columns are encrypted, their `blind-index` is filled in and their validation
+  rules are checked. The `audit_log` row of a state transition is written the same way, and when `audit_log` itself
+  needs approval, the row is queued; before, it was refused. A value that such a write stored in an `encrypt` column
+  before this version is stored as it was sent: write it again to have it encrypted.
+
+- **`bifrostql_engine_active_connections` moves.** Nothing updated it. It now counts the admitted connections of
+  pgwire, RESP, LDAP (with LDAPS), gRPC and the binary WebSocket, by `adapter` label; `ldap` and `binary` are new
+  values. A door with nobody connected reads 0. Plain HTTP requests are not counted.
+- **`bifrostql_prometheus_last_success_timestamp_seconds` is the time the served series was collected.** It was the
+  time of the scrape, so a cached series looked newer than its data. A stale series now reports it too.
+- **OData `$metadata` declares `Precision` and `Scale` on decimal properties.** With no `Scale`, CSDL reads
+  `Edm.Decimal` as scale 0 although values carry decimals. The column's declared values are written, and
+  `Scale="variable"` where the column declares none and on SQLite, which does not keep to a declared scale.
+- **OData `$metadata` declares `Precision="7"` on date-time properties.** CSDL reads a missing one as whole seconds.
+- **OData responses carry `OData-Version: 4.0`,** on every response, errors included, as OData 4.0 requires.
+- **Each table's feed has its own Atom `<id>` and `rel="self"`.** Every feed used the configured `Link` for both.
+  `rel="self"` is now the feed's URL, built from `Link`'s scheme and host (never the request's `Host`), the
+  mounted path, the table and any `since`/`limit`; a `?token=` value is never included. `Link` is kept as
+  `rel="alternate"`. The feed `<id>` changes once; entry ids do not, so readers do not see old entries again.
+- **A syndication feed's `ETag` changes when the served feed changes.** An edited title, body or link used to keep
+  the old `ETag`, so a reader that revalidated got `304` and never saw the edit. The `ETag` is now computed from the
+  feed document itself. Only `If-None-Match` answers `304`: `If-Modified-Since` alone gets the whole feed, because
+  `Last-Modified` is the newest item timestamp, which an edit need not move. Readers refetch once after the upgrade.
+  Responses to a bearer token say `Cache-Control: private, no-cache`, so a cache asks again before it reuses one.
+- **gRPC write requests keep their field numbers when a column is added or dropped.** With a checked-in manifest, the
+  fields of `Insert<Table>Request` and `Update<Table>Request` follow the numbers of `<Table>Row`, and a dropped column's
+  number stays unused. A table that never lost a column keeps the numbers it had. A table whose manifest already
+  lists reserved numbers gets new ones once: generate the clients that write to it again. Changing a primary key
+  still renumbers the key fields.
+- **A host that calls `UseBifrostQL()` answers a refused gRPC call in gRPC.** A call with no credential, or with one the host
+  does not accept, got an HTTP 401, a 403, or a redirect to the browser login from `UseBifrostQL()`'s login gate. It now
+  gets the gRPC status `UNAUTHENTICATED` with `The request could not be authenticated.`, as on a host without
+  `UseBifrostQL()`. The gate still refuses the same calls, and every other route keeps its answer.
+
+- **The gRPC front door no longer logs at startup that authentication and writes are unavailable.** Both work. The two
+  `ldap-member` errors for a composite-key relationship no longer say "in this slice".
+
+- **The gRPC front door's descriptors carry proto3 JSON names.** A client that works from reflection or from the exported
+  descriptor set, `grpcurl` for example, now prints and accepts `nextPageToken`, `affectedRows` and `customerId`; it
+  printed `next_page_token`, `affected_rows` and `customer_id`. The original field names are still accepted in requests.
+  Two columns whose JSON names would be the same (`customer_id` and `customerId`) keep their own names. Field numbers,
+  the field-number manifest and the binary messages do not change. A client generated from the exported descriptor set
+  keeps its classes and members; only the descriptor embedded in it (and Java's doc comments) carries the JSON names. A
+  script that reads `grpcurl`'s output by the old names needs the new ones.
+
 - **A SQLite table whose column names differ only in characters GraphQL does not allow loads.** `first-name` and
   `first_name` become `first_name` and `first_name_1`, as on the other engines.
 - **Workflows reach tables by schema and run from your own routes on a host with several endpoints.** A step's
@@ -166,6 +218,20 @@ apply each breaking or behaviour-change step on the way.
   durations. A batch or a nested save is one request, not one per row. A write that matched no row, or was queued for
   approval, is a success. A replayed operation id is not counted. The public class `EngineMetricsMutationObserver`
   is removed; `AddBifrostPrometheus` is all a host needs.
+- **An LDAP session over TLS ends cleanly.** When a client dropped a StartTLS connection, or the sign-in time ran out on
+  one, the server logged an unhandled `TaskCanceledException`. An LDAPS client that stopped reading kept its connection
+  slot after `WriteTimeout` had ended the session. LDAPS now also sends the TLS close message (close_notify).
+
+- **A stored time without a zone is published as UTC, whatever zone the host runs in.** On a host outside UTC, LDAP
+  published a `datetime2` of 09:00 in Chicago as `20260301150000Z`, though a filter on `20260301090000Z` found it. Four
+  places read such a value as the host's local time and now read it as UTC, as every filter does:
+  - LDAP attributes. A `datetimeoffset`, a `date` and a time the driver returns as text (PostgreSQL, SQLite) are now
+    published as `yyyyMMddHHmmssZ` too, and a filter matches the time that was published.
+  - A feed's title, link and body text, and the item id of a table whose primary key holds a time. On a host outside
+    UTC those ids change once, so a reader shows the items of such a table again.
+  - `LastModified` in S3 listings and copy results, and the S3 date conditions.
+  - A PostgreSQL-wire `date` or `timestamp` parameter sent as text with a zone: the zone is ignored, as PostgreSQL does.
+
 - **Aggregates over a composite foreign key count only the row's own relations.** A declarative MCP include's
   `aggregate` joined on the first key column alone, so it summed and counted other rows' records. GraphQL `_agg`,
   which refused a composite key, now answers, joining on every column, and both now answer on a table whose primary

@@ -61,6 +61,12 @@ public interface ITypeMapper
         => $"FilterType{GetGraphQlType(dataType)}Input";
 
     /// <summary>
+    /// True when the database rounds a decimal to the scale its column declares, so that a stored
+    /// value never has more decimals than that.
+    /// </summary>
+    bool RoundsToDeclaredScale => true;
+
+    /// <summary>
     /// Returns true if the database type is recognized by this mapper.
     /// Unrecognized types fall back to String.
     /// </summary>

@@ -147,6 +147,9 @@ public sealed class SqlServerDialect : SqlDialectBase
     public override string SkipLockedTableHint => " WITH (UPDLOCK, READPAST, ROWLOCK)";
 
     /// <inheritdoc />
+    public override string CommittedRowsTableHint => " WITH (READCOMMITTEDLOCK, READPAST)";
+
+    /// <inheritdoc />
     public override string UtcNowSql => "SYSUTCDATETIME()";
 
     /// <inheritdoc />

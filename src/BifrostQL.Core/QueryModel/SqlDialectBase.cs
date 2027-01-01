@@ -343,6 +343,9 @@ public abstract class SqlDialectBase : ISqlDialect
     public virtual string SkipLockedClause => "";
 
     /// <inheritdoc />
+    public virtual string CommittedRowsTableHint => "";
+
+    /// <inheritdoc />
     public virtual string UtcNowSql => "CURRENT_TIMESTAMP";
 
     /// <inheritdoc />

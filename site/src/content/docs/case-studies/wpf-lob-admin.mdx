@@ -5,69 +5,146 @@ description: "Add a browser admin portal beside a legacy WPF SQL Server app usin
 
 import DemoVideo from '../../../components/DemoVideo.astro';
 
+When a ten-year-old desktop app talks directly to SQL Server, giving warehouse, accounting, and operations staff browser access usually means maintaining a second CRUD codebase. BifrostQL sits beside that database, enforces visibility, read-only, and audit rules in configuration, and pairs with `@standardbeagle/edit-db` for the browser UI. If your team already signs in through Microsoft 365 or another OpenID Connect (OIDC) provider, configure JWT tokens in [Authentication](/BifrostQL/guides/authentication/), or see [Two admin sections](/BifrostQL/case-studies/two-tier-admin/) if database administrators also need raw SQL.
+
 :::note[Simulated case study]
-Meridian Supply Co. is fictional, but the server wiring, metadata rules, SQL, and React component in this walkthrough are real and runnable. Meridian needs a browser admin for the SQL Server database its WPF client already uses.
+Meridian Supply Co. is fictional. The ASP.NET Core host, metadata rules, SQL migrations, narrow SQL login, and terminal sign-in and GraphQL calls below were run against SQL Server from the repository source. The React login screen, `npm` install, Vite build, and browser editor behavior are described from the package code rather than run in a browser.
 :::
-
-The recording below is the same move on a smaller scale: a sample WinForms inventory app whose reorder-point rule is an `if` in a button handler. A BifrostQL host on the same SQL Server database turns that rule into one metadata line (`write-requires: purchasing`), so the host refuses a warehouse caller's write by policy and accepts the identical write from Purchasing, with SQL read after each.
-
-<DemoVideo
-  scene="build-from-legacy-db"
-  title="From a desktop app's hard-coded rule to one line on the server"
-  description="A WinForms app refuses a change; the same SQL Server database through a BifrostQL host, the rule as metadata, and the write refused for one role and accepted for another."
-/>
 
 ## The situation
 
-Meridian Supply Co. is a regional industrial distributor. Their order-management system is a **WPF desktop app**, roughly ten years old, talking directly to a SQL Server database called `MeridianOps`. It works, and nobody wants to rewrite it.
+Meridian Supply Co. runs a ten-year-old WPF order-management app directly against a SQL Server database called `MeridianOps`. Nobody wants to rewrite the desktop client, yet staff away from their desks still need browser access:
 
-The problem is everyone who *isn't* on the desktop app:
+- The warehouse lead needs to fix inventory counts from a tablet on the floor.
+- Accounting needs to update billing addresses without filing a ticket to the two WPF developers.
+- The operations manager needs to check orders from home.
 
-- The warehouse lead wants to correct inventory counts from a tablet on the floor.
-- Accounting wants to fix billing addresses without filing a ticket to the two developers who still know the WPF codebase.
-- The operations manager wants to look up orders from home.
-
-The database (simplified):
+Here is the simplified `MeridianOps` schema (you add the starred `updated_by` columns and the `dbo.app_users` login table in step 2):
 
 ```text
 dbo.customers      (customer_id PK, name, billing_address, credit_limit, created_on, updated_on, updated_by*)
 dbo.orders         (order_id PK, customer_id FK, status, order_date, total, created_on, updated_on, updated_by*)
 dbo.order_lines    (order_line_id PK, order_id FK, product_id FK, qty, unit_price)
 dbo.products       (product_id PK, sku, name, list_price, qty_on_hand, updated_by*)
-dbo.sync_state     (internal replication bookkeeping — must never appear in any UI)
-dbo.price_history  (append-only, written by a nightly job — read-only for humans)
+dbo.sync_state     (internal replication bookkeeping, hidden from every UI)
+dbo.price_history  (append-only table written by a nightly job, read-only for humans)
 ```
 
-*Nullable `updated_by` columns are added in step 3 for web actor attribution; existing WPF queries do not read or write them.
+Four constraints shape the build:
 
-**Constraints:**
+1. The WPF app keeps running unchanged, with no breaking changes to existing columns or stored procedures.
+2. The web admin hides `sync_state` and the web login table (`app_users`) you add below, and it blocks all writes to `price_history`.
+3. Web edits stamp the audit columns each table actually has: `customers` and `orders` have `created_on`, `updated_on`, and `updated_by`; `products` has `updated_by`; `order_lines` has none. A deleted row leaves no record in these columns.
+4. Two developers maintain everything, so the admin site has to stay small.
 
-1. The WPF app keeps working, unchanged. No breaking changes to existing columns or stored procedures.
-2. The web admin must not expose `sync_state` or `app_users`, and must not let anyone write to `price_history`.
-3. Every edit made through the web must record who made it and when — the desktop app already maintains `created_on`/`updated_on`, and the web side has to keep that contract.
-4. There are two developers. The admin site cannot become a third codebase to maintain.
+## What Meridian ends up with
 
-## The plan
+Meridian adds one ASP.NET Core host beside the desktop app instead of per-table controllers or DTO mappers. [Schema generation](/BifrostQL/concepts/schema-generation/) reads `MeridianOps` as-is, [metadata rules](/BifrostQL/reference/configuration/) enforce visibility, read-only access, query limits, and audit columns, [local-user auth](/BifrostQL/guides/authentication/) signs staff in against `dbo.app_users`, and the [embeddable editor](/BifrostQL/guides/embedded-editor/) serves the admin UI from the same host inside your React login shell. Every database change is additive, though a desktop `INSERT` without a column list breaks when a column is added.
 
-| Constraint | BifrostQL feature |
-|------------|-------------------|
-| No changes to the WPF client | [Schema generation](/BifrostQL/concepts/schema-generation/) reads the existing database as-is |
-| Hide `sync_state` and `app_users`, protect `price_history` | [Metadata rules](/BifrostQL/reference/configuration/): `visibility: hidden`, `policy-actions: read` |
-| Audit columns maintained | `populate: created-on` / `updated-on` / `updated-by` rules |
-| Minimal new code | The [embeddable editor](/BifrostQL/guides/embedded-editor/) generates the UI from the schema |
-| Who-did-what | [Local-user auth](/BifrostQL/guides/authentication/) against `dbo.app_users` and Bifrost's auth-state tables |
+## 1. Sanity-check the schema with the CLI (optional)
 
-All database additions are additive and invisible to the WPF app:
+Before you create a project, you can check that BifrostQL detects your foreign keys (`orders` to `customers`, `order_lines` to `orders` and `products`). `bifrost serve` binds loopback (`127.0.0.1`) with no sign-in and no metadata rules, so `sync_state` (and `app_users` if it already exists) are visible during this check; run it against a copy of your database with a read-only SQL login. Install `BifrostQL.Tool` and point `bifrost serve` at that copy, swapping in your server, read-only login, and password:
 
-- `dbo.app_users` for web logins (created by your migration and hidden from GraphQL explicitly).
-- Nullable `updated_by` columns on editable tables that require actor attribution (`dbo.customers`, `dbo.orders`, `dbo.products`).
-- Six Bifrost-owned local-auth state tables (`_bifrost_auth_sessions`, `_bifrost_auth_lockouts`, `_bifrost_auth_password_history`, `_bifrost_auth_audit`, `_bifrost_auth_mfa`, `_bifrost_auth_mfa_challenges`), provisioned automatically at startup by `AddBifrostLocalAuth` if absent and always hidden from GraphQL.
+```bash
+dotnet tool install --global BifrostQL.Tool
+bifrost serve --connection-string "Server=ops-sql;Database=MeridianOps;User Id=meridian_readonly;Password=xxx"
+```
 
-## Walkthrough
+Open GraphiQL (the browser query page) at `http://localhost:5000/graphiql` and run a relationship query:
 
-### 1. Stand up the API next to the database
+```graphql
+{
+  orders(limit: 5) {
+    data {
+      order_id
+      customers {
+        name
+      }
+    }
+  }
+}
+```
 
-Create a new ASP.NET Core project:
+Seeing each order come back with its customer's `name` confirms only the foreign-key link from `orders` to `customers`. Stop `bifrost serve` with `Ctrl+C` before starting your own host.
+
+## 2. Add the login table, audit columns, and SQL login
+
+Create `dbo.app_users` in `MeridianOps`. These column names match `AddBifrostLocalAuth`'s defaults, so you won't need custom column mappings in C#:
+
+```sql
+CREATE TABLE dbo.app_users (
+    id            INT IDENTITY PRIMARY KEY,
+    email         NVARCHAR(256) NOT NULL UNIQUE,
+    password_hash NVARCHAR(500) NOT NULL,
+    display_name  NVARCHAR(200) NOT NULL,
+    tenant_id     NVARCHAR(50)  NULL,
+    roles         NVARCHAR(400) NOT NULL DEFAULT ''
+);
+```
+
+Add nullable `updated_by` columns to the three editable tables that track who edited a row. Check your WPF codebase first to make sure no desktop `INSERT` omits its column list, because adding a column breaks columnless inserts. Wildcard rules like `dbo.*.updated_by` attach only to tables that physically have that column.
+
+```sql
+ALTER TABLE dbo.customers ADD updated_by NVARCHAR(128) NULL;
+ALTER TABLE dbo.orders    ADD updated_by NVARCHAR(128) NULL;
+ALTER TABLE dbo.products  ADD updated_by NVARCHAR(128) NULL;
+
+SELECT TABLE_NAME, COLUMN_NAME
+FROM INFORMATION_SCHEMA.COLUMNS
+WHERE TABLE_SCHEMA = 'dbo' AND COLUMN_NAME = 'updated_by';
+```
+
+Local auth exposes no HTTP endpoint to create users, so seed the first account in SQL. Create a throwaway console project and add `Microsoft.Extensions.Identity.Core` (the package that holds `PasswordHasher<T>`):
+
+```bash
+dotnet new console
+dotnet add package Microsoft.Extensions.Identity.Core
+```
+
+Run `PasswordHasher<string>` with the login email as the user argument to print a PBKDF2 password hash:
+
+```csharp
+using Microsoft.AspNetCore.Identity;
+
+var hash = new PasswordHasher<string>()
+    .HashPassword("accounting@meridian.example", "ChangeMe!2026");
+Console.WriteLine(hash);
+```
+
+Insert the printed hash into `dbo.app_users`:
+
+```sql
+INSERT INTO dbo.app_users (email, password_hash, display_name)
+VALUES ('accounting@meridian.example', '<paste-printed-hash>', 'Accounting');
+```
+
+BifrostQL verifies PBKDF2 hashes and rehashes outdated iteration counts (such as 10,000-iteration hashes) in place on the user's first successful login.
+
+Give the web host its own SQL login (`meridian_web`) with narrow permissions. `AddBifrostLocalAuth` creates six auth-state tables on first startup (`_bifrost_auth_sessions`, `_bifrost_auth_lockouts`, `_bifrost_auth_password_history`, `_bifrost_auth_audit`, `_bifrost_auth_mfa`, and `_bifrost_auth_mfa_challenges`) and always hides them from GraphQL. Run Part 1 below before you start the host:
+
+```sql
+CREATE LOGIN meridian_web WITH PASSWORD = 'ReplaceWithAStrongPassword!';
+USE MeridianOps;
+CREATE USER meridian_web FOR LOGIN meridian_web;
+
+GRANT SELECT, INSERT, UPDATE, DELETE ON dbo.customers     TO meridian_web;
+GRANT SELECT, INSERT, UPDATE, DELETE ON dbo.orders        TO meridian_web;
+GRANT SELECT, INSERT, UPDATE, DELETE ON dbo.order_lines   TO meridian_web;
+GRANT SELECT, INSERT, UPDATE, DELETE ON dbo.products      TO meridian_web;
+GRANT SELECT, UPDATE                 ON dbo.app_users     TO meridian_web;
+GRANT SELECT                         ON dbo.price_history TO meridian_web;
+DENY  INSERT, UPDATE, DELETE         ON dbo.price_history TO meridian_web;
+
+-- Temporary provisioning grants so first startup can create the six auth tables
+GRANT CREATE TABLE TO meridian_web;
+GRANT ALTER ON SCHEMA::dbo TO meridian_web;
+```
+
+If you'd rather never give `meridian_web` `CREATE TABLE` or `ALTER ON SCHEMA::dbo`, a DBA can let the first start run as the schema owner and then grant the six tables to `meridian_web`. `DENY INSERT, UPDATE, DELETE` on `dbo.price_history` ensures SQL Server refuses writes even outside GraphQL (`The UPDATE permission was denied on the object 'price_history'`).
+
+## 3. Stand up the host and metadata rules
+
+Create an ASP.NET Core project and add the server package plus the SQL Server dialect package (the package for one database engine):
 
 ```bash
 dotnet new web -n MeridianAdmin
@@ -75,6 +152,8 @@ cd MeridianAdmin
 dotnet add package BifrostQL.Server
 dotnet add package BifrostQL.SqlServer
 ```
+
+Replace the contents of `Program.cs` with the listing below. Dialect packages don't register themselves, so `DbConnFactoryResolver.Register` has to run before `AddBifrostLocalAuth` and `AddBifrostQL`. Local auth requires a time-based one-time password (TOTP) second factor by default (`RequireMfa` is `true`) and seals those secrets with field encryption, so the host registers a 32-byte base64 root key and a durable key store (on Windows, replace `/var/lib/bifrost/keys` with a writable path such as `C:\ProgramData\MeridianAdmin\keys`).
 
 ```csharp
 // Program.cs
@@ -84,13 +163,10 @@ using BifrostQL.Server;
 using BifrostQL.Server.Auth;
 using BifrostQL.SqlServer;
 
-// Dialect packages do not register themselves; register SQL Server before AddBifrostLocalAuth/AddBifrostQL.
 DbConnFactoryResolver.Register(BifrostDbProvider.SqlServer, cs => new SqlServerDbConnFactory(cs));
 
 var builder = WebApplication.CreateBuilder(args);
 
-// Local auth requires a TOTP second factor by default; its secrets are sealed with
-// field encryption, so the host supplies a 32-byte base64 root key and a durable data-key store.
 builder.Services.AddSingleton<IRootKeyProvider>(
     ConfigRootKeyProvider.FromBase64(builder.Configuration["Bifrost:RootKey"]!));
 builder.Services.AddSingleton<IDataEncryptionKeyStore>(
@@ -104,10 +180,10 @@ builder.Services.AddBifrostQL(o => o.BindStandardConfig(builder.Configuration));
 
 var app = builder.Build();
 app.UseAuthentication();
-app.UseBifrostLocalAuth();   // maps /auth/login, /auth/logout, /auth/session, /auth/password, /auth/mfa/*
+app.UseBifrostLocalAuth();
 
-// Because BifrostQL:DisableAuth is true for a local-auth-only host, UseBifrostQL()
-// installs no login gate; refuse anonymous callers on /graphql and /graphiql here.
+// BifrostQL:DisableAuth is true on a local-auth-only host, so UseBifrostQL()
+// adds no login gate; refuse anonymous callers on /graphql and /graphiql here.
 app.UseWhen(
     ctx => ctx.Request.Path.StartsWithSegments("/graphql")
         || ctx.Request.Path.StartsWithSegments("/graphiql"),
@@ -129,29 +205,9 @@ app.UseBifrostSpa(spa => spa
 await app.RunAsync();
 ```
 
-Two host prerequisites must be in place before starting `MeridianAdmin`:
+In `MfaKeyRef = "config:mfa"`, `"config"` selects the provider that reads your configured root key and `"mfa"` is any name you pick for the key that seals second-factor secrets, with nothing else to create under that name. `UseBifrostSpa` excludes `/graphql`, `/api`, `/health`, and `/hooks` by default, so the wiring above adds only `/auth` and `/graphiql`.
 
-1. **Supply `Bifrost:RootKey` (32-byte base64).** `ConfigRootKeyProvider.FromBase64` rejects a missing, malformed, or non-32-byte value at startup. Generate one and pass it via environment variable or your host's secret store (do not commit it to `appsettings.json`):
-
-```bash
-export Bifrost__RootKey="$(openssl rand -base64 32)"
-```
-
-2. **Provision a durable key directory.** Ensure `/var/lib/bifrost/keys` exists on persistent storage and is writable by the host account. `FileDataEncryptionKeyStore` stores wrapped data-encryption keys there so sealed TOTP secrets stay readable across restarts.
-
-Deploy `MeridianAdmin` on an internal web server that can reach `ops-sql` (typically behind IIS or a reverse proxy terminating TLS) so the SPA, `/auth/*`, and `/graphql` share one origin.
-
-Before writing any configuration, the team ran the `bifrost serve` CLI against the database to sanity-check what BifrostQL would generate:
-
-```bash
-bifrost serve --connection-string "Server=ops-sql;Database=MeridianOps;..."
-```
-
-That confirmed the FK relationships (`orders → customers`, `order_lines → orders/products`) were detected automatically, so joins and foreign-key navigation would work with no configuration.
-
-### 2. Shape the API with metadata rules
-
-All the constraints from the brief become declarative rules in `appsettings.json`:
+Put the connection string and metadata rules in `appsettings.json`:
 
 ```json
 {
@@ -182,120 +238,127 @@ All the constraints from the brief become declarative rules in `appsettings.json
 }
 ```
 
-`DisableAuth` is set to `true` because `BindStandardConfig` requires a `JwtSettings` section whenever `DisableAuth` is `false`, and this host has no OIDC provider. Running with `DisableAuth: true` relies on the `UseWhen` gate in `Program.cs` to block unauthenticated calls to `/graphql` and `/graphiql`.
+Here is what each setting controls:
 
-The connection to `ops-sql` is encrypted and its certificate validated — the
-defaults. If that server's certificate is internally issued and this host cannot
-verify it, fix the trust store rather than reaching for
-[`TrustServerCertificate`](/BifrostQL/reference/configuration/#trustservercertificate),
-which would leave the connection interceptable by anyone on the path.
+- **`DisableAuth: true` lets the host start without OIDC.** When `DisableAuth` is `false`, `BindStandardConfig` stops startup with `GraphQL auth is enabled and JwtSettings is missing from config`. Setting `DisableAuth` to `true` skips that JWT check, so `Program.cs` gates `/graphql` and `/graphiql` with `UseWhen` while the cookie identity still reaches the audit rules.
+- **SQL Server TLS validates certificates by default.** If `ops-sql` uses an internal certificate this host doesn't trust, install the issuing certificate in the host trust store instead of enabling [`TrustServerCertificate`](/BifrostQL/reference/configuration/#trustservercertificate), which leaves the link open to interception.
+- **`visibility: hidden` keeps `sync_state` and `app_users` out of the schema.** Keep the `dbo.app_users` rule, as it is what hides the login table. Versions after NuGet `0.4.1326` also hide that table on their own unless a rule sets `visibility: visible`.
+- **`policy-actions: read` makes `price_history` read-only through GraphQL.** Any insert, update, or delete against `price_history` fails with `ACCESS_DENIED`, while the nightly SQL job keeps writing directly to SQL Server.
+- **`populate` rules stamp audit columns on the server.** On insert, BifrostQL writes UTC timestamps to `created_on` and `updated_on` and fills `updated_by` from the signed-in user's `user_id` claim. On update, it refreshes `updated_on` and `updated_by`, overwrites client-supplied values for those columns, and drops any client-supplied `created_on`.
+- **`label: name` picks the row label column.** `@standardbeagle/edit-db` displays each customer's or product's `name` on row headers and foreign-key links (such as `customer_id` on `orders`) instead of raw IDs.
+- **`:root` sets the row ceiling and audit claim.** Both `_rawQuery` (`raw-sql`) and `_table` (`generic-table`) are already off when absent, so listing them as `disabled` states the policy explicitly. `max-query-rows: 500` lowers the ceiling from the default 10,000 rows: an omitted `limit` still returns 100 rows, while any larger `limit` or `limit: -1` caps at 500. `user-audit-key: user_id` tells `populate: updated-by` which claim to write.
 
-Reading the metadata rules top to bottom:
+Before starting the host, create the key folder on persistent storage writable by the host account and generate a 32-byte base64 root key on a first start only.
 
-- **`sync_state` and `app_users` disappear** from the GraphQL schema. The API has no `sync_state` or `app_users` type, so no client can query them. BifrostQL automatically hides its own `_bifrost_auth_*` state tables, but `dbo.app_users` is an application-owned table and must be hidden explicitly so password hashes never enter the schema.
-- **`price_history` becomes read-only.** Its policy lists only `read`, so every insert, update, and delete through the API is refused with a GraphQL error (`"Access denied by authorization policy."`, `extensions.code: "ACCESS_DENIED"`); the nightly job keeps writing to it directly over SQL, unaffected.
-- **Audit columns are server-populated.** When an accountant fixes a billing address, BifrostQL stamps `updated_on` (UTC) and `updated_by` (from the authenticated user's `user_id` claim) on every insert and update. The client cannot supply or forge these values — the `populate` rules overwrite any client-supplied value, and an update drops any client-supplied `created_*` value. The desktop app's own writes are untouched; it was already setting `created_on` and `updated_on` itself.
-- **`label:` rules** tell generated UIs which column names a row — so a foreign-key dropdown for `customer_id` shows customer names, not integers.
-- **The `:root` rule turns off `_rawQuery` and `_table` and caps query size.** An omitted `limit` returns up to 100 rows by default; `max-query-rows: 500` caps any larger `limit` (and `limit: -1`) at 500 rows instead of the default 10,000 ceiling.
-
-**SQL permissions for `meridian_web`:** run the host under a dedicated SQL login with `SELECT`, `INSERT`, `UPDATE`, and `DELETE` on the editable operational tables and the six `_bifrost_auth_*` tables, `SELECT` and `UPDATE` on `dbo.app_users` (`UPDATE` supports in-place password rehashing and `/auth/password`), and `SELECT` only on `dbo.price_history` with `DENY INSERT, UPDATE, DELETE ON dbo.price_history TO meridian_web;` for defense in depth. Grant `CREATE TABLE` in `MeridianOps` on first startup so `AddBifrostLocalAuth` can provision the six `_bifrost_auth_*` tables (or pre-create them with a DBA login and omit `CREATE TABLE`).
-
-### 3. Add web logins and audit attribution
-
-Run the additive migration against `MeridianOps`:
-
-```sql
-CREATE TABLE dbo.app_users (
-    id            INT IDENTITY PRIMARY KEY,
-    email         NVARCHAR(256) NOT NULL UNIQUE,
-    password_hash NVARCHAR(500) NOT NULL,
-    display_name  NVARCHAR(200) NOT NULL,
-    tenant_id     NVARCHAR(50)  NULL,
-    roles         NVARCHAR(400) NOT NULL DEFAULT ''
-);
-```
-
-Add the nullable `updated_by` column to each editable table that requires actor attribution, and verify the columns exist (`dbo.*.updated_by { populate: updated-by; }` attaches only to tables that physically carry an `updated_by` column):
-
-```sql
-ALTER TABLE dbo.customers ADD updated_by NVARCHAR(128) NULL;
-ALTER TABLE dbo.orders    ADD updated_by NVARCHAR(128) NULL;
-ALTER TABLE dbo.products  ADD updated_by NVARCHAR(128) NULL;
-
-SELECT TABLE_NAME, COLUMN_NAME
-FROM INFORMATION_SCHEMA.COLUMNS
-WHERE TABLE_SCHEMA = 'dbo' AND COLUMN_NAME = 'updated_by';
-```
-
-No HTTP endpoint creates users. Seed the first user row with a password hash produced by ASP.NET Core's `PasswordHasher<string>` (from `Microsoft.AspNetCore.Identity`), passing the login email as the user argument:
-
-```csharp
-using Microsoft.AspNetCore.Identity;
-
-var hash = new PasswordHasher<string>()
-    .HashPassword("accounting@meridian.example", "ChangeMe!2026");
-```
-
-Insert the resulting hash into `dbo.app_users` (`LocalUserStore` verifies PBKDF2 hashes and rehashes outdated iteration counts in place on the first successful login). Because `dbo.app_users` matches `AddBifrostLocalAuth`'s default table and column names, step 1 only sets `MfaKeyRef`.
-
-Because `RequireMfa` is `true` by default, first-time login enrolls a TOTP authenticator and subsequent logins verify a code:
-
-1. **First login (unenrolled user):** `POST /auth/login` with `{ "login": "accounting@meridian.example", "password": "..." }` returns `200` `{"status":"mfa-enrollment-required","challenge":null,"expiresAt":null}` with an enrollment-only cookie. That cookie can call only `/auth/mfa/enroll`, `/auth/mfa/enroll/confirm`, and `/auth/logout`; GraphQL requests remain anonymous until enrollment completes.
-2. **Enroll TOTP:** `POST /auth/mfa/enroll` with `{}` returns `{ "secret", "otpAuthUri", "expiresAt", "algorithm", "digits", "period" }` to scan into an authenticator app. `POST /auth/mfa/enroll/confirm` with `{ "code": "123456" }` activates MFA, returns ten single-use `recoveryCodes` once, revokes prior sessions, and sets a full session cookie.
-3. **Subsequent logins (enrolled user):** `POST /auth/login` returns `200` `{"status":"mfa-required","challenge":"<ticket>","expiresAt":"..."}` with no cookie set. `POST /auth/mfa/verify` with `{ "challenge": "<ticket>", "code": "123456" }` (or `"recoveryCode"`) returns `204` and sets the full session cookie.
-
-The WPF app never sees `dbo.app_users` or the `_bifrost_auth_*` tables. It authenticates the way it always has.
-
-#### Verify auth, visibility, read-only policy, and attribution
-
-Before opening the browser editor, verify each control from the terminal:
+On Linux or macOS:
 
 ```bash
-# 1. Anonymous request to /graphql must return 401 Unauthorized
-curl -i -X POST http://localhost:5000/graphql \
-  -H "Content-Type: application/json" \
-  -d '{"query":"{ __typename }"}'
-
-# 2. After signing in (session cookie in cookies.txt), confirm sync_state, app_users,
-#    and _bifrost_auth_* do not appear in the root query fields
-curl -s -b cookies.txt -X POST http://localhost:5000/graphql \
-  -H "Content-Type: application/json" \
-  -d '{"query":"{ __type(name: \"database\") { fields { name } } }"}'
-
-# 3. Confirm billing-address edits stamp updated_on and updated_by
-curl -s -b cookies.txt -X POST http://localhost:5000/graphql \
-  -H "Content-Type: application/json" \
-  -d '{"query":"mutation { customers(update: { customer_id: 1, billing_address: \"420 Industrial Pkwy\" }) }"}'
-
-curl -s -b cookies.txt -X POST http://localhost:5000/graphql \
-  -H "Content-Type: application/json" \
-  -d '{"query":"{ customers(filter: { customer_id: { _eq: 1 } }) { data { customer_id billing_address updated_on updated_by } } }"}'
+mkdir -p /var/lib/bifrost/keys
+export Bifrost__RootKey="$(openssl rand -base64 32)"
 ```
 
-Confirm the read-back returns the updated `billing_address`, a current UTC `updated_on`, and `updated_by` matching the signed-in user's `app_users.id`. Sending any `insert`, `update`, or `delete` mutation against `price_history` with the same cookie must return HTTP `200` with an error of this shape (`data`, `locations` and `path` omitted):
+On Windows in PowerShell:
 
-```json
-{
-  "errors": [
-    {
-      "message": "Access denied by authorization policy.",
-      "extensions": {
-        "code": "ACCESS_DENIED"
-      }
-    }
-  ]
-}
+```powershell
+New-Item -ItemType Directory -Force "C:\ProgramData\MeridianAdmin\keys"
+$bytes = New-Object byte[] 32
+[System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
+$env:Bifrost__RootKey = [Convert]::ToBase64String($bytes)
 ```
 
-### 4. Mount the embeddable admin UI
+`FileDataEncryptionKeyStore` stores wrapped data-encryption keys in that folder and `Bifrost:RootKey` wraps them, so keep both across restarts: with a new root key, sealed second-factor secrets can't be read anymore. An `export` or `$env:` assignment lasts only for the current terminal, so save `Bifrost__RootKey` in your host's persistent environment configuration (such as a systemd `EnvironmentFile`, a Windows service or IIS application pool environment setting, or a secret store), and never commit it to `appsettings.json`.
 
-Create a Vite + React frontend and install `@standardbeagle/edit-db` alongside its peer dependency `@tanstack/react-query`:
+Run `MeridianAdmin` behind TLS on an internal server that can reach `ops-sql`, so the single-page application (SPA), `/auth/*`, and `/graphql` share one origin.
+
+## 4. Start the host and test the API first
+
+You don't need the React screen yet to check the host, the narrow login, and MFA. Create an empty `wwwroot/` folder inside `MeridianAdmin` so `UseBifrostSpa()` lets the host start, then run it:
 
 ```bash
-npm install @standardbeagle/edit-db @tanstack/react-query
+mkdir wwwroot
+dotnet run --urls http://localhost:5000
 ```
 
-Build the Vite output into the ASP.NET Core host's `wwwroot/` directory so `app.UseBifrostSpa(...)` serves `/admin` from the same origin as `/graphql` and `/auth/*`. Same-origin hosting lets the browser send the session cookie automatically with no CORS configuration. During local Vite development, proxy `/graphql` and `/auth` to the ASP.NET host:
+That first start creates the six `_bifrost_auth_*` tables. Now run Part 2 to grant `meridian_web` access to those tables and revoke the temporary provisioning grants, then stop the host with `Ctrl+C` and start it again with `dotnet run --urls http://localhost:5000`:
+
+```sql
+USE MeridianOps;
+
+GRANT SELECT, INSERT, UPDATE, DELETE ON dbo._bifrost_auth_sessions         TO meridian_web;
+GRANT SELECT, INSERT, UPDATE, DELETE ON dbo._bifrost_auth_lockouts         TO meridian_web;
+GRANT SELECT, INSERT, UPDATE, DELETE ON dbo._bifrost_auth_password_history TO meridian_web;
+GRANT SELECT, INSERT, UPDATE, DELETE ON dbo._bifrost_auth_audit            TO meridian_web;
+GRANT SELECT, INSERT, UPDATE, DELETE ON dbo._bifrost_auth_mfa              TO meridian_web;
+GRANT SELECT, INSERT, UPDATE, DELETE ON dbo._bifrost_auth_mfa_challenges   TO meridian_web;
+
+REVOKE CREATE TABLE FROM meridian_web;
+REVOKE ALTER ON SCHEMA::dbo FROM meridian_web;
+```
+
+In SQL Server, creating those tables in `dbo` doesn't let `meridian_web` read them, so without Part 2 every sign-in answers `500` and the host logs `The SELECT permission was denied on the object '_bifrost_auth_lockouts'`.
+
+### If startup fails
+
+- **Missing `wwwroot/`:** Startup stops with `System.InvalidOperationException: No SPA AssetDirectory configured and the host has no web root: the folder '.../wwwroot' does not exist. Build the SPA into it or set BifrostSpaOptions.AssetDirectory.` Older packages start instead and answer `404` on every page. Create an empty `wwwroot/` folder for API-only testing, or build the frontend into it in step 5.
+- **Missing or invalid `Bifrost__RootKey`:** An empty value stops startup with `System.ArgumentException: The value cannot be an empty string or composed entirely of whitespace. (Parameter 'base64')`, and invalid base64 or any length other than 32 bytes throws `ArgumentException` too. Restore your saved key on an existing install, or generate a new 32-byte base64 key on a first start.
+- **Missing SQL table or schema grant:** Without `CREATE TABLE`, startup stops with `SqlException: CREATE TABLE permission denied in database ...` when it tries to create the auth tables. With `CREATE TABLE` alone and no `ALTER` on schema `dbo`, startup fails with SQL Server error 2760: `The specified schema name "dbo" either does not exist or you do not have permission to use it.` Grant both for the first start, or let a DBA run the first start as the schema owner.
+
+### Sign in, enroll TOTP, and ask one query
+
+`RequireMfa` defaults to `true`, so the first sign-in enrolls an authenticator app. The enrollment-only cookie reaches `/auth/mfa/enroll`, `/auth/mfa/enroll/confirm`, and `/auth/logout`; `/auth/session` reports `200` `{"status":"mfa-enrollment-required"}` without signing you in, and `/graphql` still returns `401`.
+
+Run the first sign-in to write a full session cookie to `cookies.txt`:
+
+```bash
+curl -s -c cookies.txt -H "Content-Type: application/json" http://localhost:5000/auth/login -d '{"login":"accounting@meridian.example","password":"ChangeMe!2026"}'
+# {"status":"mfa-enrollment-required","challenge":null,"expiresAt":null}
+
+curl -s -b cookies.txt -H "Content-Type: application/json" http://localhost:5000/auth/mfa/enroll -d '{}'
+# {"secret":"SAVD...","otpAuthUri":"otpauth://totp/BifrostQL:...","expiresAt":"...","algorithm":"SHA1","digits":6,"period":30}
+
+# Add the secret or otpAuthUri to an authenticator app, then confirm with its 6-digit code
+curl -s -b cookies.txt -c cookies.txt -H "Content-Type: application/json" http://localhost:5000/auth/mfa/enroll/confirm -d '{"code":"123456"}'
+# {"recoveryCodes":["Q5CE-7EEB-O4X7-SXDE", ...ten single-use codes]}
+
+curl -s -b cookies.txt http://localhost:5000/auth/session
+# {"id":"1","email":"accounting@meridian.example","displayName":"Accounting","provider":"local","tenantId":null,"orgIds":[],"roles":[],...}
+```
+
+Confirming that code activates multi-factor authentication (MFA), ends any earlier sessions for that user, and writes a full session cookie to `cookies.txt`. Save the ten single-use `recoveryCodes`, because the host returns them only once.
+
+Once MFA is enrolled, every later sign-in returns a challenge ticket with no cookie. To test that flow, sign out with `POST /auth/logout` (`204`), sign in again, and exchange the challenge with a 6-digit code from the authenticator app (or `"recoveryCode"`):
+
+```bash
+curl -s -b cookies.txt -X POST http://localhost:5000/auth/logout
+
+curl -s -H "Content-Type: application/json" http://localhost:5000/auth/login -d '{"login":"accounting@meridian.example","password":"ChangeMe!2026"}'
+# {"status":"mfa-required","challenge":"RqJS...","expiresAt":"..."}
+
+curl -s -c cookies.txt -H "Content-Type: application/json" http://localhost:5000/auth/mfa/verify -d '{"challenge":"RqJS...","code":"123456"}'
+# 204, and cookies.txt holds the full .AspNetCore.Cookies session
+```
+
+Ask one authenticated query to confirm the session cookie reaches `/graphql` and foreign keys resolve:
+
+```bash
+curl -s -b cookies.txt -X POST http://localhost:5000/graphql -H "Content-Type: application/json" \
+  -d '{"query":"{ orders { data { order_id customers { name } order_lines { data { qty products { name } } } } } }"}'
+```
+
+The query returns orders with each order's customer `name` and each line item's `qty` and product `name`.
+
+## 5. Build the embeddable admin UI
+
+You need a Node.js version that the current Vite supports. From inside `MeridianAdmin`, scaffold the `frontend` folder with Vite, change into it, and install the editor and its dependencies:
+
+```bash
+npm create vite@latest frontend -- --template react-ts
+cd frontend
+npm install @standardbeagle/edit-db @tanstack/react-query react react-dom
+npm install -D vite @vitejs/plugin-react-swc
+```
+
+Configure `vite.config.ts` to build into `../wwwroot`, which writes straight to `MeridianAdmin/wwwroot`. Same-origin hosting sends the session cookie automatically with no cross-origin resource sharing (CORS) setup, and the dev proxy forwards `/graphql` and `/auth` during local work:
 
 ```ts
 // vite.config.ts
@@ -314,30 +377,31 @@ export default defineConfig({
 });
 ```
 
-Gate the route on `GET /auth/session`: render a login form on `401`, route to TOTP enrollment (`/auth/mfa/enroll` and `/auth/mfa/enroll/confirm`) on `200` `{"status":"mfa-enrollment-required"}`, and mount the editor once `GET /auth/session` returns the signed-in `AppIdentity` JSON. The editor view itself is one component:
+This page does not include the login shell: the `src/App.tsx` listing below renders the editor only and cannot sign in on its own, so you write the sign-in form yourself and wrap `Admin` in it. On load, your shell calls `GET /auth/session`. On `401`, render a login form that posts to `/auth/login` and sends any `{"status":"mfa-required"}` challenge to `/auth/mfa/verify`. On `200` `{"status":"mfa-enrollment-required"}`, route through `/auth/mfa/enroll` and `/auth/mfa/enroll/confirm`, and mount `Admin` once `GET /auth/session` returns the signed-in `AppIdentity` JSON.
+
+`Editor` fills its parent at `height: 100%`, so give the wrapper an explicit height in `src/App.tsx`:
 
 ```tsx
+// src/App.tsx
 import { Editor } from '@standardbeagle/edit-db';
 import '@standardbeagle/edit-db/style.css';
 
 export default function Admin() {
   return (
-    <div className="h-screen">
+    <div style={{ height: '100vh' }}>
       <Editor uri="/graphql" uiPath="/" />
     </div>
   );
 }
 ```
 
-The [editor](/BifrostQL/guides/embedded-editor/) introspects the schema at runtime and renders every visible table: data grids with sorting/filtering/pagination, generated edit forms with validation, and foreign-key click-through (an order row links to its customer and its lines, because the FKs said so).
+`Editor` reads `_dbSchema` (BifrostQL's per-caller schema-description field) from `/graphql` and reflects step 3's rules:
 
-The editor renders what the step 2 rules left in the schema:
+- `sync_state` and `app_users` never appear because they are absent from the schema.
+- `price_history` reports `allowedActions: ["read"]`, so `@standardbeagle/edit-db` disables or omits add, edit, and delete controls and shows `Read-only: your login can't change this table.` The server enforces the read-only rule independently on `/graphql`.
+- `created_on`, `updated_on`, and `updated_by` report `isReadOnly: true`, so the grid displays them as read-only values and the record form leaves them out.
 
-- `sync_state` and `app_users` never render — they are absent from the schema.
-- `price_history` renders as a browsable grid, but its forms reject edits because the table's policy allows only `read`.
-- `created_on` / `updated_on` / `updated_by` show as read-only values, not editable inputs.
-
-When the warehouse lead asked for company colors, the team set two CSS variables in `@layer app-theme`:
+Set two CSS variables in `@layer app-theme` to apply Meridian's colors without overriding base styles:
 
 ```css
 @layer editdb-theme, app-theme;
@@ -350,21 +414,116 @@ When the warehouse lead asked for company colors, the team set two CSS variables
 }
 ```
 
-### 5. What about the desktop app?
+Run `npx vite build` inside `MeridianAdmin/frontend` to write the built assets into `MeridianAdmin/wwwroot`.
 
-The WPF app keeps its direct SQL connection and its own writes, unchanged. Both front ends share one source of truth — the database — and BifrostQL's audit rules keep web-side writes indistinguishable in shape from desktop-side writes (`created_on`/`updated_on` filled in either way).
+## 6. Verify every control
 
-The one coordination rule the team adopted: **schema changes are still owned by the desktop team**, and the web API picks them up automatically. When a `discontinued` bit was added to `products`, it appeared in the web admin's product form on the next app restart with zero web-side changes.
+With the host running and `cookies.txt` populated, run each check below in a second terminal, in the directory that holds `cookies.txt`. The audit check updates customer 1's billing address, so run these commands against a copy of your database (the counts below match a seeded `MeridianOps` copy with over 500 customers).
 
-## Scope of the new code
+### Anonymous gate and SPA fallback
 
-Meridian avoided building a CRUD endpoint set per table, custom admin screens and validation forms, DTO mappers, a second audit-column implementation, or changes to the WPF application.
+```bash
+curl -i -X POST http://localhost:5000/graphql -H "Content-Type: application/json" \
+  -d '{"query":"{ __typename }"}'
+curl -i http://localhost:5000/graphiql
+curl -i http://localhost:5000/admin
+```
 
-What Meridian built: one ASP.NET Core host (`Program.cs` and `appsettings.json`), a React login shell wrapping `@standardbeagle/edit-db`, the `dbo.app_users` table, nullable `updated_by` columns on editable tables, and the six `_bifrost_auth_*` state tables provisioned at startup.
+Both `/graphql` and `/graphiql` return `401 Unauthorized`. Once `npx vite build` has populated `wwwroot/`, any path the SPA handles itself (such as `/admin`) returns `200` with `index.html`.
 
-## Where to go deeper
+### Visible root fields
 
-- [Metadata rule reference](/BifrostQL/reference/configuration/) — every property used above
-- [Embeddable Data Editor](/BifrostQL/guides/embedded-editor/) — props, theming, custom fetchers
-- [Authentication](/BifrostQL/guides/authentication/) — local auth options, OIDC if you'd rather use Microsoft 365
-- Next case study: [Two admin sections — application API vs. raw SQL](/BifrostQL/case-studies/two-tier-admin/)
+```bash
+curl -s -b cookies.txt -X POST http://localhost:5000/graphql -H "Content-Type: application/json" \
+  -d '{"query":"{ __type(name: \"database\") { fields { name } } }"}'
+```
+
+Only `customers`, `order_lines`, `orders`, `price_history`, and `products` appear as table fields, with their `Aggregate` (grouped counts and sums) and `Pivot` (cross-tab) fields plus `_dbSchema`, `_canCreate`, `_grants`, `_policyGrants`, and `_maxQueryRows`. None of `sync_state`, `app_users`, `_bifrost_auth_*`, `_rawQuery`, or `_table` exist.
+
+### Audit stamping on update
+
+In the read-back query below, `_eq` is BifrostQL's equality filter operator (see [Queries](/BifrostQL/guides/queries/) for the rest):
+
+```bash
+curl -s -b cookies.txt -X POST http://localhost:5000/graphql -H "Content-Type: application/json" \
+  -d '{"query":"mutation { customers(update: { customer_id: 1, billing_address: \"420 Industrial Pkwy\" }) }"}'
+
+curl -s -b cookies.txt -X POST http://localhost:5000/graphql -H "Content-Type: application/json" \
+  -d '{"query":"{ customers(filter: { customer_id: { _eq: 1 } }) { data { customer_id billing_address created_on updated_on updated_by } } }"}'
+```
+
+The update returns `{"data":{"customers":1}}`. The read-back returns `"billing_address":"420 Industrial Pkwy"`, the unchanged `created_on` (for example `"2020-01-01T00:00:00"`), a current UTC `updated_on` (for example `"2027-01-01T08:05:23.7082622"`), and `"updated_by":"1"`. Forged values such as `updated_by: "999"`, `updated_on: "2001-01-01"`, or `created_on: "2001-01-01"` are accepted and ignored on both inserts and updates.
+
+### Read-only enforcement on `price_history`
+
+```bash
+curl -s -b cookies.txt -X POST http://localhost:5000/graphql -H "Content-Type: application/json" \
+  -d '{"query":"mutation { price_history(update: { price_history_id: 1, price: 1 }) }"}'
+```
+
+Any `insert`, `update`, or `delete` against `price_history` returns HTTP `200` with `data.price_history` set to `null` and an `ACCESS_DENIED` error (`extensions.codes` also includes `"BIFROST_EXECUTION_ERROR"`, and `data`, `locations`, and `path` are omitted below):
+
+```json
+{
+  "errors": [
+    {
+      "message": "Access denied by authorization policy.",
+      "extensions": {
+        "code": "ACCESS_DENIED"
+      }
+    }
+  ]
+}
+```
+
+### Row ceiling
+
+```bash
+curl -s -b cookies.txt -X POST http://localhost:5000/graphql -H "Content-Type: application/json" \
+  -d '{"query":"{ customers { total data { customer_id } } }"}'
+
+curl -s -b cookies.txt -X POST http://localhost:5000/graphql -H "Content-Type: application/json" \
+  -d '{"query":"{ customers(limit: 2000) { total data { customer_id } } }"}'
+```
+
+On a table with more than 500 rows, omitting `limit` returns 100 rows while `total` reports the full count. Both `limit: 2000` and `limit: -1` cap `data` at 500 rows.
+
+## Living beside the desktop app
+
+The WPF app keeps its direct SQL Server connection and its own login flow, and never touches `dbo.app_users` or the auth-state tables. Keep two details in mind while both apps write to `MeridianOps`:
+
+- **Timestamp conventions:** BifrostQL writes UTC into `created_on` and `updated_on`, and stamps `updated_on` on insert too (equal to `created_on`). Check whether your desktop app writes UTC or local time so timestamps stay comparable.
+- **Schema changes stay with the desktop team:** Running `ALTER TABLE dbo.products ADD discontinued bit NOT NULL DEFAULT 0;` succeeds in SQL Server, while a GraphQL query for `discontinued` returns `Cannot query field 'discontinued' on type 'products'.` until the host restarts. Once you restart the host, the new column appears in GraphQL with no changes to `Program.cs`.
+
+## Column-level role rules: the Hartwell demo
+
+Another company, Hartwell, uses the same side-by-side pattern on a WinForms stock app (`Hartwell` database) when a single column needs a role check. Its host uses JWT roles (`warehouse` and `purchasing`) and `@bifrostql/react` hooks instead of local auth and `@standardbeagle/edit-db`, pairing `dbo.tblStock.ReorderPt { write-requires: purchasing }` with a table-level `policy-actions` rule (`dbo.tblStock { policy-actions: read,update }`).
+
+Always pair a column-level `write-requires` rule with a table-level `policy-actions` rule: without one, BifrostQL refuses every read and write on that table for every role (`Access denied by authorization policy.`) and hides it from `_dbSchema`. With both lines in place, the server refuses a warehouse edit to `ReorderPt` (`The mutation writes a field that is not permitted by authorization policy.`), still lets warehouse update `qtyOnHand`, and accepts the same `ReorderPt` edit from purchasing.
+
+<DemoVideo
+  scene="build-from-legacy-db"
+  title="From a desktop app's hard-coded rule to one line on the server"
+  description="A WinForms app refuses a change; the same SQL Server database through a BifrostQL host, the rule as metadata, and the write refused for one role and accepted for another."
+/>
+
+## Local-auth endpoints
+
+`UseBifrostLocalAuth()` maps these endpoints on the host:
+
+| Endpoint | What happens |
+|----------|--------------|
+| `POST /auth/login` | The request sends `{"login","password"}` and starts TOTP enrollment, an MFA challenge, or a full session depending on the user's MFA state. |
+| `POST /auth/logout` | The host ends the current session and returns `204`. |
+| `GET /auth/session` | Signed-out callers get `401`, enrolling callers get `200` `{"status":"mfa-enrollment-required"}`, and signed-in callers get `200` with their `AppIdentity` JSON. |
+| `POST /auth/password` | The request sends `{"login","currentPassword","newPassword"}`, plus `"code"` or `"recoveryCode"` once MFA is enrolled (omitting it on an MFA account returns `401`). On success, the host returns `204`, ends every session for that user, and clears the session cookie. |
+| `POST /auth/mfa/enroll` | The host returns a new TOTP secret, `otpAuthUri`, expiry, algorithm, digits, and period. |
+| `POST /auth/mfa/enroll/confirm` | A valid first TOTP `code` activates MFA, returns ten single-use `recoveryCodes` once, and sets a full session cookie. |
+| `POST /auth/mfa/verify` | A login `challenge` plus `code` or `recoveryCode` returns `204` and sets a full session cookie. |
+
+## Related
+
+- [Metadata rule reference](/BifrostQL/reference/configuration/): every metadata property you can put in `appsettings.json`.
+- [Embeddable Data Editor](/BifrostQL/guides/embedded-editor/): `Editor` props, theme layers, and custom fetchers.
+- [Authentication](/BifrostQL/guides/authentication/): local auth options, or Microsoft 365 and OIDC setup.
+- [Two admin sections: application API vs. raw SQL](/BifrostQL/case-studies/two-tier-admin/): pairing a locked-down admin portal with a raw-SQL workspace.

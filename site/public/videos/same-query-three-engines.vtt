@@ -1,0 +1,98 @@
+WEBVTT
+
+00:00:00.000 --> 00:00:02.268
+Priya's team sells a SQL Server order app.
+
+00:00:02.568 --> 00:00:05.370
+The next customer has only PostgreSQL,
+
+00:00:05.370 --> 00:00:07.066
+and another runs MySQL.
+
+00:00:07.588 --> 00:00:09.420
+SQL Server uses brackets,
+
+00:00:09.420 --> 00:00:12.792
+PostgreSQL double quotes, and MySQL backticks.
+
+00:00:12.792 --> 00:00:15.797
+Asking for ten rows changes too. By hand,
+
+00:00:15.797 --> 00:00:19.388
+this one query is written and tested three times.
+
+00:00:20.750 --> 00:00:23.198
+BifrostQL is a .NET library that gives
+
+00:00:23.198 --> 00:00:25.645
+your database a GraphQL API and writes
+
+00:00:25.645 --> 00:00:27.900
+SQL for the engine behind it. Priya
+
+00:00:27.900 --> 00:00:29.961
+starts the same app three times.
+
+00:00:30.461 --> 00:00:33.356
+Only two settings differ in appsettings.json:
+
+00:00:33.606 --> 00:00:35.654
+the provider and the connection string.
+
+00:00:37.023 --> 00:00:38.973
+Here's one GraphQL request:
+
+00:00:38.973 --> 00:00:40.779
+open orders, highest I.D.
+
+00:00:40.779 --> 00:00:43.668
+first, each with its customer and items.
+
+00:00:44.183 --> 00:00:46.481
+Click Send, and it goes to all three.
+
+00:00:46.481 --> 00:00:47.972
+Three answers come back.
+
+00:00:48.495 --> 00:00:50.578
+Compare the raw answers as text,
+
+00:00:50.878 --> 00:00:52.484
+and they match byte for byte.
+
+00:00:53.876 --> 00:00:56.968
+Each log shows the SQL BifrostQL wrote: brackets,
+
+00:00:56.968 --> 00:00:59.744
+double quotes, and backticks, each in place.
+
+00:01:00.044 --> 00:01:01.790
+Nobody on Priya's team wrote it.
+
+00:01:03.170 --> 00:01:04.662
+With database defaults,
+
+00:01:04.662 --> 00:01:06.803
+an exact match for lowercase "ada
+
+00:01:06.803 --> 00:01:09.333
+park" works on SQL Server and on MySQL,
+
+00:01:09.333 --> 00:01:11.409
+but finds nothing on PostgreSQL.
+
+00:01:11.409 --> 00:01:12.706
+It's case-sensitive.
+
+00:01:12.906 --> 00:01:15.294
+i-contains is a "contains" search
+
+00:01:15.294 --> 00:01:18.623
+that ignores case, so all three find Ada Park.
+
+00:01:19.516 --> 00:01:20.590
+Priya ships one app.
+
+00:01:20.590 --> 00:01:22.899
+Each customer keeps the database they have.
+

@@ -1,0 +1,232 @@
+---
+title: "Connect SQL Server, PostgreSQL, MySQL, and SQLite to BifrostQL"
+description: "Install a dialect package, register its connection factory, and verify one GraphQL query across SQL Server, PostgreSQL, MySQL, and SQLite."
+---
+
+import DemoVideo from '../../../components/DemoVideo.astro';
+
+This page connects your SQL Server, PostgreSQL, MySQL, or SQLite database to BifrostQL to serve it over GraphQL, and runs one query to prove it works. If you need to move an app between those engines, the same setup applies and a later section shows where they differ. If you want a full SQL Server walkthrough from scratch, start with the [Quickstart](/BifrostQL/getting-started/).
+
+<DemoVideo scene="same-query-three-engines" title="One GraphQL query across SQL Server, PostgreSQL, and MySQL" description="One GraphQL request returns byte-for-byte identical orders from SQL Server, PostgreSQL, and MySQL with only two settings changed, and a search for 'ada park' shows that PostgreSQL's exact match is case-sensitive." />
+
+## 1. Install the packages
+
+Start in an ASP.NET Core project (`dotnet new web` creates one) with the .NET SDK the [Quickstart](/BifrostQL/getting-started/) names. Every project needs `BifrostQL.Server` plus a dialect package (the package for one database engine). `BifrostQL.Core` arrives transitively, so install it directly only if you call Core APIs.
+
+```bash
+dotnet add package BifrostQL.Server
+dotnet add package BifrostQL.SqlServer   # or BifrostQL.Ngsql / BifrostQL.MySql / BifrostQL.Sqlite
+```
+
+| Database | Package | Driver |
+| --- | --- | --- |
+| SQL Server | `BifrostQL.SqlServer` | `Microsoft.Data.SqlClient` |
+| PostgreSQL | `BifrostQL.Ngsql` | `Npgsql` |
+| MySQL | `BifrostQL.MySql` | `MySqlConnector` |
+| SQLite | `BifrostQL.Sqlite` | `Microsoft.Data.Sqlite` |
+
+The PostgreSQL package is `BifrostQL.Ngsql` without a `p`; there is no `BifrostQL.Npgsql` package. The `mariadb` provider name uses `BifrostQL.MySql`, and we haven't tested against a MariaDB server.
+
+## 2. Register the provider
+
+Dialect packages don't register themselves, so call `DbConnFactoryResolver.Register` in `Program.cs` before `builder.Build()` for each engine your host uses:
+
+```csharp
+using BifrostQL.Core.Model;
+using BifrostQL.Server;
+using BifrostQL.SqlServer;
+
+DbConnFactoryResolver.Register(BifrostDbProvider.SqlServer, cs => new SqlServerDbConnFactory(cs));
+
+var builder = WebApplication.CreateBuilder(args);
+builder.Services.AddBifrostQL(o => o.BindStandardConfig(builder.Configuration));
+var app = builder.Build();
+app.UseBifrostQL();
+await app.RunAsync();
+```
+
+Swap the last `using` and `Register` call for your engine:
+
+| Database | Namespace | Registration |
+| --- | --- | --- |
+| SQL Server | `BifrostQL.SqlServer` | `DbConnFactoryResolver.Register(BifrostDbProvider.SqlServer, cs => new SqlServerDbConnFactory(cs));` |
+| PostgreSQL | `BifrostQL.Ngsql` | `DbConnFactoryResolver.Register(BifrostDbProvider.PostgreSql, cs => new PostgresDbConnFactory(cs));` |
+| MySQL | `BifrostQL.MySql` | `DbConnFactoryResolver.Register(BifrostDbProvider.MySql, cs => new MySqlDbConnFactory(cs));` |
+| SQLite | `BifrostQL.Sqlite` | `DbConnFactoryResolver.Register(BifrostDbProvider.Sqlite, cs => new SqliteDbConnFactory(cs));` |
+
+You can register several providers and switch engines by changing only the connection string, as long as `BifrostQL:Provider` isn't set and the new string can be recognized. For several databases on one host, see [AddBifrostEndpoints and UseBifrostEndpoints](/BifrostQL/reference/host-options/#registration-methods-add-use-map).
+
+## 3. Supply the connection string
+
+`BindStandardConfig` reads `ConnectionStrings:bifrost` and the `BifrostQL` section from `appsettings.json`:
+
+```json
+{
+  "ConnectionStrings": {
+    "bifrost": "Server=localhost;Database=shop;User Id=sa;Password=xxx;TrustServerCertificate=True"
+  },
+  "BifrostQL": {
+    "Provider": "sqlserver",
+    "Path": "/graphql",
+    "Playground": "/graphiql",
+    "DisableAuth": true
+  }
+}
+```
+
+Setting `Provider` is the simplest way to avoid a wrong guess from the connection string (see [accepted provider names](#provider-detection-and-names)).
+
+Swap `ConnectionStrings:bifrost` and `BifrostQL:Provider` for your engine:
+
+| Database | Provider | Connection string |
+| --- | --- | --- |
+| SQL Server | `sqlserver` | `Server=localhost;Database=shop;User Id=sa;Password=xxx;TrustServerCertificate=True` |
+| PostgreSQL | `postgresql` | `Host=localhost;Port=5432;Database=shop;Username=postgres;Password=xxx` |
+| MySQL | `mysql` | `Server=localhost;Port=3306;Database=shop;Uid=root;Pwd=xxx` |
+| SQLite | `sqlite` | `Data Source=app.db` |
+
+Keep `"DisableAuth": true` for local development only. Authentication is on by default (`DisableAuth` defaults to `false`), and startup stops without `JwtSettings`, so configure [authentication and OIDC](/BifrostQL/guides/authentication/) before exposing the API.
+
+On SQL Server, `TrustServerCertificate=True` accepts any server certificate and belongs in local development only; read [what accepting it costs](/BifrostQL/reference/configuration/#trustservercertificate) before deploying. On SQLite, `SqliteDbConnFactory` enables `Foreign Keys=True` by default unless you override it.
+
+## 4. Confirm the connection
+
+Start the host with `dotnet run`, then open the URL it prints followed by `/graphiql` for GraphiQL, the query page in the browser. It lives at `/graphiql` because the sample sets `Playground` to that path; with the default setting it lives at `/` and `/graphiql` returns 404. The GraphQL API listens at `/graphql`, the default for `Path`.
+
+On your own database, open GraphiQL's Docs panel to see your query fields. Field names keep your table and column names as stored, with the first letter in lowercase (see [schema generation](/BifrostQL/concepts/schema-generation/)). Run `{ <table> { data { <column> } } }` against one of your tables, replacing `<table>` and `<column>` with your own names; on the `shop` database from the [Quickstart](/BifrostQL/getting-started/), that check on `customers` is:
+
+```graphql
+{
+  customers {
+    data { id name email }
+  }
+}
+```
+
+That returns your table's rows under `data`. If you get an error instead of rows, see [When it fails](#when-it-fails).
+
+The nested query below also uses `shop`, with PostgreSQL and MySQL scripts in [shop-postgres.sql](https://github.com/standardbeagle/BifrostQL/blob/main/site/videos/demos/same-query-three-engines/db/shop-postgres.sql) and [shop-mysql.sql](https://github.com/standardbeagle/BifrostQL/blob/main/site/videos/demos/same-query-three-engines/db/shop-mysql.sql). Query open orders sorted by `id` highest first, with each customer and line item:
+
+```graphql
+{
+  orders(filter: { status: { _eq: "open" } }, sort: [id_desc], limit: 10) {
+    data {
+      id region status
+      customers { name email }
+      order_items { data { id quantity products { name price } } }
+    }
+    total offset limit
+  }
+}
+```
+
+Here, `customers` and `order_items` come from foreign keys and are named after the other table; `total` is the count of all matches, and `offset` is `null` because none was sent.
+
+All three open orders come back (shortened here to order 5; orders 4 and 1 follow in `data`):
+
+```json
+{
+  "data": {
+    "orders": {
+      "data": [
+        {
+          "id": 5, "region": "east", "status": "open",
+          "customers": { "name": "Ben Ortiz", "email": "ben@example.com" },
+          "order_items": { "data": [
+            { "id": 6, "quantity": 1, "products": { "name": "Trail tent", "price": "249.00" } },
+            { "id": 7, "quantity": 2, "products": { "name": "Camp stove", "price": "64.50" } }
+          ] }
+        }
+      ],
+      "total": 3, "offset": null, "limit": 10
+    }
+  }
+}
+```
+
+SQL Server, PostgreSQL, and MySQL return byte-for-byte identical JSON. SQLite returns the same shape without trailing decimal zeros (`"249"`, `"64.5"`, `"32"`).
+
+To-one relationships return an object (`customers`), to-many return a paged `{ data }` object (`order_items`), and decimals arrive as strings. Omitting `limit` defaults to a 100-row window on both root and nested collections and returns `"limit": null`; pass `limit` when you want more rows.
+
+## What SQL that query runs
+
+That `orders` request runs five statements: orders, the count, `customers`, `order_items`, and `products`. On SQL Server, we measured all five sent as one batch in a single round trip. Each engine writes the query with its own quoting and paging:
+
+| Engine | Generated `orders` clause |
+| --- | --- |
+| SQL Server | `[dbo].[orders] ... ORDER BY [id] desc OFFSET 0 ROWS FETCH NEXT 10 ROWS ONLY` |
+| PostgreSQL | `"public"."orders" ... ORDER BY "id" desc LIMIT 10` |
+| MySQL | `` `shop`.`orders` ... ORDER BY `id` desc LIMIT 10 `` |
+
+To print the generated SQL in your server log, add these `Logging` lines inside the existing `BifrostQL` section of `appsettings.json`, next to `Path` and the others, without replacing that section. Setting `SlowQueryThresholdMs` to `0` makes every query cross the slow-query threshold so it gets logged:
+
+```json
+"BifrostQL": {
+  "Logging": {
+    "LogSql": true,
+    "SlowQueryThresholdMs": 0
+  }
+}
+```
+
+Each root field logs one entry starting with `Slow query: Table=<table name>`, where `Table=` holds the table you queried (for example, `Slow query: Table=orders`).
+
+## Where the engines differ
+
+This one `orders` request gave identical JSON on SQL Server, PostgreSQL, and MySQL, and the list below shows what can differ. Filter predicates run in the database, so your collation (the database's text-comparison rules) decides matches. The databases these examples ran on used `SQL_Latin1_General_CP1_CI_AS` on SQL Server, `en_US.utf8` on PostgreSQL, and `utf8mb4_0900_ai_ci` on MySQL:
+
+| Filter on `customers` | SQL Server | PostgreSQL | MySQL |
+| --- | --- | --- | --- |
+| `name: { _eq: "ada park" }` | Match | Empty | Match |
+| `name: { _contains: "ADA" }` | Match | Empty | Match |
+| `name: { _icontains: "ADA" }` | Match | Match | Match |
+| `name: { _eq: "Ada Park " }` | Match | Empty | Empty |
+
+Use `_icontains` for case-insensitive substring matching across SQL Server, PostgreSQL, and MySQL. In our tests on SQLite, `_eq` is case-sensitive and `_contains` is case-insensitive.
+
+- **`NULL` sort order:** `_asc` puts `NULL` first on SQL Server and MySQL, and last on PostgreSQL; `_desc` reverses that.
+- **Unquoted names:** PostgreSQL folds unquoted identifiers to lowercase when storing them, so `ShipDate` becomes `shipdate` on PostgreSQL and `shipDate` on SQL Server and MySQL.
+- **Date and time types:** SQL Server `datetime2` and MySQL `datetime` map to GraphQL `DateTime`, while PostgreSQL `timestamp` maps to `String` and refuses a `DateTime` variable. For one offset timestamp (`2026-03-05T14:30:00+02:00`), these are the values we measured: SQL Server kept `+02:00`, PostgreSQL returned UTC (`2026-03-05T12:30:00+00:00`), and MySQL returned `2026-03-05T12:30:00` with no offset.
+- **Decimal averages:** `_avg` differs in trailing digits by engine; on `shop`, the average product price is `"115.166666"` on SQL Server, `"115.1666666666666667"` on PostgreSQL, `"115.166667"` on MySQL, and `"115.166666666667"` on SQLite.
+- **MySQL foreign keys:** In our tests, MySQL ignores column-level `REFERENCES` without creating a constraint, so the database won't refuse an order for a missing customer even though nested fields still work by name. Use table-level `FOREIGN KEY (...) REFERENCES ...` clauses to enforce the constraint. Foreign-key refusals share `FOREIGN_KEY_VIOLATION` across engines, while `extensions.constraint` carries the engine's constraint name.
+- **`_dbSchema` column types:** Column type names in `_dbSchema` are the engine's own, so they differ.
+
+See the [SQL dialect reference](/BifrostQL/reference/dialects/) for per-engine SQL details.
+
+## Provider detection and names
+
+When `BifrostQL:Provider` is omitted, BifrostQL checks the connection string for SQLite, PostgreSQL, MySQL, and SQL Server in that order, failing rather than guessing if nothing matches. After SQLite and PostgreSQL are checked, `Uid=` or `Port=` selects MySQL by itself, `Pwd=` selects MySQL only when the string has no `User Id=`, and `SslMode=` selects MySQL only together with `Server=`. A MySQL string with `Server=`, `User=`, and `Password=` and none of those keys falls through to SQL Server.
+
+Accepted `BifrostQL:Provider` values are case-insensitive:
+
+| Engine | Accepted values |
+| --- | --- |
+| SQL Server | `sqlserver`, `mssql` |
+| PostgreSQL | `postgresql`, `postgres`, `npgsql`, `pgsql` |
+| MySQL | `mysql`, `mariadb` |
+| SQLite | `sqlite` |
+
+## When it fails
+
+Missing connection or auth config stops startup:
+
+- **`Connection string has not been explicitly set and config is missing bifrost connection string (Parameter 'config')`**: `BindStandardConfig` found no `ConnectionStrings:bifrost` entry, so add it to `appsettings.json`.
+- **`GraphQL auth is enabled and JwtSettings is missing from config (Parameter 'config')`**: Authentication is on without `JwtSettings`; add `JwtSettings`, or use `"DisableAuth": true` locally.
+
+An unknown `Provider` name, an unregistered dialect factory, or an undetectable connection string leaves the host running. Every request then returns HTTP 200 with `"The server's BifrostQL configuration is invalid; an operator must correct it. The server log names the problem."` Check the server log for the cause:
+
+- **`No factory registered for provider '<Provider>'. Add a reference to the appropriate BifrostQL dialect package ...`**: Install that engine's dialect package, call `DbConnFactoryResolver.Register` before `builder.Build()`, and make sure `BifrostQL:Provider` isn't left over from another engine.
+- **`Could not detect a database provider from the connection string. Pass the provider explicitly (sqlserver, postgresql, mysql, sqlite) or use a connection string with recognizable keys.`**: Auto-detection found no match, so set `BifrostQL:Provider` in `appsettings.json`.
+- **`Unknown provider '<value>'. Supported values: sqlserver, postgresql, postgres, mysql, mariadb, sqlite.`**: `BifrostQL:Provider` has an unrecognized name; pick a value from the table above.
+
+**`Database connection failed`**: The host stays up and every request gets that message. The server log has the reason after `Schema resolution failed:`, for example `Login failed for user 'sa'`. Check the address, user, and password, then restart the host.
+
+If a query in GraphiQL returns **`Cannot query field '<name>' on type 'database'.`** instead of rows, no table in your database matched that field name. Open the Docs panel to check the exact spelling.
+
+## Related
+
+- [Ready-made database schemas](/BifrostQL/getting-started/app-schemas/): eight larger sample databases when you want more tables than `shop`.
+- [Filtering, sorting, and paging](/BifrostQL/guides/queries/): filter operators, sort enums, and paging options when you build real queries.
+- [Automatic table joins](/BifrostQL/guides/joins/): how foreign keys become nested GraphQL fields.
+- [Insert, update, upsert, delete](/BifrostQL/guides/mutations/): single-row, batch, and nested writes once reads work.
+- [Configuration reference](/BifrostQL/reference/configuration/): every `BifrostQL` setting in one table.

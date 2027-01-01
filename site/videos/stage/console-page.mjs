@@ -65,7 +65,7 @@ export function consolePage({title = 'Console'} = {}) {
   .note{display:none;align-items:baseline;gap:14px;padding:10px 18px;border-top:1px solid var(--line);background:#11161d;font:600 17px 'JetBrains Mono','DejaVu Sans Mono',monospace;color:var(--mut)}
   .note.on{display:flex}.note code{color:var(--ink)}
   .hero.small strong{font-size:34px;color:var(--ink)}
-  .hero.bad strong{color:var(--bad);font-size:34px;line-height:1.2;white-space:normal;min-width:0}
+  .hero.bad strong{color:var(--bad);font-size:34px;line-height:1.2;white-space:normal;min-width:0;overflow-wrap:anywhere}
   .hero.flash strong{animation:f .9s ease-out}@keyframes f{from{background:rgba(63,185,80,.35)}to{background:transparent}}
   .hero.bad.flash strong{animation-name:fb}@keyframes fb{from{background:rgba(255,123,114,.3)}to{background:transparent}}
   .idle{color:var(--mut)}

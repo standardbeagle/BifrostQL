@@ -128,7 +128,7 @@ try {
     if (i > 0) await page.goto(s.url);
     console.log(`[dry ${stamp()}] segment ${s.id}`);
     const mod = await import(pathToFileURL(path.resolve(dir, s.script)).href);
-    if (mod.setup) await mod.setup(d);
+    if (mod.setup) d.prep = await mod.setup(d); // as the recorder does
     await mod.default(d);
     for (const a of after) {
       const r = await fetch(`${new URL(page.url()).origin}/__stage/${a}`, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}'});

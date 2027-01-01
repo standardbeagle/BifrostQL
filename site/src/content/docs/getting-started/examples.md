@@ -1,153 +1,204 @@
 ---
-title: "BifrostQL Example Projects You Can Run"
-description: "Clone the BifrostQL repo and run example projects: HTML forms, React data editor, Vite host, LLM chat SPA, and ASP.NET GraphQL servers."
+title: "BifrostQL Example Projects"
+description: "Six BifrostQL example projects: a hosted GraphQL web app, HTML forms, a reference server, a React data editor package, a Vite host, and an LLM chat app."
 ---
 
-The [BifrostQL repository](https://github.com/standardbeagle/BifrostQL) ships runnable examples under `examples/`, `samples/`, and `src/BifrostQL.Host`. Clone the repo to run them locally:
+The [BifrostQL repository](https://github.com/standardbeagle/BifrostQL) holds six example projects to try before wiring BifrostQL into your own database: five you run, and `examples/edit-db`, the source of the editor package that you build. Start with `samples/HostedSpa`, which needs no database setup or Node.js. If you'd rather build an API over your own SQL database from scratch, follow the [Quickstart](/BifrostQL/getting-started/) instead.
+
+## Before you start
+
+Clone the repository once; every example runs inside it:
 
 ```bash
 git clone https://github.com/standardbeagle/BifrostQL
 cd BifrostQL
 ```
 
-## Prerequisites
-
-- **.NET 11 SDK** (pinned in `global.json`), plus the .NET 10 runtime for the `net10.0`-only apps. `examples/forms-sample` targets `net9.0`, so it also needs the .NET 9 runtime. `samples/HostedSpa` and `src/BifrostQL.Host` target `net9.0`, `net10.0`, and `net11.0`, so `dotnet run` needs `--framework`.
-- **Node.js 22.12 or later and pnpm 11** (`packageManager: pnpm@11.1.1`) for the JavaScript and TypeScript examples. Run `pnpm install` once at the repo root to install the workspace.
-- **`sqlite3` CLI and an Anthropic API key** (`ANTHROPIC_API_KEY`) if you run `examples/chat`.
+All examples need the .NET 11 SDK (pinned by `global.json`) and the .NET 10 ASP.NET Core runtime. The three JavaScript examples (`edit-db`, `host-edit-db`, and `chat`) also need Node.js 22.12 or later, pnpm 11.1.1 (the version the repository pins), and one `pnpm install` at the repository root. `examples/chat` also needs the `sqlite3` CLI and an Anthropic API key in `ANTHROPIC_API_KEY`.
 
 ## Examples at a glance
 
-| Example | What it shows | Needs a database | Start command |
-| --- | --- | --- | --- |
-| `examples/forms-sample` | Server-rendered HTML forms, list views, detail views, validation | No (in-memory) | `dotnet run --project examples/forms-sample/forms-sample.csproj` |
-| `examples/edit-db` | Source for `@standardbeagle/edit-db` React data editor package | Via host API | `pnpm --sort --filter "@standardbeagle/edit-db..." build` |
-| `examples/host-edit-db` | Minimal Vite + React app hosting `<Editor />` | Yes (running BifrostQL server) | `pnpm --sort --filter "host-edit-db^..." build && pnpm --dir examples/host-edit-db dev` |
-| `examples/chat` | Streaming LLM chat SPA with explore, media, and plan connectors | Local SQLite (`chat-demo.db`) | `pnpm --sort --filter "bifrostql-chat-example^..." build && pnpm --dir examples/chat dev` |
-| `samples/HostedSpa` | ASP.NET Core host serving a pre-built Vite SPA and `/graphql` together | No (auto-seeded SQLite) | `dotnet run --project samples/HostedSpa --framework net10.0` |
-| `src/BifrostQL.Host` | Reference ASP.NET Core GraphQL server with all four SQL dialects | Yes (configured connection string) | `dotnet run --project src/BifrostQL.Host --framework net10.0` |
+| Example | Port | What it shows |
+| --- | --- | --- |
+| [`samples/HostedSpa`](#run-the-hosted-spa-first) | `5000` | Hosted GraphQL API and pre-built SPA over an auto-seeded SQLite database |
+| [`examples/forms-sample`](#schema-driven-html-forms) | `5000` | Server-rendered HTML forms, list and detail views, and in-memory edits |
+| [`src/BifrostQL.Host`](#reference-graphql-host) | `5077` (`7077` HTTPS) | Standalone ASP.NET Core GraphQL server for your own database |
+| [`examples/edit-db`](#embeddable-react-data-editor) | None | Source for the `@standardbeagle/edit-db` React data editor package |
+| [`examples/host-edit-db`](#minimal-vite-editor-host) | `5173` | Minimal Vite and React app mounting `<Editor />` against a BifrostQL server |
+| [`examples/chat`](#llm-chat-with-connectors) | `5173` (`5077` host) | Vite and React chat app wired to BifrostQL's chat module and three connectors |
 
-## Schema-driven HTML forms (`examples/forms-sample`)
+Samples on the same port can't run at the same time, so stop one before starting another.
 
-An ASP.NET Core app that renders BifrostQL's HTML forms over in-memory data, with no database required:
+## Run the hosted SPA first
 
-```bash
-dotnet run --project examples/forms-sample/forms-sample.csproj
-```
-
-Open `http://localhost:5000` to see the index page, or open a route directly:
-
-| Route | What you see |
-| --- | --- |
-| `/demo/insert/Products` | Insert form with text, number (`Price` min/max/step), textarea, checkbox, file upload (`Image` with `accept`), category FK dropdown, and `Status` enum radios |
-| `/demo/insert/Customers` | Metadata-driven `email` and `tel` inputs (with pattern validation) and a country select |
-| `/demo/insert/Orders` | Foreign-key dropdowns for Customers and Products plus an order status enum |
-| `/demo/update/Products/1` | Update form pre-populated with Product #1 (`Wireless Mouse`) |
-| `/demo/delete/Products/1` | Delete confirmation form for Product #1 |
-| `/demo/view/Products/1` | Read-only detail view rendered as a definition list with formatted values |
-| `/demo/list/Products` | Paginated list view with sortable headers and a search form (also works for `Customers` and `Orders`) |
-| `/demo/validation/Products` | Validation error messages with ARIA attributes on invalid `Name` and `Price` inputs |
-
-The app loads `wwwroot/bifrost-forms-enhance.js` for progressive enhancement (client-side validation, delete confirmation, and image file preview) and `wwwroot/bifrost-forms.css` for default styling via `--bf-*` CSS custom properties.
-
-The included `schema.sql` creates the equivalent SQL Server schema if you want to run the same shape against a live BifrostQL connection.
-
-## Embeddable React data editor (`examples/edit-db`)
-
-The source of [`@standardbeagle/edit-db`](https://www.npmjs.com/package/@standardbeagle/edit-db), the React data editor used throughout the [case studies](/BifrostQL/case-studies/). Browse it to see how the schema-driven forms, data table, and mutation hooks are built; consume it from npm in your own app:
-
-```bash
-npm install @standardbeagle/edit-db @tanstack/react-query
-```
-
-Or with pnpm:
-
-```bash
-pnpm add @standardbeagle/edit-db @tanstack/react-query
-```
-
-`@standardbeagle/edit-db` requires React 18 (18.2 or newer) or 19 and declares `@tanstack/react-query` `^5.0.0` as a peer dependency.
-
-See the [Embeddable Data Editor guide](/BifrostQL/guides/embedded-editor/) for integration, props, and theming.
-
-## Minimal Vite editor host (`examples/host-edit-db`)
-
-A one-component Vite + React app that hosts `<Editor />` against a local BifrostQL endpoint. Use it as a starting template for an admin front end.
-
-Before starting it, run a BifrostQL server that allows cross-origin requests from the Vite dev server (for example, `src/BifrostQL.Host` in the `Development` environment) and build the workspace editor package with its own workspace dependencies (`pnpm --sort --filter "host-edit-db^..." build`). Then update `<Editor uri="..." />` in `examples/host-edit-db/src/App.tsx`. It ships hardcoded to `https://localhost:7077/raw`; change it to your server's GraphQL endpoint (such as `https://localhost:7077/graphql` or `http://localhost:5077/graphql`).
-
-```bash
-pnpm install
-pnpm --sort --filter "host-edit-db^..." build
-pnpm --dir examples/host-edit-db dev
-```
-
-Open `http://localhost:5173`. Once connected, the page renders the `Host Edit DB` heading and the table navigator populated from your server's `_dbSchema` query.
-
-## Streaming LLM chat with connectors (`examples/chat`)
-
-A Vite + React SPA over BifrostQL's chat module that lists conversations over GraphQL, streams completions over server-sent events, and exercises all three chat connectors: `explore` (`orders`, `blog_posts`), `media` (`products`), and `plan` (`publish_schedule`, with approve/deny cards).
-
-1. Seed the local SQLite database. Run this from the repo root; the file goes in the host's project directory, because that is where the host resolves the relative `chat-demo.db` path:
-
-```bash
-sqlite3 src/BifrostQL.Host/chat-demo.db < examples/chat/sample/chat-demo.sql
-```
-
-2. Start `src/BifrostQL.Host` with the committed `ChatDemo` profile (which uses `chat-demo.db`, enables `BifrostQL:Chat`, and stamps a dev-only identity). Pass `--no-launch-profile`: otherwise `launchSettings.json` resets the environment to `Development`. Without the launch profile the URL has to be set explicitly. Startup fails without an Anthropic API key:
-
-```bash
-export ANTHROPIC_API_KEY=sk-ant-...
-ASPNETCORE_ENVIRONMENT=ChatDemo ASPNETCORE_URLS=http://localhost:5077 \
-  dotnet run --project src/BifrostQL.Host --framework net10.0 --no-launch-profile
-```
-
-The host listens on `http://localhost:5077`.
-
-3. Build the chat client it imports, then start the Vite dev server in a second terminal:
-
-```bash
-pnpm --sort --filter "bifrostql-chat-example^..." build
-pnpm --dir examples/chat dev
-```
-
-Open `http://localhost:5173`. Vite proxies `/graphql` and `/_chat` to `http://localhost:5077` (set `BIFROST_URL` to override). Create a conversation and ask about pending orders or product images to verify streaming and connector responses.
-
-See the [LLM Chat Endpoints guide](/BifrostQL/guides/llm-chat/), [Chat over Your Tables](/BifrostQL/concepts/chat/), and [Chat Connectors](/BifrostQL/guides/chat-connectors/) for the server contract and metadata keys.
-
-## Hosted SPA and GraphQL API (`samples/HostedSpa`)
-
-A single ASP.NET Core host that serves both a BifrostQL GraphQL API (`/graphql`) and a pre-built Vite SPA (`/`) from the same origin, with no CORS configuration. On first run it creates and seeds `hostedspa-sample.db` (SQLite) and wires local DB-backed auth, policy metadata (`policy-default: deny`), an app-metadata overlay (`/_app-metadata`), and sidecar workflows (`/workflows`).
+`samples/HostedSpa` seeds `samples/HostedSpa/hostedspa-sample.db` (SQLite) on first launch and serves a pre-built Vite single-page application (SPA) beside `/graphql` on the same origin, so no cross-origin (CORS) setup is needed. Pass `--framework net10.0` here and on `src/BifrostQL.Host` because both target multiple .NET frameworks:
 
 ```bash
 dotnet run --project samples/HostedSpa --framework net10.0
 ```
 
-Open the printed URL (`http://localhost:5000` by default) to load the SPA, or open `/playground` for GraphiQL. Anonymous callers can read `widgets`; sign in with the seeded sample admin (`admin@riverside-tennis.example` / `ChangeMe!2024`) to access the policy-protected membership tables.
+Open `http://localhost:5000` for the web app or `http://localhost:5000/playground` for GraphiQL (the browser query page). If startup fails, check that the .NET 11 SDK and .NET 10 runtime are installed and port `5000` is free.
 
-See the [Hosted SPA / API Mode guide](/BifrostQL/guides/hosted-spa/) for the routing order and dev-proxy workflow.
+Because the sample sets `policy-default: deny`, anonymous callers can read only `widgets`. Paste this query into `/playground` before signing in:
 
-## Reference ASP.NET GraphQL host (`src/BifrostQL.Host`)
-
-A standalone ASP.NET Core server that registers all four SQL dialects (SQL Server, PostgreSQL, MySQL, and SQLite) and wires JWT/cookie auth plus opt-in HTTP/3, MCP over HTTP, and LLM chat endpoints.
-
-Set `ConnectionStrings:bifrost` (and `BifrostQL:Provider` if you are not using SQL Server) in `src/BifrostQL.Host/appsettings.Development.json`, then run:
-
-```bash
-dotnet run --project src/BifrostQL.Host --framework net10.0
+```graphql
+{
+  widgets(sort: [id_asc]) {
+    total
+    data { name color }
+  }
+}
 ```
 
-In `Development`, the host listens on `https://localhost:7077` and `http://localhost:5077` with CORS enabled. Open `http://localhost:5077/edit` for the GraphiQL playground or send POST requests to `http://localhost:5077/graphql`.
+It returns the three seeded widgets:
 
-## Case studies
+```json
+{
+  "data": {
+    "widgets": {
+      "total": 3,
+      "data": [
+        { "name": "Sprocket", "color": "red" },
+        { "name": "Gear", "color": "blue" },
+        { "name": "Cog", "color": "green" }
+      ]
+    }
+  }
+}
+```
 
-The [case studies](/BifrostQL/case-studies/) walk complete, simulated deployments — a web admin beside a legacy WPF app, a two-tier admin portal, and a multi-tenant SaaS back office — with full server configuration and client code.
+- **Before signing in:** `_dbSchema` (the query field that lists the tables you may see) returns `widgets` alone, and `/_app-metadata` returns `401`.
+- **In the web app:** Sign in as `admin@riverside-tennis.example` / `ChangeMe!2024` to unlock the membership tables and `/workflows/membership/*` endpoints for check-in, payments, and renewals. The `password_hash` column stays hidden from GraphQL.
+
+To sign in from a script, save the session cookie and send it to `/auth/session`:
+
+```bash
+curl -i -c cookies.txt http://localhost:5000/auth/login -H "Content-Type: application/json" -d '{"login":"admin@riverside-tennis.example","password":"ChangeMe!2024"}'
+curl -b cookies.txt http://localhost:5000/auth/session
+```
+
+The first command returns `204` and saves the cookie to `cookies.txt`, and the second returns JSON with `"email":"admin@riverside-tennis.example"` and `"roles":["admin"]`. Sending `username` instead of `login` fails with `400`.
+
+See the [Hosted SPA / API Mode guide](/BifrostQL/guides/hosted-spa/) for routing order and dev-proxy setup.
+
+## Schema-driven HTML forms
+
+`examples/forms-sample` renders BifrostQL's HTML forms over in-memory tables, with no database:
+
+```bash
+dotnet run --project examples/forms-sample/forms-sample.csproj
+```
+
+Open `http://localhost:5000` for the index, or go straight to a route:
+
+| Route | What you see |
+| --- | --- |
+| `/demo/new/Products` | Product insert form: text, `Price` with min/max/step, textarea, checkbox, `Image` upload (`accept`), category dropdown, `Status` radios |
+| `/demo/new/Customers` | Customer insert form: `email` and `tel` inputs with pattern validation, country select |
+| `/demo/new/Orders` | Order insert form: Customer and Product dropdowns, status enum |
+| `/demo/edit/Products/1` | Edit form pre-filled with Product #1 (`Wireless Mouse`) |
+| `/demo/delete/Products/1` | Delete confirmation for Product #1 |
+| `/demo/view/Products/1` | Read-only detail view for Product #1 |
+| `/demo/list/Products` | Paginated, sortable, searchable list (also works for `Customers` and `Orders`) |
+| `/demo/validation/Products` | Always the same sample errors on `Name` and `Price`, whatever you submit |
+
+Submitting a form checks the antiforgery token, validates input, updates the in-memory rows, and redirects to the list; rows reset on restart. `/bifrost-forms-enhance.js` adds delete confirmation and image preview, and `/bifrost-forms.css` provides default styling.
+
+## Reference GraphQL host
+
+`src/BifrostQL.Host` is a standalone ASP.NET Core GraphQL server with SQL Server, PostgreSQL, MySQL, and SQLite registered. Pass your connection string in `ConnectionStrings__bifrost`. The command below assumes the SQL Server `shop` database already exists (the [Quickstart](/BifrostQL/getting-started/) creates it), with `xxx` standing for your own password; see [Connect a Database](/BifrostQL/getting-started/connect-a-database/) for other engines:
+
+```bash
+ConnectionStrings__bifrost="Server=localhost;Database=shop;User Id=sa;Password=xxx;TrustServerCertificate=True" \
+  dotnet run --project src/BifrostQL.Host --framework net10.0
+```
+
+`dotnet run` starts it in the `Development` environment on `https://localhost:7077` and `http://localhost:5077` with wildcard CORS (`*`). Open `http://localhost:5077/edit` for GraphiQL or `POST` to `http://localhost:5077/graphql`. On `shop`, this query returns two orders with their customers:
+
+```graphql
+{
+  orders(limit: 2) {
+    data { id customers { name } }
+  }
+}
+```
+
+```json
+{
+  "data": {
+    "orders": {
+      "data": [
+        { "id": 1, "customers": { "name": "Ada Park" } },
+        { "id": 2, "customers": { "name": "Ben Ortiz" } }
+      ]
+    }
+  }
+}
+```
+
+## Embeddable React data editor
+
+Run `pnpm install` from [Before you start](#before-you-start) first, then build [`@standardbeagle/edit-db`](https://www.npmjs.com/package/@standardbeagle/edit-db) from its source in `examples/edit-db`:
+
+```bash
+pnpm --sort --filter "@standardbeagle/edit-db..." build
+```
+
+It requires React `^18.2.0` or `^19.0.0` and `@tanstack/react-query` `^5.0.0` as peer dependencies. See the [Embeddable Data Editor guide](/BifrostQL/guides/embedded-editor/) for installation, props, and theming.
+
+## Minimal Vite editor host
+
+This sample needs `pnpm install` from [Before you start](#before-you-start). `examples/host-edit-db` is a minimal Vite and React app that mounts `<Editor />` against a local BifrostQL server.
+
+Start a server that allows CORS from Vite, such as `src/BifrostQL.Host`. The app calls `http://localhost:5077/graphql` (the address of `src/BifrostQL.Host`); change `uri` in `examples/host-edit-db/src/App.tsx` only for another server. Build the workspace editor and start Vite:
+
+```bash
+pnpm --sort --filter "host-edit-db^..." build
+pnpm --dir examples/host-edit-db dev
+```
+
+Open `http://localhost:5173` to see the `Host Edit DB` heading with the editor below it. If no tables load, check that the server is running at `http://localhost:5077/graphql` and allows CORS from `http://localhost:5173`.
+
+## LLM chat with connectors
+
+This sample needs `pnpm install` from [Before you start](#before-you-start), plus `sqlite3` and `ANTHROPIC_API_KEY`. `examples/chat` is a Vite and React chat app over BifrostQL's chat module that wires three connectors to SQLite tables: `explore` on `orders` and `blog_posts`, `media` on `products`, and `plan` on `publish_schedule` (inserts and updates waiting for your approval).
+
+1. Seed SQLite into `src/BifrostQL.Host/` (the host resolves `chat-demo.db` relative to its project directory):
+
+   ```bash
+   sqlite3 src/BifrostQL.Host/chat-demo.db < examples/chat/sample/chat-demo.sql
+   ```
+
+   That populates `orders` (6 rows), `products` (3 rows), `blog_posts` (3 rows), and `publish_schedule`.
+
+2. Start `src/BifrostQL.Host` in the `ChatDemo` environment (`appsettings.ChatDemo.json`). `ANTHROPIC_API_KEY` must be set in this terminal. `--no-launch-profile` keeps `launchSettings.json` from setting the environment back to `Development`. It also drops the default address, so `ASPNETCORE_URLS` sets it:
+
+   ```bash
+   ASPNETCORE_ENVIRONMENT=ChatDemo ASPNETCORE_URLS=http://localhost:5077 \
+     dotnet run --project src/BifrostQL.Host --framework net10.0 --no-launch-profile
+   ```
+
+   The host listens on `http://localhost:5077`, opens `chat-demo.db`, enables the chat endpoints, and logs:
+
+   > `BifrostQL:DevIdentity is set: every request runs as 'demo-user'. Demo/development use only.`
+
+   Keep `ChatDemo` local because that dev identity bypasses authentication. Without an Anthropic API key, startup stops with:
+
+   > `The Anthropic chat completion service has no ApiKey. Set 'BifrostQL:Chat:ApiKey' in configuration or the ANTHROPIC_API_KEY environment variable.`
+
+3. In a second terminal, build the workspace chat client and start Vite:
+
+   ```bash
+   pnpm --sort --filter "bifrostql-chat-example^..." build
+   pnpm --dir examples/chat dev
+   ```
+
+   Open `http://localhost:5173`. Vite proxies `/graphql` to `http://localhost:5077` (set `BIFROST_URL` to override).
+
+See [LLM Chat Endpoints](/BifrostQL/guides/llm-chat/), [Chat over Your Tables](/BifrostQL/concepts/chat/), and [Chat Connectors](/BifrostQL/guides/chat-connectors/) for the server contract and metadata keys.
 
 ## Related
 
-- [Installation & Setup](/BifrostQL/getting-started/)
-- [Connect a Database](/BifrostQL/getting-started/connect-a-database/)
-- [Embeddable Data Editor](/BifrostQL/guides/embedded-editor/)
-- [Hosted SPA / API Mode](/BifrostQL/guides/hosted-spa/)
-- [LLM Chat Endpoints](/BifrostQL/guides/llm-chat/)
-- [Configuration Reference](/BifrostQL/reference/configuration/)
+- [Connect a Database](/BifrostQL/getting-started/connect-a-database/): dialect packages and connection factories when you wire up SQL Server, PostgreSQL, MySQL, or SQLite.
+- [Configuration Reference](/BifrostQL/reference/configuration/): connection strings, auth settings, and metadata keys for your own host.
+- [Case Studies](/BifrostQL/case-studies/): larger worked examples once you've tried the local samples.

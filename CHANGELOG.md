@@ -638,6 +638,19 @@ apply each breaking or behaviour-change step on the way.
   the others answer "The server's encryption keys are unavailable; …", where they showed
   `AUTHENTICATION_TAG_MISMATCH` and `DATABASE_ERROR`, and the log names the key the root key does not open.
 
+- **A provider connection that cannot be stored is refused before the person leaves for the provider.** A token column
+  that is not both `encrypt` and `visibility: hidden`, a missing encryption key or a missing connections table was found
+  only after the person had approved. Connecting now answers "Not set up on this installation." at the start, opens no
+  row, and the log names the column or setting. Pasted keys and a disconnect answer the same sentence with status 500.
+- **Tokens that could not be stored are revoked at the provider.** When the save fails after the approval, the new tokens
+  are revoked (with a `RevokeUrl`), the connection's status becomes `error` instead of staying `connecting`, and the log
+  line gives the reason, which was empty before.
+- **A host built with `AddBifrostEndpoints` refuses `Connectors` settings it does not serve.** Such a host has no connect
+  endpoints, so the settings did nothing and every address answered 404. The host now stops at startup and names the
+  setting. Providers that only the HTTP connector sink reads are still accepted.
+- **A read-only person is told about their sign-in, not about a token.** The connect and API-token endpoints answer "Your
+  sign-in can only read, so it cannot do this."; the code is still `TOKEN_READ_ONLY`.
+
 - **A configuration fault no longer answers "Database connection failed."** A name in `operations` that nobody
   registered, two operations under one name, an operation named like a generated field, a provider with no registered
   factory or an unknown name, a metadata rule that does not parse and a profile that widens a base rule all sent the

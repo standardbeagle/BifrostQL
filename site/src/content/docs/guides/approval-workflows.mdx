@@ -141,7 +141,7 @@ BifrostQL commits one `pending` row to `pending_changes`, skips the `UPDATE` on 
 
 `PENDING_APPROVAL` means the change is saved in the queue. A client should display a "waiting for approval" state and shouldn't send the mutation again, because retrying queues a second pending row.
 
-Querying product `1` by its primary key with `_primaryKey` ([Primary-key lookup](/BifrostQL/guides/queries/#primary-key-lookup)) confirms the live price hasn't changed. `DECIMAL` values come back as strings:
+Querying product `1` by its primary key with `_primaryKey` ([Looking up a row by primary key](/BifrostQL/guides/queries/#looking-up-a-row-by-primary-key)) confirms the live price hasn't changed. `DECIMAL` values come back as strings:
 
 ```graphql
 {

@@ -302,8 +302,7 @@ apply each breaking or behaviour-change step on the way.
   A change that writes an infinity or a NaN to a floating-point column could not be queued at all.
   A time that server code or a typed protocol sends is now written as the same write without the gate writes it, in
   every date-time column and not only the concurrency token. MySQL refused such a UTC time with `INVALID_VALUE` at
-  `approve`, a SQL Server `datetime` refused one with more than three fraction digits, and SQLite stored it in another
-  spelling.
+  `approve`, and SQLite stored the time in another spelling.
 
 - **A `pattern`, `minlength` or `maxlength` the server cannot use is refused at startup.** A pattern with a
   backreference or a lookaround loaded, and then every write with a value in that column answered `DATABASE_ERROR`; a

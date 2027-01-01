@@ -163,8 +163,7 @@ namespace BifrostQL.Core.Modules.Approval
 
         /// <summary>
         /// Requester-context entry: the queued columns that held a <see cref="DateTime"/>. The JSON payload
-        /// spells one as text, which not every engine reads (MySQL refuses the <c>Z</c> of a UTC time, SQL
-        /// Server's <c>datetime</c> a seven-digit fraction) and which SQLite stores as it is spelled.
+        /// spells one as text: MySQL refuses the <c>Z</c> of a UTC time, and SQLite stores the text as it is.
         /// </summary>
         private const string TimeColumnsKey = "bifrost.approval.time-columns";
 

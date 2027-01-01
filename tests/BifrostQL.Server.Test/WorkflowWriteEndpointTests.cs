@@ -21,7 +21,6 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Logging.Testing;
 using Xunit;
 
@@ -185,7 +184,7 @@ public sealed class WorkflowWriteEndpointTests : IAsyncLifetime
             .AddSingleton(_host.Services.GetRequiredService<IQueryIntentExecutor>())
             .AddSingleton(_host.Services.GetRequiredService<IMutationIntentExecutor>())
             .AddSingleton(options)
-            .AddSingleton(RespScanCursorKey.Resolve(options, NullLogger.Instance))
+            .AddSingleton(new RespScanCursorPolicy(options.ScanCursorTtl))
             .BuildServiceProvider();
         await using var fixture = await RespFixture.StartAsync(
             new FakeRespCredentialStore().Add("u", "pw", principal), services, options, RespDataHandlers.All());

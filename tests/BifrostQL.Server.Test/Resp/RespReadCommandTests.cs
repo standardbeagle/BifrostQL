@@ -235,8 +235,6 @@ namespace BifrostQL.Server.Test.Resp
             new("Scan_NoArguments", "SCAN", "reply[0] = -ERR wrong number of arguments for 'scan' command"),
         ];
 
-        private static readonly byte[] CursorSecret = Encoding.UTF8.GetBytes("resp-scan-cursor-test-secret");
-
         private static readonly IRespCommandHandler[] Handlers =
         [
             new RespGetCommandHandler(), new RespMGetCommandHandler(), new RespExistsCommandHandler(), new RespTypeCommandHandler(),
@@ -265,8 +263,8 @@ namespace BifrostQL.Server.Test.Resp
                 if (arguments is ["SCAN", "next", ..])
                     arguments[1] = next;
                 else if (arguments is ["SCAN", ['a', 't', ':', .. var key], ..])
-                    arguments[1] = RespScanCursor.Issue([key], DateTimeOffset.UtcNow,
-                        new RespScanBinding("dbo.widgets", "widgets:*", RespScanCursor.FingerprintIdentity(session.UserContext)), CursorSecret);
+                    arguments[1] = session.ScanCursors.Issue([key],
+                        new RespScanBinding("dbo.widgets", "widgets:*", ProtocolIdentityFingerprint.Of(session.UserContext)), DateTimeOffset.UtcNow);
 
                 var reply = await Handlers.Single(h => h.Name == arguments[0])
                     .HandleAsync(new RespCommandContext(arguments, session, services, null), CancellationToken.None);
@@ -307,7 +305,7 @@ namespace BifrostQL.Server.Test.Resp
 
         private static ServiceProvider Services(FakeReadExecutor executor) => new ServiceCollection()
             .AddSingleton<IQueryIntentExecutor>(executor)
-            .AddSingleton(new RespScanCursorKey(CursorSecret, TimeSpan.FromMinutes(10)))
+            .AddSingleton(new RespScanCursorPolicy(TimeSpan.FromMinutes(10)))
             .BuildServiceProvider();
 
         private static IDbTable Users(string schema, string graphQlName = "users") =>

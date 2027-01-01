@@ -1,0 +1,104 @@
+WEBVTT
+
+00:00:00.114 --> 00:00:02.305
+In the shop's web app, Wes tells Claude,
+
+00:00:02.305 --> 00:00:04.716
+"Order 4 just went out. Mark it as shipped."
+
+00:00:05.016 --> 00:00:07.267
+That lets an AI change a database row.
+
+00:00:07.267 --> 00:00:08.097
+Who checks it?
+
+00:00:09.542 --> 00:00:10.880
+If Claude can only read,
+
+00:00:10.880 --> 00:00:12.497
+Wes types the change by hand.
+
+00:00:12.497 --> 00:00:14.225
+Give it a login that can write,
+
+00:00:14.525 --> 00:00:16.794
+and it changes the row with nobody looking.
+
+00:00:18.339 --> 00:00:21.495
+BifrostQL is a .NET library that serves your SQL
+
+00:00:21.495 --> 00:00:24.519
+database as an API, with chat for your tables.
+
+00:00:24.519 --> 00:00:27.806
+One setting on orders lets Claude propose changes.
+
+00:00:28.106 --> 00:00:30.121
+Another setting allows only updates,
+
+00:00:30.121 --> 00:00:31.744
+so no inserts and no deletes.
+
+00:00:33.724 --> 00:00:36.096
+Back in the chat, Claude can only propose.
+
+00:00:36.096 --> 00:00:38.920
+The server holds the change until someone answers.
+
+00:00:38.920 --> 00:00:41.349
+If nobody does, it never runs. Your own app
+
+00:00:41.349 --> 00:00:44.003
+draws the card showing order 4, status shipped.
+
+00:00:44.303 --> 00:00:45.564
+Nothing's changed yet.
+
+00:00:45.564 --> 00:00:47.570
+The list beside it still says open.
+
+00:00:48.526 --> 00:00:50.237
+Wes presses Approve,
+
+00:00:50.537 --> 00:00:51.980
+and order 4 is shipped.
+
+00:00:51.980 --> 00:00:53.925
+Wes saw the exact change first,
+
+00:00:53.925 --> 00:00:55.557
+and didn't retype a thing.
+
+00:00:56.623 --> 00:00:58.708
+Next, Wes asks for order 1 too.
+
+00:00:58.708 --> 00:01:02.003
+The card appears, and the app lists a trail tent.
+
+00:01:02.303 --> 00:01:04.778
+Wes remembers that tent isn't packed yet,
+
+00:01:04.778 --> 00:01:06.227
+declines, and types why.
+
+00:01:06.227 --> 00:01:09.064
+Claude gets the reason, and order 1 stays open.
+
+00:01:10.876 --> 00:01:13.179
+SQL Server shows all five rows,
+
+00:01:13.479 --> 00:01:15.254
+and only order 4 is different.
+
+00:01:15.254 --> 00:01:17.265
+The table's region rule kept Wes's
+
+00:01:17.265 --> 00:01:19.277
+own list to the three west orders.
+
+00:01:19.983 --> 00:01:21.221
+Order 4 is shipped,
+
+00:01:21.221 --> 00:01:23.436
+and Wes decides which changes run.
+

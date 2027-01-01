@@ -151,12 +151,20 @@ export function createDatabase(engine, purpose, {name: fixed} = {}) {
     : engine === 'postgres'
       ? `Host=127.0.0.1;Port=${e.port};Database=${name};Username=${e.user};Password=${e.password}`
       : `Server=127.0.0.1;Port=${e.port};Database=${name};User Id=${e.user};Password=${e.password};AllowPublicKeyRetrieval=True;SslMode=Preferred`;
+  // Which database this take made: a fixed name may belong to the next take by
+  // the time this one's teardown runs, and that one must stay.
+  const mine = !fixed ? '' : engine === 'sqlserver'
+    ? `name = '${name}' AND CONVERT(varchar(23), create_date, 126) = '${/\d{4}-\d\d-\d\dT[\d:.]+/.exec(runSql(engine, `SELECT CONVERT(varchar(23), create_date, 126) FROM sys.databases WHERE name = '${name}';\nGO\n`))[0]}'`
+    : `oid = ${/\b\d+\b/.exec(runSql(engine, `SELECT 'oid ' || oid FROM pg_database WHERE datname = '${name}';`))[0]}`;
+  const stillMine = () => !fixed || /\bstill-mine\b/.test(runSql(engine, engine === 'sqlserver'
+    ? `SELECT 'still-mine' FROM sys.databases WHERE ${mine};\nGO\n` : `SELECT 'still-mine' FROM pg_database WHERE ${mine};`));
   const db = {
     engine, name, conn,
     display: conn.replace(/(Password=)[^;]*/i, '$1•••'),
     sql: (text) => runSql(engine, text, {db: name}),
     drop: () => {
       try {
+        if (!stillMine()) return log('not dropped, a later take made its own:', name);
         if (engine === 'sqlserver') runSql(engine, `ALTER DATABASE [${name}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE;\nGO\nDROP DATABASE [${name}];\nGO\n`);
         else if (engine === 'postgres') runSql(engine, `DROP DATABASE IF EXISTS "${name}" WITH (FORCE);`);
         else runSql(engine, `DROP DATABASE IF EXISTS \`${name}\`;`);
@@ -622,6 +630,20 @@ export function signedIn({issuer, audience, people}) {
 // The column names of a SELECT list: the text after AS, else the expression.
 export const selectColumns = (sql) => sql.replace(/^\s*SELECT\s+(TOP\s+\d+\s+)?/i, '').split(/\s+FROM\s+/i)[0]
   .split(/,(?![^(]*\))/).map((c) => c.trim().split(/\s+AS\s+/i).pop());
+
+// The settings and environment that let a host's chat call a real model through
+// model-proxy.mjs, which has to be running. The host trusts the proxy's
+// certificate beside the machine's own; the key it sends is this run's token.
+export function modelAccess(model, port = 5440) {
+  const dir = path.join(os.homedir(), 'work/scratch/bifrost-videos/model-proxy');
+  if (!fs.existsSync(path.join(dir, 'token'))) throw new Error('no model proxy: start site/videos/stage/model-proxy.mjs first');
+  const bundle = path.join(dir, 'bundle.crt');
+  fs.writeFileSync(bundle, fs.readFileSync('/etc/ssl/certs/ca-certificates.crt', 'utf8') + fs.readFileSync(path.join(dir, 'proxy.crt'), 'utf8'));
+  return {
+    chat: {Model: model, MaxTokens: 4096, BaseUrl: `https://localhost:${port}`},
+    env: {ANTHROPIC_API_KEY: fs.readFileSync(path.join(dir, 'token'), 'utf8').trim(), SSL_CERT_FILE: bundle},
+  };
+}
 
 // Bring a stage up from a demo's upstream script with teardown on any failure.
 export async function runUpstream(name, workDir, up, {roots = []} = {}) {

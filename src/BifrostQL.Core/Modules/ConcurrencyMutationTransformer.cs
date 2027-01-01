@@ -59,7 +59,7 @@ public sealed class ConcurrencyMutationTransformer : MetadataMutationTransformer
 
         // The token of a change that was queued without the version its requester read may be the very
         // number somebody else's edit gave the row since.
-        if (!ApprovalInterceptMutationHook.HoldsTokenAsRead(context.UserContext))
+        if (!ApprovalInterceptMutationHook.HoldsTokenAsRead(context))
             return new()
             {
                 MutationType = mutationType, Data = data,

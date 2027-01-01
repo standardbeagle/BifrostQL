@@ -241,7 +241,11 @@ namespace BifrostQL.Server.Test.Grpc
         public async Task A_request_without_the_key_names_it_only_to_a_caller_who_may_see_it(string method)
         {
             await using var harness = await GrpcRealDbHarness.StartAsync("reflection-key-" + method,
-                new[] { "*.customers { grpc-write: enabled; policy-actions: read,update,delete; policy-read-deny: id }" },
+                new[]
+                {
+                    ":root { policy-admin-role: admin }",
+                    "*.customers { grpc-write: enabled; policy-actions: read,update,delete; policy-read-deny: id }",
+                },
                 new[] { "CREATE TABLE customers (id INTEGER PRIMARY KEY, name TEXT NOT NULL)" },
                 new GrpcWireOptions { EnableWrites = true });
             var client = new GrpcWireTestClient(harness.Invoker, harness.Contract);
@@ -258,7 +262,7 @@ namespace BifrostQL.Server.Test.Grpc
 
             var admin = await SendAsync("admin");
             admin.StatusCode.Should().Be(StatusCode.InvalidArgument);
-            Everything(admin).Should().Contain("Required primary-key field is missing.");
+            Everything(admin).Should().Contain("'id'").And.Contain("Required primary-key field is missing.");
         }
     }
 }

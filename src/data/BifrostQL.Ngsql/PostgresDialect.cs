@@ -15,6 +15,12 @@ public sealed class PostgresDialect : StandardConcatDialectBase
     private static readonly RawSqlValidator RawSqlValidator = new(RawSqlLexicon.Postgres);
 
     /// <inheritdoc />
+    /// <remarks>PostgreSQL's two-argument <c>ROUND</c> takes an <c>integer</c> digit count, and
+    /// neither a <c>bigint</c> nor a <c>numeric</c> converts to one implicitly.</remarks>
+    private protected override IReadOnlyList<string> CompleteArguments(string function, IReadOnlyList<string> args)
+        => function == "ROUND" && args.Count == 2 ? new[] { args[0], $"CAST({args[1]} AS integer)" } : args;
+
+    /// <inheritdoc />
     /// <remarks>PostgreSQL: a set-returning function (<c>RETURNS TABLE</c> or <c>RETURNS SETOF</c>), which may write when declared <c>VOLATILE</c>.</remarks>
     public override string? TableFunctionSelect(string schema, string functionName, IReadOnlyList<string> parameterReferences)
         => SelectFromTableFunction(schema, functionName, parameterReferences);

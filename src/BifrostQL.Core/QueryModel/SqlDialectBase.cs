@@ -465,8 +465,8 @@ public abstract class SqlDialectBase : ISqlDialect
     }
 
     /// <summary>
-    /// The lowered arguments of the portable function <paramref name="function"/>, plus any this
-    /// dialect's spelling requires and the portable call may leave out.
+    /// The lowered arguments of the portable function <paramref name="function"/> as this
+    /// dialect's spelling takes them.
     /// </summary>
     private protected virtual IReadOnlyList<string> CompleteArguments(string function, IReadOnlyList<string> args) => args;
 

@@ -31,7 +31,8 @@ public sealed class SqlExprBuildException : Exception
 ///   <item><c>ROUND</c> takes a value and an optional digit count (0 when omitted). SQL Server's
 ///     <c>ROUND</c> mandates the count, so its dialect writes the 0; the other dialects render the
 ///     one-argument call, which is the only ROUND a PostgreSQL <c>double precision</c> value
-///     has (its two-argument form takes <c>numeric</c> alone).</item>
+///     has (its two-argument form takes a <c>numeric</c> value and an <c>integer</c> count, which its
+///     dialect casts to).</item>
 /// </list>
 /// </remarks>
 public static class SqlExprFunctions

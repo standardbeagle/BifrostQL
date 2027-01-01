@@ -438,8 +438,10 @@ public static class ComputedColumnConfigCollector
         {
             try
             {
+                // The cast keeps a whole number a long: a conditional of decimal and long is a
+                // decimal, which SQLite binds as text.
                 return text.Contains('.', StringComparison.Ordinal)
-                    ? decimal.Parse(text, System.Globalization.CultureInfo.InvariantCulture)
+                    ? (object)decimal.Parse(text, System.Globalization.CultureInfo.InvariantCulture)
                     : long.Parse(text, System.Globalization.CultureInfo.InvariantCulture);
             }
             catch (Exception ex) when (ex is FormatException or OverflowException)

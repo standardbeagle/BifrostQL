@@ -174,8 +174,32 @@ public sealed class ComputedColumnExpressionTests
         var sql = computed.RenderExpression(table, SqlServerDialect.Instance, parameters);
 
         sql.Should().Be("ROUND([first_name], @p0)");
-        parameters.Parameters.Should().ContainSingle().Which.Value.Should().Be(2L);
+        parameters.Parameters.Should().ContainSingle().Which.Value.Should().BeOfType<long>().Which.Should().Be(2L);
     }
+
+    /// <summary>PostgreSQL has no <c>round(numeric, bigint)</c>, so its dialect casts the digit count.</summary>
+    [Theory]
+    [InlineData("sqlserver", "ROUND([first_name], @p0)")]
+    [InlineData("postgres", "ROUND(\"first_name\", CAST(@p0 AS integer))")]
+    [InlineData("mysql", "ROUND(`first_name`, @p0)")]
+    [InlineData("sqlite", "ROUND(\"first_name\", @p0)")]
+    public void Collector_TwoArgumentRound_RendersForEveryDialect(string engine, string expected)
+    {
+        var table = BuildModelWithExprMetadata("rounded:Float:ROUND(firstName, 2)").GetTableFromDbName("People");
+
+        var sql = ComputedColumnConfigCollector.Find(table, "rounded")!
+            .RenderExpression(table, Dialect(engine), new SqlParameterCollection());
+
+        sql.Should().Be(expected);
+    }
+
+    private static ISqlDialect Dialect(string engine) => engine switch
+    {
+        "sqlserver" => SqlServerDialect.Instance,
+        "postgres" => PostgresDialect.Instance,
+        "mysql" => MySqlDialect.Instance,
+        _ => SqliteDialect.Instance,
+    };
 
     /// <summary>
     /// <c>ROUND(x)</c> is the only ROUND a PostgreSQL float column has; SQL Server needs the
@@ -188,13 +212,7 @@ public sealed class ComputedColumnExpressionTests
     [InlineData("sqlite", "ROUND(\"first_name\")")]
     public void Collector_OneArgumentRound_RendersForEveryDialect(string engine, string expected)
     {
-        ISqlDialect dialect = engine switch
-        {
-            "sqlserver" => SqlServerDialect.Instance,
-            "postgres" => PostgresDialect.Instance,
-            "mysql" => MySqlDialect.Instance,
-            _ => SqliteDialect.Instance,
-        };
+        var dialect = Dialect(engine);
         var table = BuildModelWithExprMetadata("rounded:Float:ROUND(firstName)").GetTableFromDbName("People");
         var parameters = new SqlParameterCollection();
 

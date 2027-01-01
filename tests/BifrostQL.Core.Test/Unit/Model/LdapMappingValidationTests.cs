@@ -329,7 +329,7 @@ public class LdapMappingValidationTests
     [Fact]
     public void Validate_CompositeMembershipRelationship_Throws()
     {
-        // A composite-key relationship is explicitly unsupported in this slice — rejected by
+        // A composite-key relationship is explicitly unsupported — rejected by
         // name rather than silently taking the first key column (composite-pk-compliance spirit).
         var model = DbModelTestFixture.Create()
             .WithModelMetadata(MetadataKeys.Ldap.BaseDn, "dc=example,dc=com")
@@ -355,7 +355,8 @@ public class LdapMappingValidationTests
         var act = () => ModelConfigValidator.Validate(model);
 
         act.Should().Throw<InvalidOperationException>()
-            .Which.Message.Should().Contain(MetadataKeys.Ldap.Member).And.Contain("composite");
+            .Which.Message.Should().Contain(MetadataKeys.Ldap.Member).And.Contain("composite")
+            .And.Contain("are not supported. Use a single-column relationship.", "an operator reads this text; it names no development stage");
     }
 
     [Fact]
@@ -408,7 +409,8 @@ public class LdapMappingValidationTests
         var act = () => ModelConfigValidator.Validate(model);
 
         act.Should().Throw<InvalidOperationException>()
-            .Which.Message.Should().Contain(MetadataKeys.Ldap.Member).And.Contain("composite");
+            .Which.Message.Should().Contain(MetadataKeys.Ldap.Member).And.Contain("composite")
+            .And.Contain("are not supported. Use a single-column relationship.", "an operator reads this text; it names no development stage");
     }
 
     [Fact]

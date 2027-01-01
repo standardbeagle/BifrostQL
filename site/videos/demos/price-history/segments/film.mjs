@@ -15,6 +15,12 @@ const TRAIL = `{
 }`;
 const price = (n) => `mutation {\n  products(update: { id: 1, price: ${n} })\n}`;
 
+// Asked before the recording starts: the film opens on this answer.
+export const setup = async (d) => {
+  await stageClient(d).act('hook', {price: 219});
+  return consoleIn(d, () => d.cf()).first({title: 'SQL Server', endpoint: 'shop', action: 'sql-rows', request: 'SELECT id, name, price FROM products ORDER BY id'});
+};
+
 export default async function run(d) {
   const stage = stageClient(d);
   const page = `${stage.base}/console`;
@@ -36,16 +42,9 @@ export default async function run(d) {
   const show = {rows: {path: 'data.productsHistory.data', title: 'trail rows', tone: {actor: '#3fb950'}}};
 
   // --- 1. Only the new price --------------------------------------------------------------------
-  await main.ready();
-  await d.stage();
-  await d.hideCursor();
-  await stage.act('hook', {price: 219});
-  await main.set(sql('SELECT id, name, price FROM products ORDER BY id'));
-  await cf().evaluate(() => window.consoleReveal());
+  must(d.prep.rows[0].price === '219.00', 'the table shows 219');
+  await main.open(table());
   const n1 = beat(d, 'n1');
-  await n1.at(1000);
-  must((await main.run()).rows[0].price === '219.00', 'the table shows 219');
-  await d.frame([table()], {pad: 60, ms: 1100, max: 1.5});
   await n1.said;
   await stage.act('hook', {price: 249});
 
@@ -53,15 +52,15 @@ export default async function run(d) {
   await settings();
   const n2 = beat(d, 'n2');
   await n2.at(6200); await light(0);
-  await n2.at(9200); await light(1);
+  await n2.at(10300); await light(1);
   await n2.said;
 
   // --- 3. Two changes, two names ------------------------------------------------------------------
   await consoleBack(ask(DANA, price(199), {hero: {path: 'data.products', label: 'product changed', small: true}, check: tent}));
   const n3 = beat(d, 'n3');
-  await n3.at(500);
+  await n3.at(6600);
   must(Number((await main.click()).data?.products) === 1 && await main.checked() === '199.00', 'Dana lowers the price');
-  await n3.at(4000);
+  await n3.at(8700);
   await main.set(ask(SAM, price(219), {hero: {path: 'data.products', label: 'product changed', small: true}, check: tent}));
   must(Number((await main.click()).data?.products) === 1 && await main.checked() === '219.00', 'Sam raises it');
   await n3.said;
@@ -76,7 +75,7 @@ export default async function run(d) {
   await cut(d, () => main.set(ask(SAM, 'mutation {\n  a: products(update: { id: 1, stock: 7 })\n  b: products(update: { id: 1, price: 219 })\n}',
     {check: {sql: 'SELECT COUNT(*) AS n FROM dbo.__history', column: 'n', label: 'SQL Server · trail rows'}})));
   const n5 = beat(d, 'n5');
-  await n5.at(700);
+  await n5.at(2400);
   const quiet = await main.click();
   must(!quiet.errors && await main.checked() === '2', `a stock change and the same price write no trail row (${JSON.stringify(quiet)})`);
   await n5.said;

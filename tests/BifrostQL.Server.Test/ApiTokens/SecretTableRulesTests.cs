@@ -1,3 +1,4 @@
+using System.Net;
 using System.Text;
 using BifrostQL.Core.Resolvers;
 using BifrostQL.TestDb;
@@ -23,13 +24,11 @@ public sealed class SecretTableRulesTests
     {
         await using var host = await StartAsync(rule, replacement);
 
-        var mint = () => host.MintAsync(Ann.Subject, Ann.Email, """{"name":"t","read_only":false}""");
+        var (status, body) = await host.MintAsync(Ann.Subject, Ann.Email, """{"name":"t","read_only":false}""");
 
-        // The test server rethrows what a real server answers with a 500.
-        if (rule is null)
-            await mint.Should().NotThrowAsync();
-        else
-            (await mint.Should().ThrowAsync<BifrostExecutionError>()).WithMessage("The API token could not be checked.");
+        status.Should().Be(rule is null ? HttpStatusCode.Created : HttpStatusCode.InternalServerError);
+        if (rule is not null)
+            body.RootElement.GetRawText().Should().Be("""{"error":"Not set up on this installation."}""");
         (await host.ScalarAsync("SELECT count(*) FROM api_tokens")).Should().Be(rule is null ? 1L : 0L);
     }
 

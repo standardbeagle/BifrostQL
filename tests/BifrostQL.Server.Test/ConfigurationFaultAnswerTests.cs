@@ -97,6 +97,52 @@ public sealed class ConfigurationFaultAnswerTests : IAsyncLifetime
         (await MessageAsync(host)).Should().Be("Database connection failed.");
     }
 
+    /// <summary>
+    /// A webhook delivery is always signed, so without a webhook-secret none is ever sent. The host
+    /// served on and showed it in one log line per attempt only.
+    /// </summary>
+    [Theory]
+    [InlineData("outbox-table: main.__outbox")]
+    [InlineData("outbox-table: main.__outbox; webhook-secret: ,")]
+    public async Task AWebhookWithoutASecret_IsRefusedAtLoad_AndTheLogNamesTheKey(string root)
+    {
+        using var host = await StartWithOutboxAsync(Webhook, root);
+
+        (await MessageAsync(host)).Should().Be(ConfigurationInvalid);
+        _logs.Messages.Should().Contain(m => m.Contains(":root [webhook-secret]", StringComparison.Ordinal)
+            && m.Contains("Cdc:WebhookUrl", StringComparison.Ordinal));
+    }
+
+    /// <summary>Controls: nothing to sign, or nothing missing.</summary>
+    [Theory]
+    [InlineData("outbox-table: main.__outbox; webhook-secret: made-up", true)]
+    [InlineData("outbox-table: main.__outbox", false)]
+    [InlineData("default-limit: 20", true)]
+    public async Task AWebhookWithASecret_OrNoWebhook_OrNoOutbox_Loads(string root, bool webhook)
+    {
+        using var host = await StartWithOutboxAsync(webhook ? Webhook : null, root);
+
+        using var reply = await host.GetTestClient().PostAsync("/graphql", JsonContent.Create(new { query = "{ __typename }" }));
+        (await reply.Content.ReadAsStringAsync()).Should().NotContain("errors");
+    }
+
+    private const string Webhook = "http://127.0.0.1:9/hook";
+
+    private async Task<IHost> StartWithOutboxAsync(string? webhookUrl, string root)
+    {
+        await using (var conn = new SqliteConnection($"Data Source={_dbPath}"))
+        {
+            await conn.OpenAsync();
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText =
+                "CREATE TABLE __outbox (id INTEGER PRIMARY KEY, aggregate TEXT NOT NULL, op TEXT NOT NULL, payload TEXT NOT NULL, " +
+                "tenant TEXT NULL, created_at TEXT NOT NULL, dispatched_at TEXT NULL, attempts INTEGER NOT NULL DEFAULT 0, dead INTEGER NOT NULL DEFAULT 0);";
+            await cmd.ExecuteNonQueryAsync();
+        }
+        return await StartAsync(o => Bind(o, $":root {{ {root} }}"),
+            new() { [BifrostQL.Core.Modules.Cdc.WebhookEventSink.EndpointConfigKey] = webhookUrl });
+    }
+
     private BifrostSetupOptions Bind(BifrostSetupOptions options, params string[] rules)
     {
         var values = new Dictionary<string, string?> { ["Bifrost:DisableAuth"] = "true", ["Bifrost:Path"] = "/graphql" };
@@ -108,8 +154,8 @@ public sealed class ConfigurationFaultAnswerTests : IAsyncLifetime
             .BindProvider("sqlite");
     }
 
-    private Task<IHost> StartAsync(Action<BifrostSetupOptions> configure)
-        => new HostBuilder().ConfigureWebHost(web =>
+    private Task<IHost> StartAsync(Action<BifrostSetupOptions> configure, Dictionary<string, string?>? settings = null)
+        => new HostBuilder().ConfigureAppConfiguration(config => config.AddInMemoryCollection(settings ?? new())).ConfigureWebHost(web =>
         {
             web.UseTestServer();
             web.ConfigureLogging(logging => logging.AddProvider(_logs));

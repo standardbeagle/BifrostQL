@@ -222,17 +222,52 @@ namespace BifrostQL.Server.Test.Feeds
             second.Response.Headers.ETag.ToString().Should().Be(etag);
         }
 
-        [Fact]
-        public async Task If_modified_since_at_or_after_last_modified_returns_304()
+        /// <summary>
+        /// The validator is strong, so it must move whenever the served bytes do. An edit that leaves
+        /// the row's feed timestamp, key and the item count alone still changes the representation.
+        /// </summary>
+        [Theory]
+        [InlineData("/posts.rss", "title")]
+        [InlineData("/posts.rss", "body")]
+        [InlineData("/posts.rss", "slug")] // the item link is templated from slug
+        [InlineData("/posts.atom", "title")]
+        [InlineData("/posts.atom", "body")]
+        [InlineData("/posts.atom", "slug")]
+        public async Task An_edit_that_leaves_the_timestamp_alone_changes_the_etag(string path, string column)
         {
-            var rows = Rows(Row(("id", 7), ("published_at", Ts), ("title", "Hi"), ("body", "b"), ("slug", "hi")));
-            var first = await Run(Path: "/posts.rss", bearer: Principal(), reads: ReadsFor(FeedTableFixture.Posts(), rows));
+            var before = new Dictionary<string, object?>
+            {
+                ["id"] = 7, ["published_at"] = Ts, ["title"] = "Hi", ["body"] = "b", ["slug"] = "hi",
+            };
+            var after = new Dictionary<string, object?>(before) { [column] = "edited" };
+
+            var first = await Run(Path: path, bearer: Principal(), reads: ReadsFor(FeedTableFixture.Posts(), Rows(before)));
+            var etag = first.Response.Headers.ETag.ToString();
+            var second = await Run(Path: path, bearer: Principal(), ifNoneMatch: etag,
+                reads: ReadsFor(FeedTableFixture.Posts(), Rows(after)));
+
+            BodyOf(second).Should().Contain("edited");
+            second.Response.StatusCode.Should().Be(200);
+            second.Response.Headers.ETag.ToString().Should().NotBe(etag);
+        }
+
+        /// <summary>
+        /// <c>Last-Modified</c> is the newest item timestamp, which an edit need not move, so the date
+        /// alone cannot prove the reader's copy is current.
+        /// </summary>
+        [Fact]
+        public async Task If_modified_since_alone_never_answers_304()
+        {
+            var first = await Run(Path: "/posts.rss", bearer: Principal(), reads: ReadsFor(FeedTableFixture.Posts(),
+                Rows(Row(("id", 7), ("published_at", Ts), ("title", "Hi"), ("body", "b"), ("slug", "hi")))));
             var lastModified = first.Response.Headers.LastModified.ToString();
 
             var second = await Run(Path: "/posts.rss", bearer: Principal(), ifModifiedSince: lastModified,
-                reads: ReadsFor(FeedTableFixture.Posts(), rows));
+                reads: ReadsFor(FeedTableFixture.Posts(),
+                    Rows(Row(("id", 7), ("published_at", Ts), ("title", "edited"), ("body", "b"), ("slug", "hi")))));
 
-            second.Response.StatusCode.Should().Be(304);
+            second.Response.StatusCode.Should().Be(200);
+            BodyOf(second).Should().Contain("edited");
         }
 
         [Fact]
@@ -262,10 +297,10 @@ namespace BifrostQL.Server.Test.Feeds
         }
 
         [Fact]
-        public async Task A_bearer_response_is_marked_private()
+        public async Task A_bearer_response_is_private_and_revalidated_before_reuse()
         {
             var ctx = await Run(Path: "/posts.rss", bearer: Principal());
-            ctx.Response.Headers.CacheControl.ToString().Should().Be("private");
+            ctx.Response.Headers.CacheControl.ToString().Should().Be("private, no-cache");
         }
 
         // ================= validator: token-free, principal-partitioned =================
@@ -491,6 +526,66 @@ namespace BifrostQL.Server.Test.Feeds
             executed.Should().BeEmpty();
             BodyOf(ambiguous).Should().Be(BodyOf(unknown));
             ambiguous.Response.ContentLength.Should().Be(unknown.Response.ContentLength);
+        }
+
+        // ================= per-table feed identity =================
+
+        private static async Task<System.Xml.Linq.XElement> AtomFeedOf(
+            string path, string query = "", FeedOptions? feed = null, string host = "evil.example")
+        {
+            var store = new FakeStore().Add("tok", Principal(), "public.posts");
+            store.Add("tok2", Principal(), "internal_posts");
+            var token = path.Contains("internal", StringComparison.Ordinal) ? "tok2" : "tok";
+            var ctx = NewContext("GET", path);
+            ctx.Request.Scheme = "http";
+            ctx.Request.Host = new HostString(host);
+            ctx.Request.PathBase = "/feeds";
+            ctx.Request.QueryString = new QueryString($"?token={token}{query}");
+            await Middleware(store, TwoSchemaReads().Reads, feed).InvokeAsync(ctx);
+            ctx.Response.StatusCode.Should().Be(200);
+            return System.Xml.Linq.XDocument.Parse(BodyOf(ctx)).Root!;
+        }
+
+        private static string FeedIdOf(System.Xml.Linq.XElement feed)
+            => feed.Elements().Single(e => e.Name.LocalName == "id").Value;
+
+        private static string? LinkOf(System.Xml.Linq.XElement feed, string rel)
+            => (string?)feed.Elements().SingleOrDefault(
+                e => e.Name.LocalName == "link" && (string?)e.Attribute("rel") == rel)?.Attribute("href");
+
+        [Fact]
+        public async Task Each_tables_feed_has_its_own_id_that_does_not_move_with_the_request()
+        {
+            var first = FeedIdOf(await AtomFeedOf("/internal_posts.atom"));
+            var again = FeedIdOf(await AtomFeedOf("/internal.posts.atom", "&limit=3", host: "other.example"));
+            var other = FeedIdOf(await AtomFeedOf("/public.posts.atom"));
+
+            other.Should().NotBe(first);
+            again.Should().Be(first);
+            Uri.IsWellFormedUriString(first, UriKind.Absolute).Should().BeTrue();
+        }
+
+        [Fact]
+        public async Task The_self_link_is_the_feeds_own_url_on_the_configured_origin()
+        {
+            var internalPosts = await AtomFeedOf("/internal.posts.atom", "&limit=3");
+            // "posts" names a table in both schemas, so only the qualified name reaches this one.
+            var publicPosts = await AtomFeedOf("/public.posts.atom");
+
+            // Neither the forged Host nor the query credential appears.
+            LinkOf(internalPosts, "self").Should().Be("https://example.test/feeds/internal_posts.atom?limit=3");
+            LinkOf(publicPosts, "self").Should().Be("https://example.test/feeds/public.posts.atom");
+            LinkOf(internalPosts, "alternate").Should().Be(Feed.Link, "the configured site link stays in the feed");
+        }
+
+        [Fact]
+        public async Task A_link_that_is_not_an_http_url_gives_a_relative_self_link_never_the_host_header()
+        {
+            var feed = new FeedOptions { Title = "t", Link = "urn:example:shop", Author = "a" };
+
+            var document = await AtomFeedOf("/internal_posts.atom", feed: feed);
+
+            LinkOf(document, "self").Should().Be("/feeds/internal_posts.atom");
         }
 
         // ================= harness =================

@@ -66,9 +66,10 @@ namespace BifrostQL.Server.Grpc
         /// <see cref="BuildContract(IReadOnlyList{VisibleTable}, GrpcFieldNumberManifest, bool)"/> with
         /// the write surface decided per table by <paramref name="writable"/>, and the methods that
         /// address a row by its key (Get, Update, Delete) by <paramref name="addressable"/>.
-        /// <para>Requests are numbered over the table's full column list in manifest order, never
-        /// over the visible subset. So with a manifest that numbers every column, the contract of a
-        /// caller who sees fewer columns is a part of the full contract and is decoded by it.</para>
+        /// <para>Write requests take their numbers from the manifest, which covers the table's full
+        /// column list, never from a position in the visible subset. So with a manifest that numbers
+        /// every column, the contract of a caller who sees fewer columns is a part of the full contract
+        /// and is decoded by it.</para>
         /// </summary>
         internal static GrpcContract BuildContract(
             IReadOnlyList<VisibleTable> visible,
@@ -183,9 +184,10 @@ namespace BifrostQL.Server.Grpc
 
         /// <summary>
         /// Emits the Insert/Update/Delete messages and methods for one write-enabled table. Request
-        /// fields are numbered LOCALLY (like the Get request's key fields), not from the manifest — the
-        /// manifest pins only Row columns. Every request field carries a column's proto type and is
-        /// proto3-optional (explicit presence). A key column is still required: the server refuses
+        /// numbers follow the row's manifest numbers, so adding or dropping a column never moves another
+        /// one: a request is decoded by number alone, and a moved number would store an old client's
+        /// value in the wrong column. Changing the primary key does renumber Update.
+        /// Every request field carries a column's proto type and is proto3-optional (explicit presence). A key column is still required: the server refuses
         /// a request without it. It is declared optional so a key of 0 or "" reaches the wire. A
         /// non-key column is optional so the client sends only what it sets and the pipeline
         /// supplies defaults/required-column enforcement.
@@ -205,7 +207,10 @@ namespace BifrostQL.Server.Grpc
             var rowName = $"{table.GraphQlName}Row";
             var usesTimestamp = false;
 
-            int NumberOf(ColumnDto c) => manifest.NumberOf(rowName, c.GraphQlName) ?? int.MaxValue;
+            // Only asked for columns the caller sees; the row message has checked that each has one.
+            int NumberOf(ColumnDto c) => manifest.NumberOf(rowName, c.GraphQlName)
+                ?? throw new GrpcSchemaException(
+                    $"gRPC schema generation failed: no manifest number for '{rowName}.{c.GraphQlName}'.");
             GrpcField Field(ColumnDto c, int number, bool optional)
             {
                 var kind = GrpcProtoTypeMapper.Map(c.EffectiveDataType, v.TypeMapper);
@@ -213,20 +218,12 @@ namespace BifrostQL.Server.Grpc
                 return new GrpcField(c.GraphQlName, number, kind, null, Optional: optional, Repeated: false);
             }
 
-            var orderedKeys = keyColumns.OrderBy(NumberOf).ToList();
-            var nonKeyColumns = table.Columns.Where(c => !c.IsPrimaryKey).OrderBy(NumberOf).ToList();
-
-            // Insert request: every column, all optional (explicit presence) — client sends what it sets.
+            // Insert request: every visible column under its row number, all optional (explicit
+            // presence) — client sends what it sets.
             var insertRequest = $"Insert{table.GraphQlName}Request";
-            var insertFields = new List<GrpcField>();
-            var next = 1;
-            // A column the caller may not see keeps its number and is left out.
-            foreach (var column in table.Columns.OrderBy(NumberOf))
-            {
-                var number = next++;
-                if (v.Columns.Contains(column))
-                    insertFields.Add(Field(column, number, optional: true));
-            }
+            var insertFields = v.Columns
+                .Select(c => Field(c, NumberOf(c), optional: true))
+                .OrderBy(f => f.Number).ToList();
             messages.Add(new GrpcMessage(insertRequest, insertFields));
             messages.Add(new GrpcMessage($"Insert{table.GraphQlName}Response", MutationResultFields()));
             methods.Add(new GrpcMethod(
@@ -234,18 +231,18 @@ namespace BifrostQL.Server.Grpc
             if (!keyVisible)
                 return usesTimestamp;
 
-            // Update request: required key columns, then optional SET columns.
+            var orderedKeys = keyColumns.OrderBy(NumberOf).ToList();
+
+            // Update request: the key columns as 1..k, then the SET columns in row order. A SET
+            // column moves up only past the keys numbered after it, so a dropped column leaves a gap.
             var updateRequest = $"Update{table.GraphQlName}Request";
-            var updateFields = new List<GrpcField>();
-            next = 1;
-            foreach (var key in orderedKeys)
-                updateFields.Add(Field(key, next++, optional: true)); // explicit presence, as on Get
-            foreach (var column in nonKeyColumns)
-            {
-                var number = next++;
-                if (v.Columns.Contains(column))
-                    updateFields.Add(Field(column, number, optional: true));
-            }
+            var updateFields = orderedKeys
+                .Select((key, index) => Field(key, index + 1, optional: true)) // explicit presence, as on Get
+                .ToList();
+            updateFields.AddRange(v.Columns
+                .Where(c => !c.IsPrimaryKey)
+                .Select(c => Field(c, NumberOf(c) + orderedKeys.Count(k => NumberOf(k) > NumberOf(c)), optional: true))
+                .OrderBy(f => f.Number));
             messages.Add(new GrpcMessage(updateRequest, updateFields));
             messages.Add(new GrpcMessage($"Update{table.GraphQlName}Response", MutationResultFields()));
 
@@ -253,7 +250,7 @@ namespace BifrostQL.Server.Grpc
             // positional PK plus the caller's identity is all it supplies (invariant 7b).
             var deleteRequest = $"Delete{table.GraphQlName}Request";
             var deleteFields = new List<GrpcField>();
-            next = 1;
+            var next = 1;
             foreach (var key in orderedKeys)
                 deleteFields.Add(Field(key, next++, optional: true)); // explicit presence, as on Get
             messages.Add(new GrpcMessage(deleteRequest, deleteFields));

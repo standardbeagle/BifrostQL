@@ -69,6 +69,10 @@ namespace BifrostQL.Server.OData
 
         public async Task InvokeAsync(HttpContext context)
         {
+            // OData 4.0 Protocol §8.1.5: every response states its version, errors included. Set before
+            // anything can answer, so no branch below has to.
+            context.Response.Headers["OData-Version"] = "4.0";
+
             try
             {
                 // Cancellation is honored before any auth work so a client abort short-circuits

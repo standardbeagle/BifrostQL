@@ -151,6 +151,8 @@ apply each breaking or behaviour-change step on the way.
 
 ### Fixed
 
+- **The Assistant keeps a question asked the moment the chat opens.** The pane could clear it and stay on the welcome
+  screen.
 - **What an approved change sets off follows the usual rules.** A workflow started by an approved change now runs its
   writes like any other write: `encrypt` columns are encrypted, their `blind-index` is filled in and their validation
   rules are checked. The `audit_log` row of a state transition is written the same way, and when `audit_log` itself

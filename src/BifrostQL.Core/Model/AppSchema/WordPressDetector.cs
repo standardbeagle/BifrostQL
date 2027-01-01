@@ -2,7 +2,8 @@ namespace BifrostQL.Core.Model.AppSchema;
 
 /// <summary>
 /// Detects WordPress database schemas by looking for {prefix}users + {prefix}posts + {prefix}options
-/// table patterns. Supports multisite (multiple prefixes in same database).
+/// table patterns. Supports several installations in one database, and a WordPress network, whose
+/// further sites have their own tables (<c>wp_2_posts</c>) and share the main site's users.
 /// </summary>
 public sealed class WordPressDetector : IAppSchemaDetector
 {
@@ -10,6 +11,9 @@ public sealed class WordPressDetector : IAppSchemaDetector
 
     /// <summary>Signature tables (base names without prefix) — ALL must be present for detection.</summary>
     private static readonly string[] SignatureTables = { "users", "posts", "options" };
+
+    /// <summary>Tables (base names) the sites of a network share: only the main site has them.</summary>
+    private static readonly string[] NetworkSharedTables = { "users", "usermeta" };
 
     /// <summary>Additional tables that strengthen confidence when present.</summary>
     private static readonly string[] SupportingTables =
@@ -109,6 +113,12 @@ public sealed class WordPressDetector : IAppSchemaDetector
         if (validPrefixes.Count == 0)
             return null;
 
+        // Each site's prefix, with the prefix its shared tables have.
+        var sites = validPrefixes.Select(p => (Prefix: p, SharedPrefix: p))
+            .Concat(FindNetworkSites(validPrefixes, tableDbNames)
+                .Where(s => !existingSchemasSet.Contains(GroupNameFromPrefix(s.Prefix))))
+            .ToList();
+
         var prefixGroups = new List<PrefixGroup>();
         var additionalMetadata = new Dictionary<string, IDictionary<string, object?>>();
         var explicitForeignKeys = new List<SyntheticForeignKey>();
@@ -122,7 +132,7 @@ public sealed class WordPressDetector : IAppSchemaDetector
         var totalTablesFound = 0;
         var supportingTablesFound = 0;
 
-        foreach (var prefix in validPrefixes)
+        foreach (var (prefix, sharedPrefix) in sites)
         {
             // Collect all tables belonging to this prefix using case-sensitive matching
             // so that wp_posts and wP_posts are correctly separated
@@ -149,8 +159,8 @@ public sealed class WordPressDetector : IAppSchemaDetector
             foreach (var fk in WordPressForeignKeys)
             {
                 var childFull = prefix + fk.ChildTable;
-                var parentFull = prefix + fk.ParentTable;
-                if (groupTableNames.Contains(childFull) && groupTableNames.Contains(parentFull))
+                var parentFull = (NetworkSharedTables.Contains(fk.ParentTable) ? sharedPrefix : prefix) + fk.ParentTable;
+                if (groupTableNames.Contains(childFull) && tableDbNames.Contains(parentFull))
                     explicitForeignKeys.Add(new SyntheticForeignKey(childFull, fk.ChildColumn, parentFull, fk.ParentColumn));
             }
 
@@ -189,7 +199,14 @@ public sealed class WordPressDetector : IAppSchemaDetector
                 if (!groupTableNames.Contains(metaFull) || !groupTableNames.Contains(parentFull))
                     continue;
 
-                foreach (var metadataKey in TableMetadataKeys(schemasByDbName, metaFull))
+                // Only where the parent is served: a hidden table takes no _meta field, and
+                // model load refuses an eav-parent that names a table it does not serve.
+                var servedParents = tables
+                    .Where(t => string.Equals(t.DbName, parentFull, StringComparison.Ordinal)
+                                && !t.CompareMetadata(MetadataKeys.Ui.Visibility, MetadataKeys.Ui.Hidden))
+                    .ToLookup(_ => metaFull, t => t.TableSchema ?? "", StringComparer.Ordinal);
+                foreach (var metadataKey in TableMetadataKeys(schemasByDbName, metaFull)
+                             .Intersect(TableMetadataKeys(servedParents, metaFull), StringComparer.Ordinal))
                 {
                     if (!additionalMetadata.TryGetValue(metadataKey, out var metaDict))
                     {
@@ -237,7 +254,7 @@ public sealed class WordPressDetector : IAppSchemaDetector
         };
 
         // Calculate confidence score based on supporting tables found
-        var confidence = CalculateConfidence(supportingTablesFound, validPrefixes.Count);
+        var confidence = CalculateConfidence(supportingTablesFound, sites.Count);
 
         return DetectionResult.Create(AppName, confidence, schemaResult);
     }
@@ -294,6 +311,28 @@ public sealed class WordPressDetector : IAppSchemaDetector
             .Where(prefix => SignatureTables.All(
                 sig => tableDbNames.Contains(prefix + sig)))
             .ToList();
+    }
+
+    /// <summary>
+    /// The further sites of each WordPress network: <c>{prefix}{number}_</c> with posts and options,
+    /// but no users table of its own, which would make it an installation of its own.
+    /// </summary>
+    private static IEnumerable<(string Prefix, string SharedPrefix)> FindNetworkSites(
+        List<string> mainPrefixes, HashSet<string> tableDbNames)
+    {
+        const string posts = "_posts";
+        foreach (var main in mainPrefixes)
+        foreach (var name in tableDbNames)
+        {
+            if (name.Length <= main.Length + posts.Length
+                || !name.StartsWith(main, StringComparison.Ordinal)
+                || !name.EndsWith(posts, StringComparison.Ordinal)
+                || !name[main.Length..^posts.Length].All(char.IsAsciiDigit))
+                continue;
+            var site = name[..^(posts.Length - 1)];
+            if (tableDbNames.Contains(site + "options") && !tableDbNames.Contains(site + "users"))
+                yield return (site, main);
+        }
     }
 
     /// <summary>

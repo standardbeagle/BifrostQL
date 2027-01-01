@@ -263,6 +263,17 @@ apply each breaking or behaviour-change step on the way.
 - **A GraphQL request over the server's body limit answers `413`.** It answered `400` "could not be parsed", so an inline file upload that was too big looked malformed. The body now says the request body is too large.
 - **An upload the store refuses says so.** `_fileUpload` answered a generic error when the bucket was missing or the store was down; it now answers `FILE_STORAGE_FAILED`, as `insertWithFiles` does, and writes nothing. `insertWithFiles` on a column with no bucket answers the same code.
 - **Startup warns about file storage that cannot work.** A `file` column with no bucket, or one whose storage names a provider that is not registered, loaded in silence and failed on the first upload. Each is now a warning that names the column and the fix. The endpoint still starts, since the rest of it works.
+- **In a WordPress network, a second site's rows link to that site.** `wp_2_postmeta.post_id` led to `wp_posts`, the
+  main site's posts, so a query showed another site's post and gave no error. It now leads to `wp_2_posts`, and the
+  further sites get the links, labels and `_meta` the main site has, with authors from the shared `wp_users`. The
+  same holds for any table prefix inside another: a name is looked up under the longest prefix first, then under the
+  shorter one. Such a schema can gain or lose link fields. A table's own key, such as `wp_terms.term_id`, no longer
+  makes a link from the table to itself.
+
+- **Hiding a WordPress table no longer stops the endpoint.** With `visibility: hidden` on `wp_users` or `wp_posts`,
+  every request was answered "The server's BifrostQL configuration is invalid". The detector now leaves out the
+  `_meta` setup of a table that is hidden. A profile may hide such a table too.
+
 - **PostgreSQL: a `char(n)` value read from a row finds that row again.** A key or filter value on a `character` column is
   compared in the column's type, so the padding PostgreSQL adds to a shorter value no longer matters.
 

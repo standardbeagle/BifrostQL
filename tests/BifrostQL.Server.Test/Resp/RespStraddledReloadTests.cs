@@ -81,7 +81,7 @@ namespace BifrostQL.Server.Test.Resp
                 .AddSingleton<IQueryIntentExecutor>(executor)
                 .AddSingleton(_harness.Services.GetRequiredService<IMutationIntentExecutor>())
                 .AddSingleton(options)
-                .AddSingleton(RespScanCursorKey.Resolve(options, NullLogger.Instance))
+                .AddSingleton(new RespScanCursorPolicy(options.ScanCursorTtl))
                 .BuildServiceProvider();
 
             await using var fixture = await RespFixture.StartAsync(store, services, options, RespDataHandlers.All());

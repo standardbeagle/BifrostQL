@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Data.Common;
 using System.Linq;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using BifrostQL.Core.Auth;
@@ -224,6 +225,61 @@ namespace BifrostQL.Core.Modules.Approval
         /// <summary>The refusal every mutation path returns for a write to the store.</summary>
         internal const string DirectWriteRefusal =
             "Access denied: the approval queue is written only by approve and reject.";
+
+        /// <summary>
+        /// The rows of <paramref name="table"/> whose retention purge still waits for a decision, each as
+        /// its <see cref="RowKey"/>. Empty for a table without the gate. A delete that a caller sent is
+        /// not a purge: it may carry a condition of its own.
+        /// </summary>
+        internal static async Task<IReadOnlySet<string>> ReadPendingPurgesAsync(
+            IDbModel model, IDbTable table, IDbConnFactory connFactory, CancellationToken cancellationToken)
+        {
+            var rows = new HashSet<string>(StringComparer.Ordinal);
+            if (!ApprovalConfig.FromTable(table).RequiresApproval || Find(model) is not { } store)
+                return rows;
+
+            var dialect = connFactory.Dialect;
+            // The write connection: a replica may not hold what the last pass queued.
+            await using var connection = await WriteConnection.OpenAsync(connFactory, cancellationToken);
+            await using var command = connection.CreateCommand();
+            command.CommandText =
+                $"SELECT {dialect.EscapeIdentifier(ColPayload)}, {dialect.EscapeIdentifier(ColRequesterContext)} " +
+                $"FROM {dialect.TableReference(store.TableSchema, store.DbName)} " +
+                $"WHERE {dialect.EscapeIdentifier(ColState)} = @state AND {dialect.EscapeIdentifier(ColTable)} = @table;";
+            foreach (var (name, value) in new[] { ("@state", StatePending), ("@table", $"{table.TableSchema}.{table.DbName}") })
+            {
+                var parameter = command.CreateParameter();
+                parameter.ParameterName = name;
+                parameter.Value = value;
+                command.Parameters.Add(parameter);
+            }
+
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                if (await reader.IsDBNullAsync(1, cancellationToken))
+                    continue;
+                using var requester = JsonDocument.Parse(reader.GetString(1));
+                if (!requester.RootElement.TryGetProperty(ApprovalInterceptMutationHook.PurgeKey, out var purge)
+                    || purge.ValueKind != JsonValueKind.True)
+                    continue;
+                using var payload = JsonDocument.Parse(reader.GetString(0));
+                var values = payload.RootElement.EnumerateObject()
+                    .ToDictionary(p => p.Name, p => p.Value, StringComparer.OrdinalIgnoreCase);
+                if (table.KeyColumns.All(column => values.ContainsKey(column.ColumnName)))
+                    rows.Add(JoinKey(table.KeyColumns.Select(column => values[column.ColumnName])));
+            }
+            return rows;
+        }
+
+        /// <summary>A row's key values, in key order, as the text a queued payload gives for the same key.</summary>
+        internal static string RowKey(IEnumerable<object?> keyValues)
+            => JoinKey(keyValues.Select(value => JsonSerializer.SerializeToElement(value, ApprovalInterceptMutationHook.PayloadJson)));
+
+        // A string is written again, since a JSON column may return it with other escapes.
+        private static string JoinKey(IEnumerable<JsonElement> keyValues)
+            => string.Join(",", keyValues.Select(value =>
+                value.ValueKind == JsonValueKind.String ? JsonSerializer.Serialize(value.GetString()) : value.GetRawText()));
 
         /// <summary>
         /// Moves one change out of <see cref="StatePending"/> into <paramref name="toState"/>,

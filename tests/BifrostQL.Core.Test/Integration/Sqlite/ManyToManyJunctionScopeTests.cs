@@ -21,7 +21,7 @@ namespace BifrostQL.Core.Test.Sqlite;
 /// </summary>
 public sealed class ManyToManyJunctionScopeTests : IAsyncLifetime
 {
-    private const string ConnString = "Data Source=bifrost_m2m_junction_scope_test;Mode=Memory;Cache=Shared";
+    private readonly string ConnString = $"Data Source=bifrost_m2m_junction_scope_test_{Guid.NewGuid():N};Mode=Memory;Cache=Shared";
     private SqliteConnection _keepAlive = null!;
     private IDbModel _model = null!;
 

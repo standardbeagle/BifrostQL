@@ -213,7 +213,7 @@ WHERE t.table_schema = DATABASE();";
     /// <inheritdoc />
     public async Task<SchemaData> ReadSchemaAsync(DbConnection connection)
     {
-        var cmd = connection.CreateCommand();
+        await using var cmd = connection.CreateCommand();
         cmd.CommandText = SchemaSql;
 
         await using var reader = await cmd.ExecuteReaderAsync();

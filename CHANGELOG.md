@@ -290,6 +290,9 @@ apply each breaking or behaviour-change step on the way.
   to a table whose policy closes a column that BifrostQL fills itself, such as `policy-write-deny: updated_by`, was
   refused with `ACCESS_DENIED`. A change of either kind that is already queued must be rejected and sent again.
   A change that writes an infinity or a NaN to a floating-point column could not be queued at all.
+  A time that server code or a typed protocol sends is now written as the same write without the gate writes it. Such
+  a UTC time was refused on MySQL with `INVALID_VALUE` at `approve`, a SQL Server `datetime` refused one with more than
+  three fraction digits, and SQLite stored it in another spelling.
 
 - **A `pattern`, `minlength` or `maxlength` the server cannot use is refused at startup.** A pattern with a
   backreference or a lookaround loaded, and then every write with a value in that column answered `DATABASE_ERROR`; a

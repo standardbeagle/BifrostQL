@@ -162,6 +162,13 @@ namespace BifrostQL.Core.Modules.Approval
         private const string StampedColumnsKey = "bifrost.approval.stamped-columns";
 
         /// <summary>
+        /// Requester-context entry: the queued columns that held a <see cref="DateTime"/>. The JSON payload
+        /// spells one as text, which not every engine reads (MySQL refuses the <c>Z</c> of a UTC time, SQL
+        /// Server's <c>datetime</c> a seven-digit fraction) and which SQLite stores as it is spelled.
+        /// </summary>
+        private const string TimeColumnsKey = "bifrost.approval.time-columns";
+
+        /// <summary>
         /// Called by a transformer whose output is not its own input (a raised token, an enum name turned
         /// into its stored value): the pending change then keeps <paramref name="value"/>, what the
         /// requester sent, because the replay runs the transformer again. A no-op on a table without the gate.
@@ -191,13 +198,28 @@ namespace BifrostQL.Core.Modules.Approval
             => !IsApprovedReplay(context) || context.TryGetValue(TokenAsReadKey, out var kept) && kept is true;
 
         /// <summary>
+        /// Turns the columns that held a <see cref="DateTime"/> when the change was queued back into one, so
+        /// the replay binds what the request would have. A time the caller sent as text stays that text.
+        /// </summary>
+        internal static void RestoreTimes(IDictionary<string, object?> values, IDictionary<string, object?> requesterContext)
+        {
+            foreach (var name in RecordedColumns(requesterContext, TimeColumnsKey) ?? Enumerable.Empty<string>())
+                if (values.TryGetValue(name, out var value) && value is string text && TryReadJsonTime(text, out var time))
+                    values[name] = time;
+        }
+
+        private static bool TryReadJsonTime(string text, out DateTime time)
+            => DateTime.TryParseExact(text, "yyyy-MM-dd'T'HH:mm:ss.FFFFFFFK", CultureInfo.InvariantCulture,
+                DateTimeStyles.RoundtripKind, out time);
+
+        /// <summary>
         /// Reduces a queued delete's payload to the condition its requester sent beside the key. A change
         /// queued before the queue recorded the stamped columns loses every column a delete can stamp.
         /// </summary>
         internal static void KeepDeleteCondition(
             IDbModel model, IDbTable table, IDictionary<string, object?> values, IDictionary<string, object?> requesterContext)
         {
-            var recorded = StampedColumns(requesterContext);
+            var recorded = RecordedColumns(requesterContext, StampedColumnsKey);
             foreach (var column in table.Columns)
             {
                 var name = column.ColumnName;
@@ -207,8 +229,7 @@ namespace BifrostQL.Core.Modules.Approval
                     values.Remove(name);
                 // JSON spells a time with a T. SQLite compares text, and binds a time with a space.
                 else if (value is string text && model.TypeMapper.GetGraphQlType(column.EffectiveDataType) == "DateTime"
-                    && DateTime.TryParseExact(text, "yyyy-MM-dd'T'HH:mm:ss.FFFFFFFK", CultureInfo.InvariantCulture,
-                        DateTimeStyles.RoundtripKind, out var time))
+                    && TryReadJsonTime(text, out var time))
                     values[name] = time;
             }
         }
@@ -224,13 +245,13 @@ namespace BifrostQL.Core.Modules.Approval
         /// </summary>
         internal static IEnumerable<string> ColumnsSentByCaller(
             Dictionary<string, object?> data, IDictionary<string, object?> userContext)
-            => IsApprovedReplay(userContext) && StampedColumns(userContext) is { } stamped
+            => IsApprovedReplay(userContext) && RecordedColumns(userContext, StampedColumnsKey) is { } stamped
                 ? data.Keys.Where(key => !stamped.Contains(key))
                 : data.Keys;
 
-        // Null for a change queued before the queue recorded them.
-        private static HashSet<string>? StampedColumns(IDictionary<string, object?> requesterContext)
-            => requesterContext.TryGetValue(StampedColumnsKey, out var value) && value is object?[] columns
+        // Null for a change that recorded none, or was queued before the queue did.
+        private static HashSet<string>? RecordedColumns(IDictionary<string, object?> requesterContext, string key)
+            => requesterContext.TryGetValue(key, out var value) && value is object?[] columns
                 ? columns.OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase)
                 : null;
 
@@ -383,6 +404,9 @@ namespace BifrostQL.Core.Modules.Approval
                 if (context.Table.GetMetadataValue(MetadataKeys.Concurrency.Token) is { } token && requested.ContainsKey(token.Trim()))
                     requester[TokenAsReadKey] = true;
             }
+            var times = payload.Where(p => p.Value is DateTime).Select(p => p.Key).ToArray();
+            if (times.Length > 0)
+                requester[TimeColumnsKey] = times;
             var isDelete = LogicalMutationType(context) == MutationType.Delete;
             if ((isDelete || PolicyConfigCollector.FromTable(context.Table).HasPolicy)
                 && context.MutationState.TryGetValue(SentColumnsKey, out var noted) && noted is HashSet<string> sent)

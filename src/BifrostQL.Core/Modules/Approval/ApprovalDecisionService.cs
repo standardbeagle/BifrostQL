@@ -59,6 +59,7 @@ public sealed class ApprovalDecisionService
         var payload = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(row.Payload)
             ?? throw new BifrostExecutionError("Approval payload is invalid.");
         var values = payload.ToDictionary(kv => kv.Key, kv => ToValue(kv.Value), StringComparer.OrdinalIgnoreCase);
+        ApprovalInterceptMutationHook.RestoreTimes(values, requesterContext);
         var action = ParseAction(row.Op);
         IReadOnlyList<object?>? key = null;
         if (action != MutationIntentAction.Insert)

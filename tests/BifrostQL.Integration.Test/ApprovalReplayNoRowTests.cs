@@ -40,6 +40,8 @@ public abstract class ApprovalReplayNoRowTestBase : IAsyncLifetime
 
     /// <summary>A date-time column type that keeps no zone.</summary>
     protected abstract string ClockType { get; }
+    /// <summary>The type of a date-time column that is no token.</summary>
+    protected virtual string PlainTimeType => ClockType;
 
     /// <summary>Tables with a token type only this engine has, and their metadata rules.</summary>
     protected virtual (string Type, string Name)[] EngineTokenTables => Array.Empty<(string, string)>();
@@ -63,6 +65,8 @@ public abstract class ApprovalReplayNoRowTestBase : IAsyncLifetime
         }
         foreach (var (type, name) in EngineTokenTables.Prepend((ClockType, "clocked")))
             await ExecAsync($"CREATE TABLE {name} (id INT PRIMARY KEY, name VARCHAR(50) NOT NULL, token {type})");
+        foreach (var name in new[] { "dated", "direct" })
+            await ExecAsync($"CREATE TABLE {name} (id INT PRIMARY KEY, name VARCHAR(50) NOT NULL, due {PlainTimeType} NULL)");
         await ExecAsync("CREATE TABLE keyless (name VARCHAR(50) NOT NULL)");
         await ExecAsync("INSERT INTO keyless (name) VALUES ('one')");
 
@@ -71,6 +75,7 @@ public abstract class ApprovalReplayNoRowTestBase : IAsyncLifetime
         {
             $"{Schema}.plain {{ {gate} }}",
             $"{Schema}.keyless {{ {gate} }}",
+            $"{Schema}.dated {{ {gate} }}",
             $"{Schema}.soft {{ {gate}; soft-delete: deleted_at; tenant-filter: tenant_id }}",
             $"{Schema}.scoped {{ {gate}; policy-actions: read,create,update,delete; policy-row-scope: owner_id = {{user_id}} }}",
             $"{Schema}.versioned {{ {gate}; concurrency-token: version }}",
@@ -361,6 +366,32 @@ public abstract class ApprovalReplayNoRowTestBase : IAsyncLifetime
         (await CountAsync("clocked", "id = 2")).Should().Be(1);
     }
 
+    /// <summary>A time in an ordinary column: the approval writes what the same write without a gate does.</summary>
+    [Theory]
+    [InlineData(DateTimeKind.Utc)]
+    [InlineData(DateTimeKind.Unspecified)]
+    public async Task ATimeInAnOrdinaryColumn_IsWrittenAsADirectWriteDoes(DateTimeKind kind)
+    {
+        SkipUnlessAvailable();
+        MutationIntent Write(string table, MutationIntentAction action, int id, int second) => new()
+        {
+            Table = table, Action = action, UserContext = User("dana", "member"),
+            PrimaryKey = action == MutationIntentAction.Insert ? null : new object?[] { id },
+            Data = (action == MutationIntentAction.Insert ? new Dictionary<string, object?> { ["id"] = id } : new())
+                .Concat(new Dictionary<string, object?> { ["name"] = "new", ["due"] = new DateTime(2026, 1, 2, 3, 4, second, kind).AddTicks(1234560) })
+                .ToDictionary(p => p.Key, p => p.Value),
+        };
+        await ExecAsync("INSERT INTO dated (id, name) VALUES (1, 'old')");
+        await ExecAsync("INSERT INTO direct (id, name) VALUES (1, 'old')");
+        foreach (var (action, id, second) in new[] { (MutationIntentAction.Update, 1, 5), (MutationIntentAction.Insert, 2, 6) })
+        {
+            await _mutations.ExecuteAsync(Write("direct", action, id, second));
+            await ApproveAsync(await QueueAsync(Write("dated", action, id, second)));
+        }
+
+        (await CountAsync("dated a JOIN direct b ON a.id = b.id", "a.name = 'new' AND a.due = b.due")).Should().Be(2);
+    }
+
     protected static MutationIntent ConditionalDelete(string table, string column, object value, int id = 2) => new()
     {
         Table = table, Action = MutationIntentAction.Delete, PrimaryKey = new object?[] { id }, UserContext = User("dana", "member"),
@@ -604,6 +635,7 @@ public sealed class SqlServerApprovalReplayNoRowTests : ApprovalReplayNoRowTestB
     protected override bool Available => TestDatabases.IsConfigured(TestEngine.SqlServer);
     protected override string Schema => "dbo";
     protected override string ClockType => "DATETIME2";
+    protected override string PlainTimeType => "DATETIME";
     protected override (string, string)[] EngineTokenTables => new[] { ("ROWVERSION", "stamped"), ("DATETIMEOFFSET", "zoned") };
     protected override string QueueDdl => """
         CREATE TABLE pending_changes (id BIGINT IDENTITY(1,1) PRIMARY KEY, [table] NVARCHAR(256) NOT NULL, op NVARCHAR(16) NOT NULL,

@@ -568,7 +568,7 @@ namespace BifrostQL.Core.Modules.Retention
                 // batch then, so a small remainder does not walk past them one by one.
                 var remaining = _maxRowsPerPass - visited;
                 var limit = waiting is { Count: > 0 } ? _batchSize : Math.Min(_batchSize, remaining);
-                var read = await ReadExpiredKeysAsync(table, anchorColumn, cutoff, readContext, endpoint, after, limit, cancellationToken);
+                var read = await ReadExpiredKeysAsync(_reader, table, anchorColumn, cutoff, readContext, endpoint, after, limit, cancellationToken);
                 var rows = waiting is { Count: > 0 }
                     ? read.Where(row => !waiting.Contains(PendingChangeStore.RowKey(row.PrimaryKey))).Take(remaining).ToList()
                     : read;
@@ -614,15 +614,34 @@ namespace BifrostQL.Core.Modules.Retention
             return rows.Count;
         }
 
+        /// <summary>
+        /// Whether a <c>ttl</c> sweep at <paramref name="now"/> would purge the row with this key, by the
+        /// table's current rule and the sweep's own read. Returns the sweep's delete condition, or null when
+        /// the table has no <c>ttl</c> or the row is not expired, not there, or in another tenant.
+        /// </summary>
+        internal static async Task<IReadOnlyDictionary<string, object?>?> FindExpiredByTtlAsync(
+            IQueryIntentExecutor reader, IDbModel model, IDbTable table, IReadOnlyList<object?> key,
+            object? tenantValue, string? endpoint, DateTime now, CancellationToken cancellationToken)
+        {
+            var config = RetentionConfig.FromTable(table);
+            if (!config.ExpiresLiveRows)
+                return null;
+            var rows = await ReadExpiredKeysAsync(
+                reader, table, config.TtlAnchorColumn!, now - config.TtlWindow!.Value,
+                BuildTenantContext(model, NormalizeTenantColumn(table), tenantValue), endpoint,
+                afterKey: null, limit: 1, cancellationToken, onlyKey: key);
+            return rows.Count == 0 ? null : rows[0].StillExpired;
+        }
+
         // Reads up to _batchSize expired rows through the scoped read seam. The tenant/
         // soft-delete/policy transformers apply from readContext; the engine adds ONLY the cutoff
         // predicate (anchor < cutoff) as a parameterized GqlObjectQuery filter — no hand-built SQL.
         // Each row carries the anchor value the read saw: the delete runs later, in its own
         // transaction, and matches the row only while that anchor is unchanged (see ExpiredRow).
-        private async Task<List<ExpiredRow>> ReadExpiredKeysAsync(
-            IDbTable table, string anchorColumn, DateTime cutoff,
+        private static async Task<List<ExpiredRow>> ReadExpiredKeysAsync(
+            IQueryIntentExecutor reader, IDbTable table, string anchorColumn, DateTime cutoff,
             IDictionary<string, object?> readContext, string? endpoint, IReadOnlyList<object?>? afterKey, int limit,
-            CancellationToken cancellationToken)
+            CancellationToken cancellationToken, IReadOnlyList<object?>? onlyKey = null)
         {
             var keyColumns = table.KeyColumns.ToList();
             if (keyColumns.Count == 0)
@@ -637,6 +656,17 @@ namespace BifrostQL.Core.Modules.Retention
                 filter = new Dictionary<string, object?>
                 {
                     ["and"] = new List<object?> { filter, KeysAfter(keyColumns, afterKey) },
+                };
+
+            if (onlyKey is not null)
+                filter = new Dictionary<string, object?>
+                {
+                    ["and"] = keyColumns
+                        .Select((column, i) => (object?)new Dictionary<string, object?>
+                        {
+                            [column.GraphQlName] = new Dictionary<string, object?> { ["_eq"] = onlyKey[i] },
+                        })
+                        .Prepend(filter).ToList(),
                 };
 
             var query = new GqlObjectQuery
@@ -659,7 +689,7 @@ namespace BifrostQL.Core.Modules.Retention
             if (!keyColumns.Any(c => string.Equals(c.ColumnName, anchorColumn, StringComparison.OrdinalIgnoreCase)))
                 query.ScalarColumns.Add(new GqlObjectColumn(anchorColumn));
 
-            var result = await _reader.ExecuteAsync(new QueryIntent
+            var result = await reader.ExecuteAsync(new QueryIntent
             {
                 Query = query,
                 UserContext = readContext,

@@ -159,6 +159,11 @@ apply each breaking or behaviour-change step on the way.
   row again while the first delete was still pending. A pass now passes over a row whose purge is pending. Approving
   the change deletes the row. After a rejection, the next pass queues the row again. Purges queued before the upgrade
   are not recognised, so their rows are queued one more time.
+- **An approved `ttl` purge erases like an unattended one.** It deleted the row but wrote its values to the history, and
+  kept them in the undo store of a `deferrable` table. Both are now cleared, as for a purge without approval. The
+  retention rule is checked again at the approval: when it no longer purges the row, the answer is `CONFLICT` and the
+  change stays pending, so that it can be rejected. Reject purges that were queued before the upgrade; the next pass
+  queues their rows again. A host that creates `ApprovalDecisionService` itself sets its new `Reader` to approve purges.
 
 - **What an approved change sets off follows the usual rules.** A workflow started by an approved change now runs its
   writes like any other write: `encrypt` columns are encrypted, their `blind-index` is filled in and their validation

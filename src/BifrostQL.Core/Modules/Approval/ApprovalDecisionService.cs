@@ -2,6 +2,7 @@ using System.Data.Common;
 using System.Text.Json;
 using BifrostQL.Core.Auth;
 using BifrostQL.Core.Model;
+using BifrostQL.Core.Modules.Retention;
 using BifrostQL.Core.QueryModel;
 using BifrostQL.Core.Resolvers;
 
@@ -31,6 +32,12 @@ public sealed class ApprovalDecisionService
         _mutations = mutations ?? throw new ArgumentNullException(nameof(mutations));
         _policy = policy ?? new PolicyEvaluator();
     }
+
+    /// <summary>
+    /// Reads whether a row that a retention purge queued is still due. Without it such a change cannot be
+    /// approved; every other change can.
+    /// </summary>
+    public IQueryIntentExecutor? Reader { get; init; }
 
     private const string UnconfirmedMessage =
         "The approval could not be confirmed: the write did not report whether it changed a row. " +
@@ -80,6 +87,23 @@ public sealed class ApprovalDecisionService
             else if (action == MutationIntentAction.Delete)
                 values.Clear();
         }
+        // A purge erases more than an ordinary delete, so the queued mark is not taken at its word: the row
+        // has to be one that the next sweep would purge, and the delete matches only while it is.
+        var purges = action == MutationIntentAction.Delete
+            && requesterContext.TryGetValue(ApprovalInterceptMutationHook.PurgeKey, out var mark) && mark is true;
+        if (purges)
+        {
+            var reader = Reader ?? throw new BifrostExecutionError("Approving a retention purge requires the query intent executor.");
+            var due = key is not { Count: > 0 } ? null : await RetentionPurgeEngine.FindExpiredByTtlAsync(
+                reader, _model, target, key,
+                requesterContext.TryGetValue(TenantFilterTransformer.ResolveTenantContextKey(_model), out var tenant) ? tenant : null,
+                _endpoint, DateTime.UtcNow, cancellationToken);
+            if (due is null)
+                throw new BifrostExecutionError(ApprovalInterceptMutationHook.PurgeNotDueMessage)
+                { ErrorCode = BifrostExecutionError.ConflictCode };
+            foreach (var (column, value) in due)
+                values[column] = value;
+        }
         // The pipeline judged the queued row's file references when it was submitted.
         Storage.FilePointerGuard.TrustStored(target, values);
 
@@ -96,7 +120,7 @@ public sealed class ApprovalDecisionService
             Data = values,
             PrimaryKey = key,
             UserContext = requesterContext,
-            ApprovedReplay = new ApprovedReplay(pendingChangeId, approver),
+            ApprovedReplay = new ApprovedReplay(pendingChangeId, approver, erasesRow: purges),
             // Replays the queued payload, which holds the columns the pipeline stamped (tenant,
             // audit), hidden or not; the replay re-runs every transformer.
             HiddenColumnWrite = HiddenColumnWrite.Granted,

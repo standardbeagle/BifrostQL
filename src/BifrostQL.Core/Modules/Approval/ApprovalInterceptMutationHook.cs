@@ -96,6 +96,11 @@ namespace BifrostQL.Core.Modules.Approval
             "changed since the request, or out of the requester's reach. Reject the change, or approve " +
             "it again once the row can be written.";
 
+        /// <summary>The answer to approving a purge whose row the retention rule would not purge now.</summary>
+        internal const string PurgeNotDueMessage =
+            "The retention rule does not purge this row now, so the change was not applied and is still pending. " +
+            "Reject the change.";
+
         internal static BifrostExecutionError ReplayWroteNoRow(string tableName)
             => BifrostErrorSink.Sanitized(
                 ReplayWroteNoRowMessage,
@@ -135,7 +140,8 @@ namespace BifrostQL.Core.Modules.Approval
 
         /// <summary>
         /// Requester-context entry: the retention purge queued this delete
-        /// (<see cref="PendingChangeStore.ReadPendingPurgesAsync"/>).
+        /// (<see cref="PendingChangeStore.ReadPendingPurgesAsync"/>). It grants nothing by itself:
+        /// <see cref="ApprovalDecisionService"/> asks the retention rule again.
         /// </summary>
         internal const string PurgeKey = "bifrost.approval.retention-purge";
 

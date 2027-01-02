@@ -29,6 +29,7 @@ public sealed class PostgresHistoryErasureTests : IAsyncLifetime
     private static readonly string[] Rules =
     {
         "public.people { ttl: 1d after expires_at; history: enabled }",
+        "public.guests { clear-columns: name; clear-after: 1d after left_at; history: enabled }",
         ":root { history-table: public.__history }",
     };
 
@@ -48,6 +49,7 @@ public sealed class PostgresHistoryErasureTests : IAsyncLifetime
             $"""
             CREATE TABLE people (id UUID PRIMARY KEY, name TEXT NOT NULL, expires_at TIMESTAMP NOT NULL);
             INSERT INTO people (id, name, expires_at) VALUES ('{Person}', 'alice', '2000-01-01');
+            CREATE TABLE guests (id UUID PRIMARY KEY, name TEXT NULL, rate NUMERIC(8,2) NOT NULL, left_at TIMESTAMP NOT NULL);
             CREATE TABLE __history (
                 id BIGSERIAL PRIMARY KEY, entity TEXT NOT NULL, entity_id JSONB NOT NULL, op TEXT NOT NULL,
                 actor TEXT NULL, changed_at TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -89,6 +91,30 @@ public sealed class PostgresHistoryErasureTests : IAsyncLifetime
         (await ScalarAsync("SELECT COUNT(*) FROM __history WHERE op <> 'erase'"))
             .Should().Be(0, "the erasure purges the trail of the row it deleted");
         (await ScalarAsync("SELECT COUNT(*) FROM __history WHERE op = 'erase'")).Should().Be(1);
+    }
+
+    [Fact]
+    public async Task ATrailInAJsonbColumn_LosesTheClearedColumn()
+    {
+        Assert.SkipWhen(Master is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
+        await ExecAsync(_connectionString, $"INSERT INTO guests (id, name, rate, left_at) VALUES ('{Person}', 'alice', 80.50, '2000-01-01')");
+        await Writer().ExecuteAsync(new MutationIntent
+        {
+            Table = "public.guests",
+            Action = MutationIntentAction.Update,
+            Data = new Dictionary<string, object?> { ["name"] = "alice-renamed" },
+            PrimaryKey = new object?[] { Person },
+            Endpoint = EndpointPath,
+        });
+        (await ScalarAsync("SELECT COUNT(*) FROM __history WHERE before::text LIKE '%alice%' AND after::text LIKE '%alice%'")).Should().Be(1, "control");
+
+        // The ttl of people, in the same pass, is the one purged row.
+        await PurgeAsync();
+
+        (await ScalarAsync("SELECT COUNT(*) FROM guests WHERE name IS NULL AND rate = 80.50")).Should().Be(1);
+        (await ScalarAsync("SELECT COUNT(*) FROM __history WHERE before::text LIKE '%alice%' OR after::text LIKE '%alice%'")).Should().Be(0);
+        (await ScalarAsync("SELECT COUNT(*) FROM __history WHERE op = 'update' AND before->>'rate' = '80.50' AND after->>'rate' = '80.50'")).Should().Be(1);
+        (await ScalarAsync("SELECT COUNT(*) FROM __history WHERE op = 'clear' AND before IS NULL AND changed_columns = '[\"name\"]'::jsonb")).Should().Be(1);
     }
 
     private MutationIntentExecutor Writer()

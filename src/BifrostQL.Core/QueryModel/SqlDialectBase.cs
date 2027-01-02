@@ -17,6 +17,9 @@ public abstract class SqlDialectBase : ISqlDialect
     private readonly string _lastInsertedIdentity;
     private readonly string? _returningIdentityClause;
 
+    bool ISqlDialect.PadsFixedLengthText => PadsFixedLengthText;
+    internal virtual bool PadsFixedLengthText => true;
+
     protected SqlDialectBase(
         char identifierQuote,
         string stringConcatOperator,
@@ -691,6 +694,8 @@ public abstract class SqlDialectBase : ISqlDialect
 
     /// <summary>Length of a text expression, in characters (all key arithmetic text is ASCII).</summary>
     protected abstract string KeyTextLength(string text);
+
+    string ISqlDialect.IsEmptyText(string textExpression) => $"{KeyTextLength(textExpression)} = 0";
 
     /// <summary>1-based position of the single-character literal <paramref name="needle"/> in <paramref name="text"/>, 0 when absent.</summary>
     protected abstract string KeyTextPosition(char needle, string text);

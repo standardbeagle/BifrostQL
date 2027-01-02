@@ -1191,12 +1191,15 @@ namespace BifrostQL.Core.Model
         ///   column named with the <c>after &lt;column&gt;</c> clause. Destroying live rows is
         ///   destructive and must be declared explicitly with its OWN key; it is never an
         ///   emergent consequence of <c>retain</c>.</item>
+        ///   <item><see cref="ClearColumns"/> with <see cref="ClearAfter"/> keeps the row and removes
+        ///   the values of the named columns from it, its change history and its undo records.</item>
         /// </list>
         /// Parsed into a typed <c>RetentionConfig</c>, validated at model load, and acted on by
-        /// <c>RetentionPurgeEngine</c>, which deletes expired rows through the mutation pipeline.
+        /// <c>RetentionPurgeEngine</c>, which deletes or clears expired rows through the mutation pipeline.
         /// Configured like the tenant-filter convention:
         ///   "dbo.orders { soft-delete: deleted_at; soft-delete-hard-role: purger; retain: 90d }"
         ///   "dbo.sessions { ttl: 12h after created_at }"
+        ///   "dbo.customers { clear-columns: name, email; clear-after: 30d after closed_at }"
         /// </summary>
         public static class Retention
         {
@@ -1208,7 +1211,10 @@ namespace BifrostQL.Core.Model
             /// window. Presence of this key opts the table into retention purging. It takes NO
             /// <c>after</c> clause — live-row expiry is the separate <see cref="Ttl"/> key. The
             /// purge is a hard delete, so the table must also set <c>soft-delete-hard-role</c>
-            /// and have a primary key; model load fails otherwise.
+            /// and have a primary key; model load fails otherwise. The purge has no caller, so the rules that
+            /// judge who the caller is do not stop it: <c>policy-actions</c>, also with a role on <c>delete</c>, the
+            /// rules on single columns, the row and write scopes, <c>auto-filter</c> and <c>link-read</c>. The tenant
+            /// filter and <c>policy-write-when</c> do apply. Up to NuGet <c>0.4.1326</c> those rules refused the purge.
             /// </summary>
             public const string Retain = "retain";
 
@@ -1221,9 +1227,37 @@ namespace BifrostQL.Core.Model
             /// soft-delete state. Kept distinct from <see cref="Retain"/> so purging live data
             /// always requires this deliberate opt-in. The table must have a primary key, and on
             /// SQL Server the anchor cannot be a <c>timestamp</c> (rowversion) column; model load
-            /// fails otherwise.
+            /// fails otherwise. As for <see cref="Retain"/>, the rules that judge who the caller is do not stop it.
             /// </summary>
             public const string Ttl = "ttl";
+
+            /// <summary>
+            /// Table-level list of columns, separated by commas, whose values are removed from a row once
+            /// <see cref="ClearAfter"/> has passed, while the row itself stays: <c>clear-columns: name, email</c>.
+            /// A nullable column becomes null and a NOT NULL text column becomes empty text. The old values
+            /// also leave the row's change history and its undo records. Needs <see cref="ClearAfter"/>, and the
+            /// table must have a primary key. Model load fails for a column that does not exist, a primary or
+            /// foreign key, a computed or identity column, a NOT NULL column that is not text or is a SQL Server
+            /// <c>text</c> or <c>ntext</c>, a column of a unique index that lets only one row hold the cleared value (two empty texts collide
+            /// on every database, two nulls on SQL Server unless the index leaves null out), and a column another rule of the table reads, such as its tenant, soft-delete or state column. In versions after
+            /// NuGet <c>0.4.1326</c>.
+            /// </summary>
+            public const string ClearColumns = "clear-columns";
+
+            /// <summary>
+            /// Table-level time after which the <see cref="ClearColumns"/> of a row are cleared: a duration and
+            /// the timestamp column it counts from, <c>30d after closed_at</c>, written as for <see cref="Ttl"/>.
+            /// It applies to live and to soft-deleted rows. A row is cleared while one of the columns holds a
+            /// value, and also when they are empty but its change history or undo records still hold one, as
+            /// after someone emptied them by hand; the history of a custom <c>history-writer</c> is not
+            /// looked at for that. A value entered after the clear is cleared again by the next pass, and a row
+            /// whose timestamp is null is left alone. On a table with <c>tenant-filter</c>, a row whose tenant is null
+            /// is never cleared. The rules that judge who the caller is do not stop a clear, which has no caller: <c>policy-actions</c>, the rules on reading and writing single columns, the row and
+            /// write scopes, <c>auto-filter</c> and <c>link-read</c>. The tenant filter does apply, and so do a
+            /// host's own transformers and <c>policy-write-when</c>, which judges the row: a row it closes is not cleared. Cannot be combined with
+            /// <c>approval: enabled</c>. In versions after NuGet <c>0.4.1326</c>.
+            /// </summary>
+            public const string ClearAfter = "clear-after";
         }
 
         /// <summary>

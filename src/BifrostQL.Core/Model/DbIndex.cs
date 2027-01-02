@@ -38,4 +38,11 @@ public sealed record DbIndex
     /// listed; they carry no ordering.
     /// </summary>
     public required IReadOnlyList<string> ColumnNames { get; init; }
+
+    /// <summary>
+    /// The columns of a unique index in which null is a value like any other, so that two rows with null there
+    /// collide: each one in SQL Server, unless the index's filter leaves out the rows where it is null, and in a
+    /// PostgreSQL index declared <c>NULLS NOT DISTINCT</c>. Empty where nulls never collide.
+    /// </summary>
+    internal IReadOnlyList<string> NullCollidesIn { get; init; } = Array.Empty<string>();
 }

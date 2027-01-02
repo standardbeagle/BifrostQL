@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Threading.Tasks;
 using BifrostQL.Core.Model;
 using BifrostQL.Core.QueryModel;
+using BifrostQL.Core.Resolvers;
 
 namespace BifrostQL.Core.Modules.History
 {
@@ -15,7 +16,7 @@ namespace BifrostQL.Core.Modules.History
     /// <see cref="HistoryTableWriter"/>). A host adds its own writer by registering an
     /// <see cref="IHistoryWriter"/> singleton and naming it in metadata.
     ///
-    /// Both methods run on the mutation's own connection and transaction
+    /// Every method runs on the mutation's own connection and transaction
     /// (<see cref="MutationObserverContext.Connection"/> /
     /// <see cref="MutationObserverContext.Transaction"/>), so what they write commits or
     /// rolls back with the change. A throw rolls the change back: a change that cannot be
@@ -36,6 +37,19 @@ namespace BifrostQL.Core.Modules.History
         /// audit log) should throw, which refuses the purge.
         /// </summary>
         ValueTask EraseAsync(HistoryRecord record, MutationObserverContext context);
+
+        /// <summary>
+        /// The <c>clear-columns</c> of a row were cleared and the row stays. The writer must not
+        /// keep the old values of <see cref="HistoryRecord.ChangedColumns"/>: the built-in writer
+        /// removes them from the row's trail and stores one entry with the column names and no
+        /// values. A writer that does not implement this refuses the clear, which rolls it back.
+        /// </summary>
+        ValueTask ClearAsync(HistoryRecord record, MutationObserverContext context)
+            => throw BifrostErrorSink.ServerFault(
+                "The table's history writer cannot remove cleared values, so the clear was refused.",
+                $"History writer '{Name}' ({GetType().FullName}) does not implement {nameof(IHistoryWriter)}.{nameof(ClearAsync)}, so it " +
+                $"would keep the values that '{MetadataKeys.Retention.ClearColumns}' of '{record.Entity}' removes.",
+                nameof(IHistoryWriter));
     }
 
     /// <summary>
@@ -46,12 +60,12 @@ namespace BifrostQL.Core.Modules.History
     /// <param name="Table">The tracked table.</param>
     /// <param name="Key">The row's primary-key values by DB column name (composite-safe), a text key as the row stores it.</param>
     /// <param name="Operation">What actually happened: an upsert that inserted is an Insert.
-    /// Delete on <see cref="IHistoryWriter.EraseAsync"/>.</param>
+    /// Delete on <see cref="IHistoryWriter.EraseAsync"/>, Update on <see cref="IHistoryWriter.ClearAsync"/>.</param>
     /// <param name="Actor">The audit user (<c>user-audit-key</c>), or null for system writes.</param>
     /// <param name="ChangedAt">The UTC time the change was recorded.</param>
-    /// <param name="Before">Tracked columns before the write, without blind-index columns; null on insert and erasure.</param>
-    /// <param name="After">Tracked columns as stored after the write, without blind-index columns; null on delete and erasure.</param>
-    /// <param name="ChangedColumns">Tracked columns that moved (all stored ones on insert/delete; empty on erasure).</param>
+    /// <param name="Before">Tracked columns before the write, without blind-index columns; null on insert, erasure and clear.</param>
+    /// <param name="After">Tracked columns as stored after the write, without blind-index columns; null on delete, erasure and clear.</param>
+    /// <param name="ChangedColumns">Tracked columns that moved (all stored ones on insert/delete; empty on erasure; the cleared ones on a clear).</param>
     /// <param name="TenantScopeColumn">The table's tenant column, or null when not tenant-filtered.</param>
     /// <param name="TenantScopeValue">The row's tenant value when <paramref name="TenantScopeColumn"/> is set.</param>
     public sealed record HistoryRecord(

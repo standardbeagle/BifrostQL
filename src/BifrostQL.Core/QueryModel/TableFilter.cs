@@ -297,6 +297,17 @@ namespace BifrostQL.Core.QueryModel
                 => new(table, column.DbName, column.ParameterDataType, column.Collation) { Column = column };
         }
 
+        /// <summary>
+        /// The value of an engine's <c>_eq</c> or <c>_neq</c> leaf that asks whether the column holds no text at all
+        /// (<see cref="ISqlDialect.IsEmptyText"/>). A client's <c>""</c> compares under the column's collation.
+        /// </summary>
+        internal sealed class EmptyText
+        {
+            internal static readonly EmptyText Instance = new();
+
+            private EmptyText() { }
+        }
+
         /// <summary>Coarse operator families used to dispatch a single predicate.</summary>
         private enum OperatorKind { WildcardLike, RawLike, InList, Between, Comparison }
 
@@ -371,6 +382,12 @@ namespace BifrostQL.Core.QueryModel
                     ? dialect.EscapeIdentifier(fieldRef.ColumnName)
                     : $"{dialect.EscapeIdentifier(fieldRef.TableName)}.{dialect.EscapeIdentifier(fieldRef.ColumnName)}";
                 return new ParameterizedSql($"{columnRef} {dialect.GetOperator(op)} {refSql}", Array.Empty<SqlParameterInfo>());
+            }
+
+            if (value is EmptyText)
+            {
+                var isEmpty = dialect.IsEmptyText(columnRef);
+                return new ParameterizedSql(op == FilterOperators.Eq ? isEmpty : $"NOT ({isEmpty})", Array.Empty<SqlParameterInfo>());
             }
 
             var kind = Classify(op);

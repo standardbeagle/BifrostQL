@@ -116,7 +116,7 @@ namespace BifrostQL.Core.Modules.History
         private bool IsPlain(string column) => Disposition(column) == ReadColumnDisposition.Allow && !_encrypted.Contains(column);
 
         /// <summary>
-        /// The predicate that leaves out an update whose every changed column is withheld from this
+        /// The predicate that leaves out an update or a clear whose every changed column is withheld from this
         /// caller, or null when no column is. In SQL, so that the total and the pages count the
         /// entries the caller reads.
         /// </summary>
@@ -147,7 +147,13 @@ namespace BifrostQL.Core.Modules.History
             return new TableFilter
             {
                 FilterType = FilterType.Or,
-                Or = { TableFilterFactory.NotEquals(historyTable, op.ColumnName, UpdateOp), namesAnother },
+                Or =
+                {
+                    TableFilter.CombineAnd(
+                        TableFilterFactory.NotEquals(historyTable, op.ColumnName, UpdateOp),
+                        TableFilterFactory.NotEquals(historyTable, op.ColumnName, HistoryErasure.ClearOp)),
+                    namesAnother,
+                },
             };
         }
 

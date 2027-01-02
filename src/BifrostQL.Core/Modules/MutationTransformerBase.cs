@@ -143,6 +143,10 @@ public abstract class SoftDeleteMutationTransformerBase : MetadataMutationTransf
         if (mutationType == MutationType.Update && context.RestoreSoftDeleted)
             return PassThrough(mutationType, data);
 
+        // A clear empties the columns of a soft-deleted row too: the row is still stored.
+        if (mutationType == MutationType.Update && Retention.FieldClear.Of(context.MutationState) is not null)
+            return PassThrough(mutationType, data);
+
         // For both UPDATE and DELETE, ensure we only affect non-deleted records
         var softDeleteFilter = TableFilterFactory.IsNull(table, columnName);
 

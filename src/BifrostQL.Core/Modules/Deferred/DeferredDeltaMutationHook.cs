@@ -22,7 +22,9 @@ namespace BifrostQL.Core.Modules.Deferred;
 /// set use the mutation's connection, so either both commit with the write or a hook failure
 /// rolls all three back.
 /// <para>A delete that erases its row (<see cref="HistoryErasure.IsErasurePurge"/>) records no delta and no
-/// change set: it clears what the store holds of the row (<see cref="DeferredErasedRows"/>).</para>
+/// change set: it clears what the store holds of the row (<see cref="DeferredErasedRows"/>). So does an
+/// update that clears the row's <c>clear-columns</c> (<see cref="Retention.FieldClear"/>): an image without
+/// those values no longer restores the row, and one with them would bring them back.</para>
 /// </summary>
 public sealed class DeferredDeltaMutationHook : IInTransactionMutationHook
 {
@@ -109,10 +111,12 @@ public sealed class DeferredDeltaMutationHook : IInTransactionMutationHook
             throw new BifrostExecutionError(
                 "Deferred delta writer was invoked without an open mutation transaction.");
 
-        if (HistoryErasure.Erases(context))
+        if (HistoryErasure.Erases(context) || Retention.FieldClear.Of(context.MutationState) is not null)
         {
-            await DeferredErasedRows.ClearRowsAsync(
-                context, context.Table, [ResolveKeyData(context.Table, context.Data, context.Result, before: null, MutationType.Delete)]);
+            var erased = ResolveKeyData(context.Table, context.Data, context.Result, before: null, MutationType.Delete);
+            if (HistoryConfig.ResolveTenantScopeColumn(context.Table) is { } tenantColumn)
+                erased[tenantColumn] = TenantFilterTransformer.ReadTenantValue(context.Model, context.UserContext);
+            await DeferredErasedRows.ClearRowsAsync(context, context.Table, [erased]);
             return;
         }
         await DeferredReplay.EnsureMayRunAsync(context);

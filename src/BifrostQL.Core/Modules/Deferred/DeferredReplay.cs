@@ -45,7 +45,7 @@ internal static class DeferredReplay
         switch (await LoadAsync(context, replayed.Id, ChangeSetDelta.Column.InverseOp))
         {
             case DeferredErasedRows.Erased:
-                throw new BifrostExecutionError("The row was erased and cannot be restored.")
+                throw new BifrostExecutionError("The row's earlier values were erased, so the change cannot be undone.")
                 {
                     ErrorCode = BifrostExecutionError.ErasedCode,
                 };

@@ -847,11 +847,10 @@ namespace BifrostQL.Core.Model
             }
             catch (Exception ex)
             {
-                // Attribute to whichever key is present (retain if both) — the exception
-                // message itself names the offending key precisely.
-                var key = !string.IsNullOrWhiteSpace(table.GetMetadataValue(MetadataKeys.Retention.Retain))
-                    ? MetadataKeys.Retention.Retain
-                    : MetadataKeys.Retention.Ttl;
+                // Attribute to the key the message names, which is the one the parse refused.
+                var key = RetentionKeys.Where(k => table.GetMetadataValue(k) is not null)
+                    .OrderByDescending(k => ex.Message.StartsWith($"'{k}'", StringComparison.Ordinal))
+                    .First();
                 errors.Add(Problem(table, key, table.GetMetadataValue(key), ex.Message));
                 return;
             }
@@ -859,13 +858,15 @@ namespace BifrostQL.Core.Model
             if (!config.HasRetention)
                 return;
 
-            // The purge addresses rows by primary key (RetentionPurgeEngine.ReadExpiredKeysAsync),
+            // The engine addresses rows by primary key (RetentionPurgeEngine.ReadExpiredKeysAsync),
             // so a keyless table would load and then fail every sweep.
             if (!table.KeyColumns.Any())
             {
-                var key = config.PurgesSoftDeleted ? MetadataKeys.Retention.Retain : MetadataKeys.Retention.Ttl;
+                var key = config.PurgesSoftDeleted ? MetadataKeys.Retention.Retain
+                    : config.ExpiresLiveRows ? MetadataKeys.Retention.Ttl
+                    : MetadataKeys.Retention.ClearAfter;
                 errors.Add(Problem(table, key, table.GetMetadataValue(key),
-                    "a retention purge deletes rows by primary key, and this table has none"));
+                    "a retention purge deletes or clears rows by primary key, and this table has none"));
             }
 
             // Bare 'timestamp' is a date-time on MySQL and SQLite but rowversion (an opaque
@@ -874,6 +875,7 @@ namespace BifrostQL.Core.Model
             {
                 (MetadataKeys.Retention.Retain, config.RetainAnchorColumn),
                 (MetadataKeys.Retention.Ttl, config.TtlAnchorColumn),
+                (MetadataKeys.Retention.ClearAfter, config.ClearAnchorColumn),
             })
             {
                 if (anchor is null || !table.ColumnLookup.TryGetValue(anchor, out var column)
@@ -895,6 +897,9 @@ namespace BifrostQL.Core.Model
                     "hard delete is refused on a table that names no hard-delete role, so nothing would ever be purged"));
             }
 
+            if (config.ClearsFields)
+                ValidateClearColumns(model, table, config, errors);
+
             // An approved delete is replayed as a plain one, which finds no live row to soft-delete.
             bool requiresApproval;
             try { requiresApproval = ApprovalConfig.FromTable(table).RequiresApproval; }
@@ -903,6 +908,188 @@ namespace BifrostQL.Core.Model
                 errors.Add(Problem(table, MetadataKeys.Retention.Retain, table.GetMetadataValue(MetadataKeys.Retention.Retain),
                     $"cannot be combined with '{MetadataKeys.Approval.Marker}': an approved delete is a soft delete, and " +
                     "the rows retain purges are already soft-deleted, so nothing would ever be purged"));
+            // The queue would hold the values the clear removes, and nothing would clear them there.
+            if (requiresApproval && config.ClearsFields)
+                errors.Add(Problem(table, MetadataKeys.Retention.ClearAfter, table.GetMetadataValue(MetadataKeys.Retention.ClearAfter),
+                    $"cannot be combined with '{MetadataKeys.Approval.Marker}': a clear does not wait for an approver, and the " +
+                    "pending changes of the row would keep the values it removes"));
+        }
+
+        private static readonly string[] RetentionKeys =
+        {
+            MetadataKeys.Retention.Retain, MetadataKeys.Retention.Ttl,
+            MetadataKeys.Retention.ClearAfter, MetadataKeys.Retention.ClearColumns,
+        };
+
+        /// <summary>
+        /// <c>clear-columns</c> against the rest of the model. What the column alone decides
+        /// <see cref="Modules.Retention.RetentionConfig.FromTable"/> has refused already; here go a key,
+        /// a column that must be unique, and a column another rule reads: an emptied tenant, state or
+        /// scope column would change who reaches the row.
+        /// </summary>
+        private static void ValidateClearColumns(
+            IDbModel model, IDbTable table, Modules.Retention.RetentionConfig config, List<string> errors)
+        {
+            void Refuse(string column, string reason)
+                => errors.Add(Problem(table, MetadataKeys.Retention.ClearColumns, column, reason));
+
+            var readBy = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var (column, key) in ColumnsRulesRead(model, table))
+                readBy.TryAdd(column, key);
+            var blindIndexes = BlindIndexColumns.TargetsOf(table);
+
+            // The declared keys as well as the links: a hidden table has no links, and a link to one is withheld.
+            var declaredKeys = model is DbModel loaded ? loaded.ForeignKeys : Array.Empty<DbForeignKey>();
+            bool Names(string schema, string name, IReadOnlyList<string> columns, string column)
+                => string.Equals(schema, table.TableSchema, StringComparison.OrdinalIgnoreCase)
+                   && string.Equals(name, table.DbName, StringComparison.OrdinalIgnoreCase)
+                   && columns.Contains(column, StringComparer.OrdinalIgnoreCase);
+
+            foreach (var name in config.ClearColumns)
+            {
+                var column = table.ColumnLookup[name];
+                if (table.SingleLinks.Values.Any(link => link.ChildIds.Contains(column))
+                    || declaredKeys.Any(key => Names(key.ChildTableSchema, key.ChildTableName, key.ChildColumnNames, name)))
+                    Refuse(name, "the column is part of a foreign key; the row keeps what it refers to");
+                else if (table.MultiLinks.Values.Any(link => link.ParentIds.Contains(column))
+                    || declaredKeys.Any(key => Names(key.ParentTableSchema, key.ParentTableName, key.ParentColumnNames, name)))
+                    Refuse(name, "a foreign key of another table refers to the column");
+                else if (blindIndexes.Contains(name))
+                    Refuse(name, $"the column is a '{MetadataKeys.Crypto.BlindIndex}' and is cleared with its encrypted column; name that one");
+                else if (readBy.TryGetValue(name, out var key))
+                    Refuse(name, $"'{key}' reads the column, so emptying it would change what that rule decides");
+                else
+                    RefuseUnclearable(column, name);
+
+                // Cleared together, so both must be able to hold the cleared value.
+                if (column.GetMetadataValue(MetadataKeys.Crypto.BlindIndex) is { } indexName
+                    && table.ColumnLookup.TryGetValue(indexName.Trim(), out var index))
+                {
+                    if (!index.IsNullable && !DeclaredTypeFacts.IsCharacterType(index.DataType))
+                        Refuse(name, $"its blind index '{index.ColumnName}' is NOT NULL and of type '{index.DataType}', so it cannot be cleared with it");
+                    else
+                        RefuseUnclearable(index, name);
+                }
+            }
+
+            // The clear has no caller, so it stamps these with null.
+            if (Modules.AuditMutationTransformer.HasActorSource(model))
+                foreach (var stamped in table.Columns.Where(c => !c.IsNullable && c.CompareMetadata(
+                             MetadataKeys.AutoPopulate.Marker, MetadataKeys.AutoPopulate.UpdatedBy)))
+                    Refuse(stamped.ColumnName,
+                        $"the '{MetadataKeys.AutoPopulate.UpdatedBy}' column is NOT NULL, and a clear is an update that no user makes, " +
+                        "so every clear would fail; make the column nullable");
+
+            RefuseCollidingColumns(table, config, Refuse);
+
+            // An enum has no empty member.
+            void RefuseUnclearable(ColumnDto column, string named)
+            {
+                if (column.IsNullable)
+                    return;
+                if (!model.TypeMapper.IsComparableText(column.DataType))
+                    Refuse(named, $"column '{column.ColumnName}' is NOT NULL and of type '{column.DataType}', which the database cannot compare to empty text, " +
+                        "so a cleared row could not be told from one that holds a value; change its type to 'nvarchar(max)' or make it nullable");
+                else if (!string.IsNullOrWhiteSpace(column.GetMetadataValue(MetadataKeys.Enum.Values)))
+                    Refuse(named, $"column '{column.ColumnName}' is NOT NULL and takes only its '{MetadataKeys.Enum.Values}', and empty text is none of them");
+            }
+        }
+
+        /// <summary>
+        /// Refuses the columns that a unique index lets one row only hold cleared: the clear of every further row
+        /// would fail. Empty text always collides with empty text, and null with null in
+        /// <see cref="DbIndex.NullCollidesIn"/>; one null that does not collide sets the rows apart. So does the
+        /// primary key. An index over an expression is not in the model and not judged.
+        /// </summary>
+        private static void RefuseCollidingColumns(IDbTable table, Modules.Retention.RetentionConfig config, Action<string, string> refuse)
+        {
+            // A blind index is cleared with its column, which is the one the configuration names.
+            var named = config.ClearColumns
+                .SelectMany(name => Modules.Retention.FieldClear.ValuesOf(table, new[] { name }).Keys.Select(cleared => (Cleared: cleared, Name: name)))
+                .ToLookup(pair => pair.Cleared, pair => pair.Name, StringComparer.OrdinalIgnoreCase);
+            foreach (var index in table.Indexes.Where(i => i.IsUnique))
+            {
+                var cleared = index.ColumnNames.Where(named.Contains).Select(name => table.ColumnLookup[name]).ToList();
+                bool NullCollides(ColumnDto column) => index.NullCollidesIn.Contains(column.ColumnName, StringComparer.OrdinalIgnoreCase);
+                if (cleared.Count == 0 || cleared.Any(column => column.IsNullable && !NullCollides(column))
+                    || table.KeyColumns.All(key => index.ColumnNames.Contains(key.ColumnName, StringComparer.OrdinalIgnoreCase)))
+                    continue;
+
+                var others = index.ColumnNames.Except(cleared.Select(column => column.ColumnName), StringComparer.OrdinalIgnoreCase).ToList();
+                var column = cleared[0];
+                var advice = new[]
+                {
+                    column.IsNullable ? null : $"make '{column.ColumnName}' nullable",
+                    NullCollides(column)
+                        ? $"replace the index with a unique index that leaves out the rows where '{column.ColumnName}' is null (WHERE {column.ColumnName} IS NOT NULL)"
+                        : null,
+                };
+                refuse(named[column.ColumnName].First(),
+                    $"column '{column.ColumnName}' must be unique{(others.Count == 0 ? "" : $" together with '{string.Join("', '", others)}'")} " +
+                    $"(index '{index.Name}'), so only one row{(others.Count == 0 ? "" : " of each such group")} could hold {(column.IsNullable ? "null" : "empty text")}; " +
+                    string.Join(" and ", advice.OfType<string>()));
+            }
+
+            // A unique index over some of the rows is known by its columns only.
+            foreach (var column in named.Select(pair => table.ColumnLookup[pair.Key]).Where(column => !column.IsNullable && column.IsUnique
+                         && !table.Indexes.Any(i => i.IsUnique && i.ColumnNames.Contains(column.ColumnName, StringComparer.OrdinalIgnoreCase))))
+                refuse(named[column.ColumnName].First(),
+                    $"column '{column.ColumnName}' is NOT NULL and must be unique, so only one row could hold empty text; make it nullable");
+        }
+
+        /// <summary>
+        /// The columns of <paramref name="table"/> that another rule reads from the stored row, each with
+        /// the key that names it, asked through the rule's own parse. A malformed rule yields nothing
+        /// here; its own validation reports it.
+        /// </summary>
+        private static IEnumerable<(string Column, string Key)> ColumnsRulesRead(IDbModel model, IDbTable table)
+        {
+            foreach (var key in new[]
+            {
+                MetadataKeys.Security.TenantFilter, MetadataKeys.SoftDelete.Column, MetadataKeys.SoftDelete.DeletedBy,
+                MetadataKeys.Concurrency.Token, MetadataKeys.Policy.SelfColumn,
+                MetadataKeys.Relationships.PolymorphicTypeCol, MetadataKeys.Relationships.PolymorphicIdCol,
+                MetadataKeys.Eav.ForeignKey, MetadataKeys.Eav.Key,
+                MetadataKeys.Chat.ConversationFk, MetadataKeys.Chat.Role, MetadataKeys.Chat.CreatedAt,
+                MetadataKeys.Feed.Timestamp, MetadataKeys.Security.LinkRead,
+            })
+                if (table.GetMetadataValue(key) is { } value && !string.IsNullOrWhiteSpace(value))
+                    yield return (value.Trim(), key);
+
+            foreach (var stamped in table.Columns.Where(c => !string.IsNullOrWhiteSpace(c.GetMetadataValue(MetadataKeys.AutoPopulate.Marker))))
+                yield return (stamped.ColumnName, MetadataKeys.AutoPopulate.Marker);
+
+            var retention = Modules.Retention.RetentionConfig.FromTable(table);
+            if (retention.TtlAnchorColumn is { } ttlAnchor)
+                yield return (ttlAnchor, MetadataKeys.Retention.Ttl);
+
+            foreach (var rule in new (string Key, Func<IEnumerable<string>> Columns)[]
+            {
+                (MetadataKeys.Security.AutoFilter, () => table.GetMetadataValue(MetadataKeys.Security.AutoFilter) is { } raw && !string.IsNullOrWhiteSpace(raw)
+                    ? AutoFilterTransformer.ParseAlternatives(raw, $"{table.TableSchema}.{table.DbName}").SelectMany(a => a).Select(m => m.Column)
+                    : Array.Empty<string>()),
+                (MetadataKeys.Policy.RowScope, () => Auth.RowScopeCompiler.TryParse(table.GetMetadataValue(MetadataKeys.Policy.RowScope), out var term)
+                    ? new[] { term.Column } : Array.Empty<string>()),
+                (MetadataKeys.Policy.WriteScope, () => model.Tables.Concat(model.HiddenTables).Where(Auth.WriteScope.AppliesTo)
+                    .SelectMany(scoped => Auth.WriteScope.Resolve(model, scoped).SelectMany(term =>
+                        (ReferenceEquals(scoped, table) ? new[] { term.Column } : Array.Empty<ColumnDto>())
+                        .Concat(ReferenceEquals(term.MemberTable, table) ? new[] { term.MemberColumn, term.FilterColumn, term.FlagColumn } : Array.Empty<ColumnDto?>())))
+                    .OfType<ColumnDto>().Select(column => column.ColumnName)),
+                (MetadataKeys.Policy.WriteWhen, () => Auth.WriteWhen.For(model, table)?.Condition.Select(term => term.Column.ColumnName) ?? Array.Empty<string>()),
+                (MetadataKeys.StateMachine.StateColumn, () => StateMachineConfigCollector.FromTable(table) is { } machine
+                    ? machine.ActorRecords.Select(record => record.Column)
+                        .Concat(machine.Transitions.SelectMany(transition => transition.DistinctActorColumns))
+                        .Prepend(machine.StateColumn)
+                    : Array.Empty<string>()),
+            })
+            {
+                IReadOnlyList<string> columns;
+                try { columns = rule.Columns().ToList(); }
+                catch (InvalidOperationException) { continue; }
+                catch (BifrostExecutionError) { continue; }
+                foreach (var column in columns)
+                    yield return (column, rule.Key);
+            }
         }
 
         /// <summary>
@@ -1469,6 +1656,8 @@ namespace BifrostQL.Core.Model
                 yield return MetadataKeys.Retention.Retain;
             if (retention is { ExpiresLiveRows: true })
                 yield return MetadataKeys.Retention.Ttl;
+            if (retention is { ClearsFields: true })
+                yield return MetadataKeys.Retention.ClearAfter;
 
             var deferrable = false;
             try { deferrable = DeferredConfig.FromTable(table).IsDeferrable; }
@@ -1590,6 +1779,30 @@ namespace BifrostQL.Core.Model
                     $"  :root [{MetadataKeys.OperationId.Store}]: store table '{storeName}' needs a primary key or " +
                     $"unique index over exactly ({string.Join(", ", OwnerKeyColumns)}); without it two concurrent " +
                     "writes under one id both commit.");
+        }
+
+        /// <summary>
+        /// A store whose key columns ignore case or accents: a write whose key differs from a
+        /// recorded one only so is refused as a reused id
+        /// (<see cref="Modules.OperationId.OperationIdExecution.ReusedCode"/>). Only a collation whose
+        /// name says so (<c>_CI</c> or <c>_AI</c>) is known here.
+        /// </summary>
+        internal static IReadOnlyList<string> OperationIdStoreAdvisories(IDbModel model)
+        {
+            if (OperationIdConfig.FindStore(model) is not { } store)
+                return [];
+            var loose = store.Columns
+                .Where(c => OwnerKeyColumns.Contains(c.DbName, StringComparer.OrdinalIgnoreCase)
+                    && c.Collation?.Split('_').Any(part =>
+                        part.Equals("ci", StringComparison.OrdinalIgnoreCase) || part.Equals("ai", StringComparison.OrdinalIgnoreCase)) == true)
+                .Select(c => $"{c.DbName} ({c.Collation})")
+                .ToArray();
+            return loose.Length == 0 ? [] :
+            [
+                $":root [{MetadataKeys.OperationId.Store}]: the key columns {string.Join(", ", loose)} of " +
+                $"'{store.TableSchema}.{store.DbName}' ignore case or accents, so a write whose key differs from a " +
+                "recorded one only so is refused as a reused operation id. Give the columns a binary collation.",
+            ];
         }
 
         /// <summary>

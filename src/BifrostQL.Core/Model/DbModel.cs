@@ -273,6 +273,9 @@ namespace BifrostQL.Core.Model
 
         /// <summary>The <c>ON DELETE CASCADE</c> keys that name a table or column the model does not have.</summary>
         internal IList<DbForeignKey> UnfollowedCascades { get; } = new List<DbForeignKey>();
+
+        /// <summary>The foreign keys the model was built from, those of a hidden table too, which has no links.</summary>
+        internal IReadOnlyCollection<DbForeignKey> ForeignKeys { get; private set; } = Array.Empty<DbForeignKey>();
         // Defaults to EMPTY, not null: a model built by object initializer (tests, tools) with
         // no metadata behaves as a no-metadata model — GetMetadataValue/CompareMetadata must
         // answer "absent", not NullReferenceException.
@@ -666,6 +669,7 @@ namespace BifrostQL.Core.Model
 
             model.EavConfigs = CollectEavConfigs(model.Tables);
 
+            model.ForeignKeys = allForeignKeys;
             model.LinkTables(allForeignKeys, prefixGroups);
             UnlinkHistoryTargets(model);
             return model;

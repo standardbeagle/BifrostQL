@@ -30,8 +30,8 @@ namespace BifrostQL.Core.Modules.Retention
     /// <para><b>Cross-tenant purge is impossible BY CONSTRUCTION, not by remembering to
     /// filter.</b> A background purge carries no caller identity, so for a tenant-scoped table
     /// the engine synthesizes a PER-TENANT system <c>UserContext</c> and runs every delete under
-    /// it: <see cref="TenantMutationTransformer"/> (and <see cref="PolicyMutationTransformer"/>)
-    /// narrow the write to that tenant, so an out-of-scope primary key matches ZERO rows — the
+    /// it: <see cref="TenantMutationTransformer"/>
+    /// narrows the write to that tenant, so an out-of-scope primary key matches ZERO rows — the
     /// pipeline enforces isolation, the engine never builds a WHERE clause of its own. The one
     /// legitimate cross-tenant read is <see cref="EnumerateTenantsAsync"/>, which reads ONLY the
     /// set of distinct tenant identifiers (never row data) so the engine can fan out one scoped
@@ -58,10 +58,12 @@ namespace BifrostQL.Core.Modules.Retention
     /// of which something is left: a value in one of the columns, or, in a row someone emptied by hand, a
     /// value of one in its history or its undo records (<see cref="KeptValues"/>). No state is stored about
     /// what was cleared. The two are separate sweeps with a row limit and a resume position each, so the
-    /// rows that hold a value never wait behind the empty ones that have to be looked up. Its read and its
-    /// write hold a <see cref="CallerRuleExemption"/>: the configuration orders the clear, so the rules
-    /// about who may read or change the row are not asked. A purge holds none, and a policy that
-    /// limits the delete refuses it.</para>
+    /// rows that hold a value never wait behind the empty ones that have to be looked up.</para>
+    ///
+    /// <para><b>No caller to judge.</b> The configuration orders the purge and the clear, so each mode's key
+    /// read and write hold a <see cref="CallerRuleExemption"/>, and the rules about who may read, change or
+    /// delete a row are not asked. What a write sets off holds none. <see cref="ApprovalDecisionService"/>
+    /// gives it to the delete of an approved purge too.</para>
     ///
     /// <para><b>Bounded, throttled, resumable.</b> Each pass reads at most
     /// <see cref="DefaultBatchSize"/> expired keys per (table, tenant, mode); each delete or clear commits
@@ -494,8 +496,7 @@ namespace BifrostQL.Core.Modules.Retention
             }
             catch (Exception ex) when (config.ClearsFields && ex is not OperationCanceledException)
             {
-                // A policy can refuse the purge's read and not the clear's (CallerRuleExemption), so the clear
-                // does not go down with it.
+                // The clear is a rule of its own: a purge that cannot be read does not take it down.
                 ReportFailedSweep(ex, table, tally);
             }
 
@@ -546,6 +547,7 @@ namespace BifrostQL.Core.Modules.Retention
                         UserContext = deleteContext,
                         Endpoint = sweep.Endpoint,
                         HiddenTableAccess = HiddenTableAccess.Granted,
+                        CallerRuleExemption = CallerRuleExemption.Granted,
                     };
                 });
         }
@@ -576,6 +578,7 @@ namespace BifrostQL.Core.Modules.Retention
                     UserContext = deleteContext,
                     Endpoint = sweep.Endpoint,
                     HiddenTableAccess = HiddenTableAccess.Granted,
+                    CallerRuleExemption = CallerRuleExemption.Granted,
                 };
             },
             waiting);
@@ -597,7 +600,6 @@ namespace BifrostQL.Core.Modules.Retention
                 {
                     Due = Compare(table, config, FilterType.Or, FilterOperators.Neq),
                     AlsoRead = token,
-                    CallerRuleExemption = CallerRuleExemption.Granted,
                 },
                 row =>
                 {
@@ -837,7 +839,7 @@ namespace BifrostQL.Core.Modules.Retention
                 UserContext = read.Context,
                 Endpoint = endpoint,
                 HiddenTableAccess = HiddenTableAccess.Granted,
-                CallerRuleExemption = read.CallerRuleExemption,
+                CallerRuleExemption = CallerRuleExemption.Granted,
             }, cancellationToken);
 
             var keys = new List<ExpiredRow>(result.Rows.Count);
@@ -965,7 +967,6 @@ namespace BifrostQL.Core.Modules.Retention
         {
             public TableFilter? Due { get; init; }
             public string? AlsoRead { get; init; }
-            public CallerRuleExemption? CallerRuleExemption { get; init; }
         }
 
         // What sets one mode apart in SweepExpiredAsync: its read, the write one expired row gets, and

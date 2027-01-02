@@ -19,8 +19,9 @@ namespace BifrostQL.Core.Auth;
 /// never by the user context, where an identity claim could carry a value under any key and which what the
 /// write sets off inherits.</para>
 ///
-/// <para><b>Mint boundary.</b> The type and the intents' properties are internal, and only the
-/// <c>clear-after</c> mode of <see cref="Modules.Retention.RetentionPurgeEngine"/> uses it.</para>
+/// <para><b>Mint boundary.</b> The type and the intents' properties are internal, and only
+/// <see cref="Modules.Retention.RetentionPurgeEngine"/> uses it, and
+/// <see cref="Modules.Approval.ApprovalDecisionService"/> for the delete of an approved purge.</para>
 /// </summary>
 internal sealed class CallerRuleExemption
 {

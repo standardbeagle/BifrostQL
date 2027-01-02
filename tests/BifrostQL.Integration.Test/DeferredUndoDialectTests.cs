@@ -6,6 +6,7 @@ using BifrostQL.Core.Modules.Deferred;
 using BifrostQL.Core.Modules.History;
 using BifrostQL.Core.Resolvers;
 using BifrostQL.Core.Schema;
+using BifrostQL.Integration.Test.Infrastructure;
 using BifrostQL.Model;
 using BifrostQL.Sqlite;
 using FluentAssertions;
@@ -61,6 +62,12 @@ public abstract class DeferredUndoDialectTestBase : IAsyncLifetime
     /// <summary>Text of the database's refusal of an insert that names a generated key, or null when it takes the value.</summary>
     protected virtual string? SuppliedNumberRefusal => null;
 
+    /// <summary>The engine's type for the date and time of <c>audited.updated_at</c>.</summary>
+    protected abstract string DateTimeType { get; }
+
+    private string AuditedTableDdl =>
+        $"CREATE TABLE audited (id INT PRIMARY KEY, title VARCHAR(200) NOT NULL, updated_at {DateTimeType} NULL, updated_by VARCHAR(40) NULL, version INT NOT NULL DEFAULT 1)";
+
     /// <summary>Creates the scratch database and returns a connection factory for it.</summary>
     protected abstract Task<IDbConnFactory> CreateDatabaseAsync();
     protected abstract Task DropDatabaseAsync();
@@ -70,7 +77,7 @@ public abstract class DeferredUndoDialectTestBase : IAsyncLifetime
         if (!Available) return;
         _created = true;
         ConnFactory = await CreateDatabaseAsync();
-        foreach (var statement in (CreateTablesDdl + ";" + TypedTableDdl + ";" + FilledTablesDdl).Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        foreach (var statement in (CreateTablesDdl + ";" + TypedTableDdl + ";" + AuditedTableDdl + ";" + FilledTablesDdl).Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
             await ExecAsync(statement);
 
         Model = await new DbModelLoader(ConnFactory, new MetadataLoader(new[]
@@ -87,8 +94,9 @@ public abstract class DeferredUndoDialectTestBase : IAsyncLifetime
             $"{TableSchema}.notes {{ deferrable: enabled; undo-window: 1h; concurrency-token: version; history: enabled; " +
                 "policy-actions: read, create[editor], update[editor], delete[editor] }",
             Deferrable("numbered"), $"{TableSchema}.numbered {{ hold-events: until-approved; approver-role: manager }}",
-            Deferrable("positions"), Deferrable("labels"),
-            $":root {{ history-table: {TableSchema}.undo_history; outbox-table: {TableSchema}.undo_outbox; db-refusal: P0001 prefix Entry closed: -> entry_closed }}",
+            Deferrable("positions"), Deferrable("labels"), Deferrable("audited"),
+            $"{TableSchema}.audited.updated_at {{ populate: updated-on }}", $"{TableSchema}.audited.updated_by {{ populate: updated-by }}",
+            $":root {{ {WritesInOneOperation.Metadata}; user-audit-key: user_id; history-table: {TableSchema}.undo_history; outbox-table: {TableSchema}.undo_outbox; db-refusal: P0001 prefix Entry closed: -> entry_closed }}",
         }.Concat(FilledTableRules).ToArray())).LoadAsync();
 
         var services = new ServiceCollection();
@@ -115,11 +123,13 @@ public abstract class DeferredUndoDialectTestBase : IAsyncLifetime
         {
             ["model"] = Model, ["connFactory"] = connections,
         })));
-        return new MutationIntentExecutor(endpoints, new MutationTransformersWrap
-        {
-            Transformers = [.. first, new TenantMutationTransformer(), new SoftDeleteMutationTransformer(), new ConcurrencyMutationTransformer()],
-        }, _services);
+        return new MutationIntentExecutor(endpoints, Chain(first), _services);
     }
+
+    private static MutationTransformersWrap Chain(params IMutationTransformer[] first) => new()
+    {
+        Transformers = [.. first, new TenantMutationTransformer(), new SoftDeleteMutationTransformer(), new ConcurrencyMutationTransformer()],
+    };
 
     /// <summary>The executor with the policy transformer, as every host registers it.</summary>
     protected IMutationIntentExecutor PolicedMutations { get; private set; } = null!;
@@ -432,7 +442,7 @@ public abstract class DeferredUndoDialectTestBase : IAsyncLifetime
     protected async Task CrashAfterTheInverseThenResumeAsync(long changeSet)
     {
         var now = DateTimeOffset.UtcNow;
-        Func<Task> crashed = () => UndoAsync(changeSet, new CrashAfterWriteExecutor(Mutations), () => now);
+        Func<Task> crashed = () => UndoAsync(changeSet, CrashAfterWrite(1), () => now);
         (await crashed.Should().ThrowAsync<BifrostExecutionError>()).Which.ErrorCode
             .Should().Be(BifrostExecutionError.ConnectionFailedCode);
         (await StateAsync(changeSet)).Should().Be("undoing", "the runner died before it settled the set");
@@ -445,18 +455,233 @@ public abstract class DeferredUndoDialectTestBase : IAsyncLifetime
         (await StateAsync(changeSet)).Should().Be("undone");
     }
 
-    /// <summary>Runs each write, then fails as if the connection dropped after it committed.</summary>
-    private sealed class CrashAfterWriteExecutor(IMutationIntentExecutor inner) : IMutationIntentExecutor
+    /// <summary>Runs each write, then <paramref name="afterWrite"/> with the number of writes so far.</summary>
+    private sealed class AfterWriteExecutor(IMutationIntentExecutor inner, Func<int, Task> afterWrite) : IMutationIntentExecutor
     {
+        private int _writes;
+
         public async Task<MutationIntentResult> ExecuteAsync(MutationIntent intent, CancellationToken cancellationToken = default)
         {
-            await inner.ExecuteAsync(intent, cancellationToken);
-            throw new BifrostExecutionError("The connection dropped.") { ErrorCode = BifrostExecutionError.ConnectionFailedCode };
+            var result = await inner.ExecuteAsync(intent, cancellationToken);
+            await afterWrite(++_writes);
+            return result;
         }
 
         public Task<MutationBatchIntentResult> ExecuteBatchAsync(MutationBatchIntent intent, CancellationToken cancellationToken = default)
             => inner.ExecuteBatchAsync(intent, cancellationToken);
     }
+
+    /// <summary>Fails as if the connection dropped after the given write committed.</summary>
+    protected IMutationIntentExecutor CrashAfterWrite(int write, IMutationIntentExecutor? mutations = null)
+        => new AfterWriteExecutor(mutations ?? Mutations, count => count == write
+            ? throw new BifrostExecutionError("The connection dropped.") { ErrorCode = BifrostExecutionError.ConnectionFailedCode }
+            : Task.CompletedTask);
+
+    // ---- One change set that writes a row several times: the undo steps back through every write ----
+
+    /// <summary>
+    /// The writes of one row, in order: <c>i</c>nsert, <c>u</c>pdate, <c>d</c>elete. The row is there
+    /// beforehand unless the first write inserts it. With <paramref name="others"/> each write but the last is
+    /// followed by one of another row.
+    /// </summary>
+    private async Task<long> WriteOneRowAsync(string writes, bool others)
+    {
+        await ExecAsync("INSERT INTO clients (id, name, note, version) VALUES (2, 'Globex', 'other', 1)");
+        if (writes[0] != 'i')
+            await ExecAsync("INSERT INTO clients (id, name, note, version) VALUES (1, 'Acme', 'before', 1)");
+        var actions = new List<MutationBatchAction>();
+        var version = 1;
+        for (var i = 0; i < writes.Length; i++)
+        {
+            switch (writes[i])
+            {
+                case 'i':
+                    actions.Add(Insert(new() { ["id"] = 1, ["name"] = "Acme", ["note"] = $"write {i}" }));
+                    version = 1;
+                    break;
+                case 'u':
+                    actions.Add(new(MutationIntentAction.Update, new Dictionary<string, object?> { ["id"] = 1, ["note"] = $"write {i}", ["version"] = version++ }));
+                    break;
+                default:
+                    actions.Add(Delete(1));
+                    break;
+            }
+            if (others && i < writes.Length - 1)
+                actions.Add(new(MutationIntentAction.Update, new Dictionary<string, object?> { ["id"] = 2, ["note"] = $"between {i}", ["version"] = i + 1 }));
+        }
+        return await WriteInTurnAsync("clients", actions, new Dictionary<string, object?>());
+    }
+
+    /// <summary>Runs the writes one after another in one transaction and returns the change set, which holds each of them.</summary>
+    protected async Task<long> WriteInTurnAsync(
+        string table, IReadOnlyList<MutationBatchAction> writes, IDictionary<string, object?> user, params IMutationTransformer[] first)
+    {
+        var before = await LatestChangeSetAsync();
+        await new WritesInOneOperation(table, writes).RunAsync(Model, ConnFactory, Chain(first), _services!, user);
+        var changeSet = await LatestChangeSetAsync();
+        changeSet.Should().NotBe(before, "the operation records a change set");
+        (await CountAsync("change_set_deltas", $"change_set_id = {changeSet}")).Should().Be(writes.Count);
+        return changeSet;
+    }
+
+    private async Task ShouldBeAsBeforeTheSetAsync(string writes)
+    {
+        (await CountAsync("clients", "id = 1")).Should().Be(writes[0] == 'i' ? 0 : 1);
+        (await CountAsync("clients", "id = 1 AND name = 'Acme' AND note = 'before'")).Should().Be(writes[0] == 'i' ? 0 : 1);
+        (await CountAsync("clients", "id = 2 AND name = 'Globex' AND note = 'other'")).Should().Be(1);
+    }
+
+    public static TheoryData<string, bool> WritesOfOneRow()
+    {
+        var data = new TheoryData<string, bool>();
+        foreach (var writes in new[] { "uu", "iu", "ud", "id", "di", "uuu", "iud", "udiu" })
+        {
+            data.Add(writes, false);
+            data.Add(writes, true);
+        }
+        return data;
+    }
+
+    [Theory]
+    [MemberData(nameof(WritesOfOneRow))]
+    public async Task Undo_OfASetThatWritesARowSeveralTimes_PutsTheRowBack(string writes, bool others)
+    {
+        Assert.SkipUnless(Available, "test database environment variable not set");
+        var changeSet = await WriteOneRowAsync(writes, others);
+
+        ShouldBe(await UndoAsync(changeSet), changeSet, others ? 2 * writes.Length - 1 : writes.Length);
+
+        await ShouldBeAsBeforeTheSetAsync(writes);
+        (await StateAsync(changeSet)).Should().Be("undone");
+    }
+
+    [Theory]
+    [MemberData(nameof(WritesOfOneRow))]
+    public async Task ResumedUndo_OfASetThatWritesARowSeveralTimes_FinishesFromEveryStep(string writes, bool others)
+    {
+        Assert.SkipUnless(Available, "test database environment variable not set");
+        var steps = others ? 2 * writes.Length - 1 : writes.Length;
+        for (var step = 1; step <= steps; step++)
+        {
+            await ExecAsync("DELETE FROM clients");
+            var changeSet = await WriteOneRowAsync(writes, others);
+            await CrashAsync(changeSet, CrashAfterWrite(step));
+
+            ShouldBe(await ResumeAsync(changeSet), changeSet, steps);
+
+            await ShouldBeAsBeforeTheSetAsync(writes);
+            (await StateAsync(changeSet)).Should().Be("undone", "the undo stopped after step {0}", step);
+        }
+    }
+
+    [Theory]
+    [InlineData("uu", 2)]
+    [InlineData("iu", 2)]
+    [InlineData("uuu", 3)]
+    public async Task Undo_OfARowWrittenSeveralTimes_KeepsAWriteMadeSince(string writes, int conflicts)
+    {
+        Assert.SkipUnless(Available, "test database environment variable not set");
+        var changeSet = await WriteOneRowAsync(writes, others: false);
+        await ForeignEditAsync();
+
+        ShouldBe(await UndoAsync(changeSet), changeSet, 0, Conflicts(conflicts));
+
+        (await CountAsync("clients", "id = 1 AND note = 'foreign'")).Should().Be(1);
+        (await StateAsync(changeSet)).Should().Be("partial");
+    }
+
+    /// <summary>The write lands after the first step of the undo, which either goes on or stops there and is resumed.</summary>
+    [Theory]
+    [InlineData("uu", false)]
+    [InlineData("uu", true)]
+    [InlineData("iu", false)]
+    [InlineData("iu", true)]
+    [InlineData("ud", false)]
+    [InlineData("ud", true)]
+    [InlineData("id", false)]
+    [InlineData("id", true)]
+    public async Task Undo_OfARowWrittenSeveralTimes_KeepsAWriteMadeBetweenItsSteps(string writes, bool stops)
+    {
+        Assert.SkipUnless(Available, "test database environment variable not set");
+        var changeSet = await WriteOneRowAsync(writes, others: false);
+        DeferredUndoResult result;
+        if (stops)
+        {
+            await CrashAsync(changeSet, CrashAfterWrite(1));
+            await ForeignEditAsync();
+            result = await ResumeAsync(changeSet);
+        }
+        else
+            result = await UndoAsync(changeSet, new AfterWriteExecutor(Mutations, write => write == 1 ? ForeignEditAsync() : Task.CompletedTask));
+
+        ShouldBe(result, changeSet, 1, Conflicts(1));
+        (await CountAsync("clients", "id = 1 AND note = 'foreign'")).Should().Be(1);
+        (await StateAsync(changeSet)).Should().Be("partial");
+    }
+
+    /// <summary>
+    /// The set edits or inserts the row, then deletes it. Somebody else takes the key, and their row has the very
+    /// version the first write left. The restore is refused, so the step before it must not run on that row.
+    /// </summary>
+    [Theory]
+    [InlineData("ud", 2)]
+    [InlineData("id", 1)]
+    public async Task Undo_OfADeletedRow_WhoseKeyIsTakenSince_LeavesTheNewRowAlone(string writes, int version)
+    {
+        Assert.SkipUnless(Available, "test database environment variable not set");
+        var changeSet = await WriteOneRowAsync(writes, others: false);
+        await ExecAsync($"INSERT INTO clients (id, name, note, version) VALUES (1, 'Initech', 'foreign', {version})");
+
+        ShouldBe(await UndoAsync(changeSet), changeSet, 0, Conflicts(2));
+
+        (await CountAsync("clients", $"id = 1 AND name = 'Initech' AND note = 'foreign' AND version = {version}")).Should().Be(1);
+        (await StateAsync(changeSet)).Should().Be("partial");
+    }
+
+    // ---- A resumed undo knows a restore it ran, though the restore stamped who wrote the row and when ----
+
+    [Theory]
+    [InlineData(1, false)]
+    [InlineData(1, true)]
+    [InlineData(2, false)]
+    [InlineData(2, true)]
+    public async Task ResumedUndo_OfARowWithAuditColumns_KnowsTheStepItRan(int edits, bool deleted)
+    {
+        Assert.SkipUnless(Available, "test database environment variable not set");
+        var audited = MutationsOver(ConnFactory, new AuditMutationTransformer());
+        IDictionary<string, object?> As(string user) => new Dictionary<string, object?> { ["user_id"] = user };
+        await ExecAsync("INSERT INTO audited (id, title, updated_at, updated_by, version) VALUES (1, 'before', '2026-01-02 03:04:05', 'zoe', 1)");
+        var changeSet = await WriteInTurnAsync("audited",
+            Enumerable.Range(1, edits).Select(version => version == edits && deleted
+                ? Delete(1)
+                : new MutationBatchAction(MutationIntentAction.Update, new Dictionary<string, object?> { ["id"] = 1, ["title"] = $"edit {version}", ["version"] = version }))
+                .ToArray(),
+            As("ann"), new AuditMutationTransformer());
+        await CrashAsync(changeSet, CrashAfterWrite(1, audited), As("bob"));
+
+        ShouldBe(await ResumeAsync(changeSet, audited, As("bob")), changeSet, edits);
+
+        (await CountAsync("audited", "id = 1 AND title = 'before' AND updated_by = 'bob'")).Should().Be(1);
+        (await StateAsync(changeSet)).Should().Be("undone");
+    }
+
+    private Task ForeignEditAsync() => ExecAsync("UPDATE clients SET note = 'foreign', version = version + 1 WHERE id = 1");
+
+    private DeferredUndoConflict[] Conflicts(int steps)
+        => Enumerable.Repeat(Conflict("clients", 1, BifrostExecutionError.ConflictCode), steps).ToArray();
+
+    /// <summary>Runs an undo that <paramref name="mutations"/> stops partway.</summary>
+    protected async Task CrashAsync(long changeSet, IMutationIntentExecutor mutations, IDictionary<string, object?>? user = null)
+    {
+        Func<Task> crashed = () => UndoAsync(changeSet, mutations, user: user);
+        (await crashed.Should().ThrowAsync<BifrostExecutionError>()).Which.ErrorCode.Should().Be(BifrostExecutionError.ConnectionFailedCode);
+        (await StateAsync(changeSet)).Should().Be("undoing");
+    }
+
+    /// <summary>Undoes the set again once the five minutes of the stopped undo's claim are over.</summary>
+    protected Task<DeferredUndoResult> ResumeAsync(
+        long changeSet, IMutationIntentExecutor? mutations = null, IDictionary<string, object?>? user = null)
+        => UndoAsync(changeSet, mutations, () => DateTimeOffset.UtcNow + TimeSpan.FromMinutes(6), user);
 
     // ---- An undo leaves the columns the database fills to the database, and keeps the row's number ----
 
@@ -679,8 +904,9 @@ public abstract class DeferredUndoDialectTestBase : IAsyncLifetime
         return after;
     }
 
-    protected Task<DeferredUndoResult> UndoAsync(long changeSet, IMutationIntentExecutor? mutations = null, Func<DateTimeOffset>? clock = null)
-        => new DeferredUndoEngine(Model, ConnFactory, mutations ?? Mutations, clock).UndoAsync(changeSet, new Dictionary<string, object?>());
+    protected Task<DeferredUndoResult> UndoAsync(
+        long changeSet, IMutationIntentExecutor? mutations = null, Func<DateTimeOffset>? clock = null, IDictionary<string, object?>? user = null)
+        => new DeferredUndoEngine(Model, ConnFactory, mutations ?? Mutations, clock).UndoAsync(changeSet, user ?? new Dictionary<string, object?>());
 
     private async Task<long> LatestChangeSetAsync()
         => Convert.ToInt64(await ScalarAsync("SELECT COALESCE(MAX(id), 0) FROM change_sets"));
@@ -717,6 +943,7 @@ public sealed class SqliteDeferredUndoDialectTests : DeferredUndoDialectTestBase
 
     protected override bool Available => true;
     protected override string TableSchema => "main";
+    protected override string DateTimeType => "DATETIME";
 
     protected override string CreateTablesDdl => """
         CREATE TABLE receipts (id INTEGER PRIMARY KEY, account_id TEXT NOT NULL, name TEXT NULL, attachment TEXT NULL, version INTEGER NOT NULL DEFAULT 1);
@@ -775,6 +1002,7 @@ public sealed class PostgresDeferredUndoDialectTests : DeferredUndoDialectTestBa
 
     protected override bool Available => TestDatabases.IsConfigured(TestEngine.Postgres);
     protected override string TableSchema => "public";
+    protected override string DateTimeType => "TIMESTAMP";
 
     protected override string CreateTablesDdl => """
         CREATE TABLE receipts (id INT PRIMARY KEY, account_id TEXT NOT NULL, name TEXT NULL, attachment TEXT NULL, version INT NOT NULL DEFAULT 1);
@@ -900,6 +1128,7 @@ public sealed class MySqlDeferredUndoDialectTests : DeferredUndoDialectTestBase
 
     protected override bool Available => TestDatabases.IsConfigured(TestEngine.MySql);
     protected override string TableSchema => _db!.Name;
+    protected override string DateTimeType => "DATETIME(6)";
 
     protected override string CreateTablesDdl => """
         CREATE TABLE receipts (id INT PRIMARY KEY, account_id VARCHAR(40) NOT NULL, name VARCHAR(200) NULL, attachment VARCHAR(1000) NULL, version INT NOT NULL DEFAULT 1);
@@ -1063,6 +1292,7 @@ public class SqlServerDeferredUndoDialectTests : DeferredUndoDialectTestBase
 
     protected override bool Available => TestDatabases.IsConfigured(TestEngine.SqlServer);
     protected override string TableSchema => "dbo";
+    protected override string DateTimeType => "DATETIME2";
 
     protected override string CreateTablesDdl => """
         CREATE TABLE receipts (id INT PRIMARY KEY, account_id NVARCHAR(40) NOT NULL, name NVARCHAR(200) NULL, attachment NVARCHAR(1000) NULL, version INT NOT NULL DEFAULT 1);
@@ -1137,6 +1367,35 @@ public class SqlServerDeferredUndoDialectTests : DeferredUndoDialectTestBase
         await CrashAfterTheInverseThenResumeAsync(await ChangeAStampedRowAsync(written));
 
         (await CountAsync("stamped", "id = 1 AND title = 'first'")).Should().Be(1);
+    }
+
+    /// <summary>Every step gives the row a stamp no image holds, so each is matched by the stamp the step before it left.</summary>
+    [Theory]
+    [InlineData(MutationIntentAction.Insert, false)]
+    [InlineData(MutationIntentAction.Insert, true)]
+    [InlineData(MutationIntentAction.Update, false)]
+    [InlineData(MutationIntentAction.Update, true)]
+    public async Task Undo_OfARowWrittenThenDeleted_WhoseTokenIsARowversion_PutsItBack(MutationIntentAction written, bool stops)
+    {
+        Assert.SkipUnless(Available, "test database environment variable not set");
+        await ExecAsync("INSERT INTO stamped (title) VALUES ('first')");
+        var isInsert = written == MutationIntentAction.Insert;
+        var changeSet = await WriteInTurnAsync("stamped",
+            [isInsert
+                ? Insert(new() { ["title"] = "second" })
+                : new MutationBatchAction(written, new Dictionary<string, object?>
+                {
+                    ["id"] = 1, ["title"] = "edited", ["stamp"] = await ScalarAsync("SELECT stamp FROM stamped WHERE id = 1"),
+                }),
+            Delete(isInsert ? 2 : 1)], new Dictionary<string, object?>());
+        if (stops)
+            await CrashAsync(changeSet, CrashAfterWrite(1));
+
+        ShouldBe(await (stops ? ResumeAsync(changeSet) : UndoAsync(changeSet)), changeSet, 2);
+
+        (await CountAsync("stamped", "id = 1 AND title = 'first'")).Should().Be(1);
+        (await CountAsync("stamped", "1 = 1")).Should().Be(1);
+        (await StateAsync(changeSet)).Should().Be("undone");
     }
 
     private async Task<long> ChangeAStampedRowAsync(MutationIntentAction written)

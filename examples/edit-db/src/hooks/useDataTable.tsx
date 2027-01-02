@@ -241,7 +241,9 @@ function buildJoinColumn(
             // decodes it), so it carries joinedRoute, not the raw key.
             const joinedRoute = composite ? joinedPk : encodeRouteParts([joinedPk]);
             return (
-                <span className="group/fk inline-flex items-center gap-0.5">
+                // The link and its preview (a portal, which React still bubbles
+                // through here) must not also select the row.
+                <span className="group/fk inline-flex items-center gap-0.5" onClick={(e) => e.stopPropagation()}>
                     <FkCellPopover
                         tableName={anchorJoin.destinationTable}
                         fkValue={joinedPk}
@@ -443,7 +445,8 @@ export const getTableColumns = (table: Table, schema: SchemaContextValue, onExpa
                     const titles = children.slice(0, 10).map(c => String((labelCol && c[labelCol]) ?? '')).filter(Boolean);
                     const joinLabel = joinTable?.label ?? j.destinationTable;
                     return (
-                        <span className="group/fk inline-flex items-center gap-1">
+                        // As the foreign-key cell: the count and its preview do not select the row.
+                        <span className="group/fk inline-flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
                             <HoverCard openDelay={300} closeDelay={100}>
                                 <HoverCardTrigger asChild>
                                     <Link

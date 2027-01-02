@@ -36,7 +36,8 @@ export function ImageAddressCell({ address, onOpen }: { address: string; onOpen:
             type="button"
             title={address}
             aria-label={`Show picture ${name}`}
-            onClick={onOpen}
+            // The grid row selects on click; opening a picture is not selecting.
+            onClick={(e) => { e.stopPropagation(); onOpen(); }}
             className="inline-flex max-w-full items-center gap-1.5 text-left text-primary hover:underline"
         >
             <ImageIcon className="size-3.5 shrink-0" aria-hidden="true" />

@@ -44,7 +44,7 @@ namespace BifrostQL.Core.Modules.History
     /// column names and match case-insensitively.
     /// </summary>
     /// <param name="Table">The tracked table.</param>
-    /// <param name="Key">The row's primary-key values by DB column name (composite-safe).</param>
+    /// <param name="Key">The row's primary-key values by DB column name (composite-safe), a text key as the row stores it.</param>
     /// <param name="Operation">What actually happened: an upsert that inserted is an Insert.
     /// Delete on <see cref="IHistoryWriter.EraseAsync"/>.</param>
     /// <param name="Actor">The audit user (<c>user-audit-key</c>), or null for system writes.</param>

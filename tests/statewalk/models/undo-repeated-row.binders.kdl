@@ -1,0 +1,5 @@
+// One flow, two databases under it. The paths are from the repository's root; "server" needs UNDO_POSTGRES, a connection string without a database.
+binder "sqlite" driver="dotnet tests/statewalk/UndoRepeatedRow.Driver/bin/Release/net10.0/UndoRepeatedRow.Driver.dll sqlite" { performs "ChangeSet.*"; observes "ChangeSet"; }
+binder "postgres" driver="dotnet tests/statewalk/UndoRepeatedRow.Driver/bin/Release/net10.0/UndoRepeatedRow.Driver.dll postgres" { performs "ChangeSet.*"; observes "ChangeSet"; }
+configuration "memory" { use "sqlite"; }
+configuration "server" { use "postgres"; }

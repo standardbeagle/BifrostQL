@@ -23,6 +23,14 @@ their fixes are in the full changelog.
 
 ## Unreleased
 
+### Fixed
+
+- **The warning of `bifrost undo-scrub` names every undo record it kept of an erasure.** When an old `erase` entry in the
+  history names no tenant, the scrub keeps the undo records under that key and logs their ids. The list left out the
+  record of the purge's own delete, which is written just after the entry, and records written after an earlier
+  erasure of the same key that does name its tenant. Records of a new row under a reused key are not named, and which
+  records the scrub clears has not changed.
+
 ## 0.5.0 — 2027-01-02 (table titles, image previews, purges that clear history and undo, internal tables closed by default)
 
 Tag `v0.5.0` · NuGet `0.5.x`.

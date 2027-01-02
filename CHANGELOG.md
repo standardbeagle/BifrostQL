@@ -85,6 +85,10 @@ apply each breaking or behaviour-change step on the way.
   Remove `ConvertZeroDateTime=True` from the connection string if you set it, because it reads these dates as `0001-01-01`.
 - **A feed leaves out a row without a date.** One row whose `feed-timestamp` was `NULL` made the whole feed answer `404`,
   on every database. The query now skips such rows, so they do not count toward the item limit.
+- **A row whose `concurrency-token` is `null` can be updated.** Every update of such a row was refused with `INVALID_VALUE`,
+  because `null` counted as a missing token. Send the `null` you read: the update runs only while the row still holds no
+  token, and it sets one, so a second update that sends `null` gets `CONFLICT`. This covers nullable date-time and number
+  tokens, and MySQL zero dates in a column with the zero default. Leaving the token out is still refused.
 - **An enum field reads a value stored in another spelling.** Where the column's collation ignores case (or the
   engine ignores trailing spaces), the foreign key accepts `OPEN` for the lookup value `open`, and the field read
   nothing; it now reads `OPEN`'s member. An enum member in a relationship filter or in a filtered update's `where`

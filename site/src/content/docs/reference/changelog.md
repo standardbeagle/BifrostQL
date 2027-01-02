@@ -38,6 +38,10 @@ their fixes are in the full changelog.
   Remove `ConvertZeroDateTime=True` from the connection string if you set it, because it reads these dates as `0001-01-01`.
 - **A feed leaves out a row without a date.** One row whose `feed-timestamp` was `NULL` made the whole feed answer `404`,
   on every database. The query now skips such rows, so they do not count toward the item limit.
+- **A row whose `concurrency-token` is `null` can be updated.** Every update of such a row was refused with `INVALID_VALUE`,
+  because `null` counted as a missing token. Send the `null` you read: the update runs only while the row still holds no
+  token, and it sets one, so a second update that sends `null` gets `CONFLICT`. This covers nullable date-time and number
+  tokens, and MySQL zero dates in a column with the zero default. Leaving the token out is still refused.
 - **Breaking: the sign-in limits of the Redis and PostgreSQL doors count failures, as the LDAP door's do.** A sign-in
   does not count. `MaxAuthAttemptsPerAccount` is per address and account, with a default of 10 at both doors. The new `MaxAuthAttemptsPerAccountAcrossSources` (100) limits one account over all addresses, and
   an address that signed in to the account in the last 24 hours is not refused by it. Raise `MaxAuthAttemptsPerAccount` for

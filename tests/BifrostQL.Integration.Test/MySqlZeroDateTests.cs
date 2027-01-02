@@ -53,6 +53,10 @@ public sealed class MySqlZeroDateTests : IAsyncLifetime
             INSERT INTO undeclared VALUES (1, '{Zero}'), (2, '2026-01-02 03:04:05');
             CREATE TABLE sessions (id INT PRIMARY KEY, expires DATETIME NOT NULL DEFAULT '{Zero}');
             INSERT INTO sessions VALUES (1, '{Zero}'), (2, '2020-01-01 00:00:00');
+            CREATE TABLE versioned (id INT PRIMARY KEY, title VARCHAR(50) NOT NULL, changed DATETIME NOT NULL DEFAULT '{Zero}');
+            INSERT INTO versioned VALUES (1, 'draft', '{Zero}');
+            CREATE TABLE versioned_ts (id INT PRIMARY KEY, title VARCHAR(50) NOT NULL, changed TIMESTAMP NOT NULL DEFAULT '{Zero}');
+            INSERT INTO versioned_ts VALUES (1, 'draft', '{Zero}');
             SET SESSION sql_mode=DEFAULT;
             """);
 
@@ -61,6 +65,8 @@ public sealed class MySqlZeroDateTests : IAsyncLifetime
             ["Bifrost:DisableAuth"] = "true",
             ["Bifrost:Path"] = "/graphql",
             ["Bifrost:Metadata:0"] = $"{_db.Name}.sessions {{ ttl: 1d after expires }}",
+            ["Bifrost:Metadata:1"] = $"{_db.Name}.versioned {{ concurrency-token: changed }}",
+            ["Bifrost:Metadata:2"] = $"{_db.Name}.versioned_ts {{ concurrency-token: changed }}",
         }).Build();
         DbConnFactoryResolver.Register(BifrostDbProvider.MySql, cs => new MySqlDbConnFactory(cs));
         _host = await new HostBuilder().ConfigureWebHost(web =>
@@ -166,6 +172,20 @@ public sealed class MySqlZeroDateTests : IAsyncLifetime
         foreach (var column in new[] { "posted", "day", "stamped" })
             (await IdsAsync($"{{ posts(filter: {{ {column}: {filter} }}, sort: [id_asc]) {{ data {{ id }} }} }}"))
                 .Should().Be(expected, column);
+    }
+
+    [Theory]
+    [InlineData("versioned")]
+    [InlineData("versioned_ts")]
+    public async Task A_zero_date_version_is_updated_by_the_null_it_reads_once(string table)
+    {
+        Assert.SkipWhen(_host is null, SkipReason);
+
+        NoErrors(await PostAsync($$"""mutation { {{table}}(update: { id: 1, title: "first", changed: null }) }"""));
+        var stale = await PostAsync($$"""mutation { {{table}}(update: { id: 1, title: "stomp", changed: null }) }""");
+
+        stale.RootElement.GetProperty("errors")[0].GetProperty("extensions").GetProperty("code").GetString().Should().Be("CONFLICT");
+        (await ScalarAsync($"SELECT title FROM {table} WHERE id = 1 AND YEAR(changed) > 2000")).Should().Be("first");
     }
 
     [Fact]

@@ -33,6 +33,8 @@ public sealed class OptimisticConcurrencyIntegrationTests : IAsyncLifetime
     {
         "*.widgets { concurrency-token: version }",
         "*.events { concurrency-token: updated_at }",
+        "*.imported { concurrency-token: updated_at }",
+        "*.counted { concurrency-token: version }",
     };
 
     public async ValueTask InitializeAsync()
@@ -63,6 +65,14 @@ public sealed class OptimisticConcurrencyIntegrationTests : IAsyncLifetime
             )
             """);
         await Exec($"INSERT INTO events(id, name, updated_at) VALUES (3, 'original', '{SeedTimestamp}')");
+
+        // Rows that were there before the token column was: it is nullable and holds no version yet.
+        await Exec("DROP TABLE IF EXISTS imported");
+        await Exec("CREATE TABLE imported (id INTEGER PRIMARY KEY, name TEXT NOT NULL, updated_at DATETIME NULL)");
+        await Exec("INSERT INTO imported(id, name) VALUES (1, 'original')");
+        await Exec("DROP TABLE IF EXISTS counted");
+        await Exec("CREATE TABLE counted (id INTEGER PRIMARY KEY, name TEXT NOT NULL, version INTEGER NULL)");
+        await Exec("INSERT INTO counted(id, name) VALUES (1, 'original')");
 
         var factory = new SqliteDbConnFactory(ConnString);
         _model = await new DbModelLoader(factory, new MetadataLoader(Rules)).LoadAsync();
@@ -117,6 +127,37 @@ public sealed class OptimisticConcurrencyIntegrationTests : IAsyncLifetime
         result.Errors.Should().BeNullOrEmpty();
         (await ScalarAsync("SELECT name FROM widgets WHERE id = 7")).Should().Be("v2");
         (await ScalarAsync("SELECT version FROM widgets WHERE id = 7")).Should().Be("2");
+    }
+
+    /// <summary>The null a row reads is its version: it updates the row once, and is stale from then on.</summary>
+    [Theory]
+    [InlineData("imported", "updated_at")]
+    [InlineData("counted", "version")]
+    public async Task A_row_without_a_version_is_updated_by_the_null_it_reads_once(string table, string token)
+    {
+        (await UpdateAsync($"mutation {{ {table}(update: {{ id: 1, name: \"first\", {token}: null }}) }}"))
+            .Errors.Should().BeNullOrEmpty();
+        (await ScalarAsync($"SELECT name FROM {table} WHERE id = 1 AND {token} IS NOT NULL")).Should().Be("first");
+
+        var stale = await UpdateAsync($"mutation {{ {table}(update: {{ id: 1, name: \"stomp\", {token}: null }}) }}");
+
+        stale.Errors!.Select(e => (e.InnerException as BifrostExecutionError)?.ErrorCode).Should().Equal("CONFLICT");
+        (await ScalarAsync($"SELECT name FROM {table} WHERE id = 1")).Should().Be("first");
+    }
+
+    [Fact]
+    public async Task A_null_version_is_refused_where_the_column_cannot_hold_one_and_a_missing_one_everywhere()
+    {
+        foreach (var update in new[]
+                 {
+                     "widgets(update: { id: 7, name: \"stomp\", version: null })",
+                     "imported(update: { id: 1, name: \"stomp\" })",
+                     "counted(update: { id: 1, name: \"stomp\" })",
+                 })
+        {
+            var result = await UpdateAsync($"mutation {{ {update} }}");
+            result.Errors!.Select(e => (e.InnerException as BifrostExecutionError)?.ErrorCode).Should().Equal(new[] { "INVALID_VALUE" }, update);
+        }
     }
 
     [Fact]

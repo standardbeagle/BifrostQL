@@ -606,7 +606,9 @@ Optimistic concurrency prevents *lost updates* — two clients read the same row
 "dbo.orders { concurrency-token: row_version }"
 ```
 
-With this configured, every `update` must carry the token value the row was read at. BifrostQL ANDs `row_version = <the value you sent>` into the UPDATE's WHERE clause and, on success, advances the token in the same statement. Omitting the token (or sending `null`) is rejected — you cannot update a token-guarded row without declaring which version you are editing.
+With this configured, every `update` must carry the token value the row was read at. BifrostQL ANDs `row_version = <the value you sent>` into the UPDATE's WHERE clause and, on success, advances the token in the same statement. Omitting the token is rejected — you cannot update a token-guarded row without declaring which version you are editing.
+
+A row can read `null` for its token, for example when the column was added after the row. In versions after NuGet `0.4.1326`, send that `null` back: the update runs only while the row still holds no token, and it sets the first one. On a column that cannot hold `null`, and on a SQL Server `rowversion`, sending `null` is rejected like a missing token.
 
 ```graphql
 mutation {

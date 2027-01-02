@@ -1,0 +1,339 @@
+---
+title: "Clear Personal Data, Keep the Record"
+description: "Hide personal fields by role, clear them from rows, history, and undo records while keeping the row, or delete whole rows in BifrostQL."
+---
+
+import DemoVideo from '../../../components/DemoVideo.astro';
+
+Suppose your shop gets an email from a customer saying, "please delete my data." Your bookkeeper says the orders have to stay for years. Deleting the customer row isn't possible because orders point at it, and emptying it by hand leaves old values in change history.
+
+BifrostQL empties the columns you name in the row and in its change history, while the row and its orders stay. If the table is `deferrable` (writes on it can be undone for a while), the stored copies kept for that undo are emptied too ([Deferred Effects](/BifrostQL/guides/deferred-effects/)). NuGet `0.5.1815` doesn't have this feature yet; it comes with the next release after that.
+
+Copies outside those stores stay untouched ([What a clear does not reach](#what-a-clear-does-not-reach)). To show part of a value instead, use `mask` in [Field Encryption](/BifrostQL/guides/field-encryption/). When a whole record can go, see [Retention](/BifrostQL/guides/retention/).
+
+<DemoVideo
+  scene="clear-personal-fields"
+  title="Forget the person, keep the order"
+  description="A shop hides a customer's email from packers, clears name and email 30 days after the account closes, and deletes a customer who never ordered, while the orders keep their amounts."
+/>
+
+Clearing personal columns takes one `BifrostQL:Metadata` list entry in `appsettings.json`:
+
+```text
+dbo.customers { clear-columns: name, email; clear-after: 30d after closed_at }
+```
+
+Thirty days after `closed_at`, the row becomes due, and a following pass empties `name` and `email`. It works on SQL Server, PostgreSQL, MySQL, and SQLite. There's no command for an immediate clear. For a customer request, set the timestamp column (here `closed_at`), choose the wait, and a pass empties the row after that. A clear is final and can't be undone.
+
+## Three levels on one table
+
+One table can combine hiding, clearing, and deleting depending on who should see a column and whether the row has to stay.
+
+| Level | Rule | What happens | Kind of duty |
+| --- | --- | --- | --- |
+| Hide | `read-requires` on a column | The value stays stored, and callers without the role get `null`. | Confidentiality rules, such as GDPR Art. 5(1)(f) and HIPAA's "minimum necessary" standard (45 CFR 164.502(b)). |
+| Clear | `clear-columns` with `clear-after` | Named columns are emptied after a wait in the row, its history, and its undo records, while the row stays. | Storage limits (GDPR Art. 5(1)(e)) and erasure requests when another legal duty keeps the record (GDPR Art. 17(3)(b), CCPA 1798.105(d)). |
+| Delete | `retain` (after a soft delete) or `ttl` | The whole row is removed, and its history becomes one erase marker. | Data nobody has to keep. |
+
+These rules are building blocks. You decide with your lawyer or accountant which laws apply, which columns are personal, and how long to wait; BifrostQL doesn't make an application compliant. A cleared row keeps its primary key and orders, so it can still point back to a person alongside other data.
+
+## Walkthrough on the shop database
+
+For clearing alone, use the rule above, a timestamp column, and the dry run and check from steps 6 and 7 on your table. Those outputs also show Finn's delete, which you won't have.
+
+Run this walkthrough on a copy of the SQL Server `shop` database from the [Quickstart](/BifrostQL/getting-started/), because it alters `customers`, edits rows, and deletes a customer. Enable authentication and prepare two logins or JWT bearer tokens ([JWT Bearer Tokens](/BifrostQL/guides/authentication/#jwt-bearer-tokens)): Sam with role `packing`, and Dana with role `manager` and the `user_id` claim set to `dana` so the `actor` column in change history matches the output below.
+
+### 1. Add tracking columns and history
+
+Add `closed_at`, `deleted_at`, and `deleted_by` to `customers` for clearing and soft delete (marking deleted rows instead of removing them), plus a customer who never ordered:
+
+```sql
+ALTER TABLE customers ADD closed_at DATETIME2 NULL, deleted_at DATETIME2 NULL, deleted_by NVARCHAR(100) NULL;
+GO
+INSERT INTO customers (name, email) VALUES ('Finn Moss', 'finn@example.com');
+```
+
+In a fresh `shop` database, Finn gets `id` `4` (check with `SELECT id FROM customers WHERE name = 'Finn Moss'`). Also create `dbo.__history` using the script in [Change History](/BifrostQL/guides/change-history/).
+
+### 2. Hide email and turn on history and soft delete
+
+Stop the host and add these rules to `appsettings.json`:
+
+```json
+{
+  "BifrostQL": {
+    "Metadata": [
+      ":root { history-table: dbo.__history; user-audit-key: user_id }",
+      "dbo.customers { policy-actions: read, update[manager], delete[manager]; history: enabled; soft-delete: deleted_at; soft-delete-by: deleted_by; soft-delete-hard-role: purge_admin }",
+      "dbo.customers.email { read-requires: manager }"
+    ]
+  }
+}
+```
+
+Putting `read-requires` on a column turns permission checks on for the whole table, so any action missing from `policy-actions` is refused. In `policy-actions`, `update[manager]` restricts updates to the `manager` role, and `delete[manager]` does the same for deletes. Without `soft-delete-hard-role`, nobody can physically delete a row through the API; naming `purge_admin` limits hard deletes to that role ([Module System](/BifrostQL/guides/modules/)).
+
+### 3. Query as a packer
+
+Start the host and query `customers` as Sam (`packing`):
+
+```graphql
+{
+  customers(sort: [id_asc]) {
+    data {
+      id
+      name
+      email
+    }
+  }
+}
+```
+
+Ada Park, Ben Ortiz, Chloe Webb, and Finn Moss return with every `email` set to `null`. Filtering by `email` is refused too:
+
+```graphql
+{
+  customers(filter: { email: { _eq: "ada@example.com" } }) {
+    data {
+      id
+    }
+  }
+}
+```
+
+The host answers `ACCESS_DENIED` with `"The query references a field that is not permitted by authorization policy."` An update by Sam is refused as well:
+
+```graphql
+mutation {
+  customers(update: { id: 1, name: "X" })
+}
+```
+
+That answers `ACCESS_DENIED` with `"Access denied by authorization policy."` The email stays stored.
+
+### 4. Edit Ada, close her account, and soft-delete Finn
+
+As Dana (`manager`), fix a typo in Ada's email so history holds both addresses, set `closed_at` to the day she closed her account, and soft-delete Finn (use Finn's `id` if it isn't `4`):
+
+```graphql
+mutation {
+  customers(update: { id: 1, email: "ada.park@example.com" })
+}
+```
+
+```graphql
+mutation {
+  customers(update: { id: 1, closed_at: "2026-12-30" })
+}
+```
+
+```graphql
+mutation {
+  customers(delete: { id: 4 })
+}
+```
+
+All three mutations return `1`, and Finn's row is only marked in `deleted_at`. Check `dbo.__history` in SQL. One history table serves many tables, so filter by `entity` as well as `entity_id` (the primary key as JSON):
+
+```sql
+SELECT op, actor, before, after, changed_columns
+FROM dbo.__history
+WHERE entity = 'dbo.customers'
+  AND entity_id = '{"id":1}'
+ORDER BY id;
+```
+
+The first row holds Ada's old and new addresses:
+
+```text
+update | dana | {"id":1,"name":"Ada Park","email":"ada@example.com",...} | {"id":1,"name":"Ada Park","email":"ada.park@example.com",...} | ["email"]
+```
+
+### 5. Add the clear and retain rules
+
+Stop the host so the next startup runs a pass right away. Add `clear-columns`, `clear-after`, and `retain` to `dbo.customers`:
+
+```json
+"dbo.customers { policy-actions: read, update[manager], delete[manager]; history: enabled; soft-delete: deleted_at; soft-delete-by: deleted_by; soft-delete-hard-role: purge_admin; clear-columns: name, email; clear-after: 30d after closed_at; retain: 30d }"
+```
+
+Write `clear-after` like `ttl`: `<n>d` or `<n>h`, `after`, and a timestamp column. `retain: 30d` counts from the soft-delete time in `deleted_at`.
+
+### 6. Age the dates and dry-run first
+
+Move both dates 31 days into the past:
+
+```sql
+UPDATE customers SET closed_at = DATEADD(day, -31, closed_at), deleted_at = DATEADD(day, -31, deleted_at);
+```
+
+Before restarting, run a dry run with the program in [Dry-run the policy before restarting](/BifrostQL/guides/retention/#4-dry-run-the-policy-before-restarting). It changes nothing and prints both pending actions:
+
+```text
+WOULD purge customers pk=[4] (Retain, tenant=)
+WOULD purge customers pk=[1] (Clear, tenant=)
+```
+
+Both lines begin with `WOULD purge`, even though only `Retain` deletes a row (Finn). `Clear` keeps the row (Ada) and only empties its named columns. Here `tenant=` is empty because `customers` has no tenant column (a column separating rows by customer organization).
+
+### 7. Start the host and verify
+
+Start the host. The startup pass logs an `Information` entry under `BifrostQL.Core.Modules.Retention.RetentionPurgeEngine`:
+
+```text
+Retention purge pass finished: 1 tables swept, 1 rows purged, 0 tables skipped, 0 rows failed, 0 sweeps failed, 1 rows cleared.
+```
+
+Check `customers` in SQL:
+
+```sql
+SELECT id, name, email, closed_at FROM customers;
+```
+
+In `shop`, both `name` and `email` are `NOT NULL`, so row 1 stays with `""` (empty text) for both instead of `null`. Rows 2 and 3 are unchanged, and row 4 is gone. Check Ada's orders:
+
+```sql
+SELECT o.id, c.name, SUM(i.quantity * p.price) AS amount
+FROM orders o
+  JOIN customers c ON c.id = o.customer_id
+  JOIN order_items i ON i.order_id = o.id
+  JOIN products p ON p.id = i.product_id
+WHERE c.id = 1
+GROUP BY o.id, c.name;
+```
+
+Order 1 returns `313.00` and order 4 returns `64.50`, both with an empty `name`. Now have Dana query Ada's history using the same JSON `entity_id`. Dana's answer shows what the API gives a manager:
+
+```graphql
+{
+  customersHistory(
+    filter: { entity_id: { _eq: "{\"id\":1}" } }
+    sort: [id_asc]
+  ) {
+    data {
+      op
+      actor
+      before
+      after
+      changed_columns
+    }
+  }
+}
+```
+
+Both earlier updates remain without `name` and `email` in `before` and `after` (for example, `{"id":1,"closed_at":null,"deleted_at":null,"deleted_by":null}`), followed by a `clear` entry:
+
+```json
+{
+  "op": "clear",
+  "actor": null,
+  "before": null,
+  "after": null,
+  "changed_columns": "[\"name\",\"email\"]"
+}
+```
+
+To see what's stored, rerun the SQL query from step 4.
+
+## How clearing works
+
+### Which rows are cleared and when
+
+Both live and soft-deleted rows are cleared once their wait expires. A row with a `null` `clear-after` timestamp is never cleared, and on a multi-tenant table a row without a tenant is never cleared. Pick a timestamp column that is set once: if every update moves the column named in `clear-after` (like `updated_at`), the clock restarts each time.
+
+If someone empties the columns by hand, the old values stay in change history until the wait expires, and a pass removes them from history after that.
+
+If someone writes a name or email into a cleared row later, a later pass empties it again because the time is still up. If `policy-write-when` (a rule that closes a row to edits based on its state) blocks updates on that row, the pass skips it ([Close a row to further writes](/BifrostQL/guides/authorization/#close-a-row-to-further-writes)).
+
+### What happens to the row, history, and undo
+
+A nullable column becomes `null`, and a `NOT NULL` text column becomes `""`. An encrypted column is cleared together with its blind index (the separate index used for encrypted lookups).
+
+Clearing the row, its history, its undo records, and the change event runs in one transaction per row. If any step fails, that row rolls back, the log counts it under `rows failed`, and the next pass retries it. In history, `changed_columns` keeps column names and `actor` keeps earlier editors.
+
+On a table with a tenant rule (`tenant-filter`), a clear only reaches history entries that hold the row's tenant in the history table's tenant column. Same-key entries with `NULL` or another tenant keep their old values, because another tenant's row may have used that key earlier and nothing in the entry says whose it is.
+
+- When such an entry still holds a cleared column's value, the server logs a warning with the counts and first entry ids.
+- Fill in the tenant on older entries before the first clear ([Tenant-scoped tables](/BifrostQL/guides/change-history/#tenant-scoped-tables)); once filled in, the next pass clears them too.
+- A hand-emptied row whose only remaining entries have no tenant isn't picked up and logs nothing, so filling those in matters most there.
+
+A clear can't be undone, and undoing an older change on a cleared row skips that row with `ERASED`. For [CDC events](/BifrostQL/guides/cdc-events/), a clear emits an ordinary `update` event carrying the emptied values, while events already written or delivered keep the old ones.
+
+### Permissions, schedule, and limits
+
+No client can request a clear; only the background pass runs it. Because the pass has no signed-in user, caller rules in [Authorization](/BifrostQL/guides/authorization/) (`policy-actions`, `read-requires`, row scope, and `auto-filter`) don't block it. The tenant filter, `policy-write-when`, and a host's own transformers (custom code that filters or changes writes) still apply. `policy-actions` doesn't stop the deletes of `retain` and `ttl` either.
+
+The pass runs at startup and then hourly, and a running host picks up changed rules on its next pass after a metadata reload (`POST /_schema-reload`, where mounted; see [Host Options](/BifrostQL/reference/host-options/)). Each pass clears up to `maxRowsPerPass` rows per table and tenant on `RetentionPurgeEngine`, which defaults to `10,000` ([Purge loop defaults](/BifrostQL/guides/retention/#purge-loop-defaults)). Rows emptied by hand have their own `10,000`-row budget.
+
+<details>
+<summary>Custom history writers and host restarts</summary>
+
+A custom `history-writer` must implement `IHistoryWriter.ClearAsync`; without it, BifrostQL refuses the clear and rolls the row back. Custom writers aren't asked about rows emptied by hand.
+
+After a host restart, the scan for hand-emptied rows starts again at the lowest primary key. On a table with more than `10,000` hand-emptied rows, frequent restarts can keep later rows from being checked, so raise `maxRowsPerPass` on `RetentionPurgeEngine`.
+
+</details>
+
+## What a clear does not reach
+
+Clearing only covers the configured table, its history, and its live undo records. Other copies need separate handling:
+
+- Rows already deleted from the table before the pass ran aren't touched.
+- A primary key with an email stays in the row and `entity_id`.
+- Other tables with the same data, like an order address or a note, stay untouched unless they have their own rule.
+- Outbox rows (queued [CDC events](/BifrostQL/guides/cdc-events/)) and delivered events keep the values they recorded.
+- Changes still waiting for approval from a time when the table had `approval: enabled` stay untouched.
+- Stored operation results (saved mutation responses for idempotent retries) stay as written.
+- Uploaded files remain in storage.
+- Backups and transaction logs keep earlier values until they expire; a replica changes when replication reaches it.
+- Application logs keep anything already logged.
+- Encryption keys stay in place.
+
+After restoring the undo store from a backup, run `bifrost undo-scrub` ([Rows a purge erased](/BifrostQL/guides/deferred-effects/#rows-a-purge-erased)), which follows `clear` entries as well.
+
+## Startup refusals
+
+BifrostQL checks `clear-columns` and `clear-after` at startup so bad rules fail before any pass runs.
+
+Setting one key without the other fails with:
+
+```text
+dbo.customers [clear-columns]: 'name' - 'dbo.customers' must set both 'clear-columns' (which columns to clear, e.g. 'name, email') and 'clear-after' (when, e.g. '30d after closed_at').
+```
+
+Naming a missing column fails with:
+
+```text
+dbo.customers [clear-columns]: 'nme' - 'clear-columns' on 'dbo.customers' names column 'nme', which does not exist on the table.
+```
+
+Startup also refuses these table and column settings:
+
+| Refused | Why | Way out |
+| --- | --- | --- |
+| Table without a primary key | The pass tracks each row by key. | Add a primary key. |
+| Primary key, foreign key, or referenced column | Emptying it breaks row identity or foreign-key links. | Keep personal data out of keys. |
+| Computed or identity column | The database generates its value and rejects updates. | Leave it out of `clear-columns`. |
+| Column named in `clear-after` | Emptying it erases the clock the pass checks. | Leave it out of `clear-columns`. |
+| `NOT NULL` non-text column | The column has no empty value. | Make it nullable. |
+| `NOT NULL` `text` or `ntext` column on SQL Server | SQL Server can't compare it to empty text, so cleared and filled rows look the same. | Use `nvarchar(max)` or make it nullable. |
+| Unique index column allowing only one cleared row | Two empty texts collide on every database; two nulls collide on SQL Server unless the index excludes nulls. | Make it nullable; on SQL Server, also replace the index with one using `WHERE email IS NOT NULL`. |
+| `NOT NULL` column with fixed `enum-values` | Empty text (`""`) isn't an allowed value. | Make it nullable. |
+| Column read by a tenant, soft delete, row scope, or state rule | Emptying it breaks those rules. | Leave it out of `clear-columns`. |
+| `NOT NULL` `updated-by` column (`auto-populate` / `updated-by`) | A clear is an update that no user makes. | Make it nullable. |
+| Blind index column, or an encrypted column with a `NOT NULL` non-text blind index | BifrostQL clears a blind index with its encrypted column, and a `NOT NULL` non-text one can't be emptied. | Name the encrypted column; make its blind index nullable or text. |
+| Table with `approval: enabled` | A clear doesn't wait for an approver, and pending changes would keep the removed values. | None; the two rules can't share a table. |
+| Table with `operation-id: required` | The pass writes without an operation id. | None; the two rules can't share a table. |
+
+In `shop`, `customers.email` isn't unique, so the walkthrough rule is accepted. Startup doesn't see expression unique indexes like `lower(email)`; clearing the second row fails and counts under `rows failed`.
+
+## Related
+
+- [Retention](/BifrostQL/guides/retention/): covers `retain`, `ttl`, dry runs, and purge loop defaults.
+- [Change History](/BifrostQL/guides/change-history/): provides the `dbo.__history` script, history queries, and `IHistoryWriter`.
+- [Deferred Effects](/BifrostQL/guides/deferred-effects/): covers `deferrable` tables, undo records, and `bifrost undo-scrub`.
+- [Authorization](/BifrostQL/guides/authorization/): explains `policy-actions`, `read-requires`, row scope, and `policy-write-when`.
+- [Field Encryption](/BifrostQL/guides/field-encryption/): covers encrypted columns, blind indexes, and showing part of a value with `mask`.
+- [CDC Events](/BifrostQL/guides/cdc-events/): covers outbox rows and change events.
+- [Compliance Controls](/BifrostQL/guides/compliance-controls/): maps BifrostQL features across access, retention, and audit controls.
+- [Metadata Keys: Retention](/BifrostQL/reference/metadata-keys/#retention): lists the full syntax for `clear-columns`, `clear-after`, `retain`, and `ttl`.

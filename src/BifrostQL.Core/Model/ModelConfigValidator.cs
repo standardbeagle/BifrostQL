@@ -980,7 +980,9 @@ namespace BifrostQL.Core.Model
                         $"the '{MetadataKeys.AutoPopulate.UpdatedBy}' column is NOT NULL, and a clear is an update that no user makes, " +
                         "so every clear would fail; make the column nullable");
 
-            // Two rows cannot both hold empty text in a unique column, and an enum has no empty member.
+            RefuseCollidingColumns(table, config, Refuse);
+
+            // An enum has no empty member.
             void RefuseUnclearable(ColumnDto column, string named)
             {
                 if (column.IsNullable)
@@ -988,11 +990,51 @@ namespace BifrostQL.Core.Model
                 if (!model.TypeMapper.IsComparableText(column.DataType))
                     Refuse(named, $"column '{column.ColumnName}' is NOT NULL and of type '{column.DataType}', which the database cannot compare to empty text, " +
                         "so a cleared row could not be told from one that holds a value; change its type to 'nvarchar(max)' or make it nullable");
-                else if (LookupTableDetector.IsUniqueColumn(table, column))
-                    Refuse(named, $"column '{column.ColumnName}' is NOT NULL and must be unique, so only one row could hold empty text; make it nullable");
                 else if (!string.IsNullOrWhiteSpace(column.GetMetadataValue(MetadataKeys.Enum.Values)))
                     Refuse(named, $"column '{column.ColumnName}' is NOT NULL and takes only its '{MetadataKeys.Enum.Values}', and empty text is none of them");
             }
+        }
+
+        /// <summary>
+        /// Refuses the columns that a unique index lets one row only hold cleared: the clear of every further row
+        /// would fail. Empty text always collides with empty text, and null with null in
+        /// <see cref="DbIndex.NullCollidesIn"/>; one null that does not collide sets the rows apart. So does the
+        /// primary key. An index over an expression is not in the model and not judged.
+        /// </summary>
+        private static void RefuseCollidingColumns(IDbTable table, Modules.Retention.RetentionConfig config, Action<string, string> refuse)
+        {
+            // A blind index is cleared with its column, which is the one the configuration names.
+            var named = config.ClearColumns
+                .SelectMany(name => Modules.Retention.FieldClear.ValuesOf(table, new[] { name }).Keys.Select(cleared => (Cleared: cleared, Name: name)))
+                .ToLookup(pair => pair.Cleared, pair => pair.Name, StringComparer.OrdinalIgnoreCase);
+            foreach (var index in table.Indexes.Where(i => i.IsUnique))
+            {
+                var cleared = index.ColumnNames.Where(named.Contains).Select(name => table.ColumnLookup[name]).ToList();
+                bool NullCollides(ColumnDto column) => index.NullCollidesIn.Contains(column.ColumnName, StringComparer.OrdinalIgnoreCase);
+                if (cleared.Count == 0 || cleared.Any(column => column.IsNullable && !NullCollides(column))
+                    || table.KeyColumns.All(key => index.ColumnNames.Contains(key.ColumnName, StringComparer.OrdinalIgnoreCase)))
+                    continue;
+
+                var others = index.ColumnNames.Except(cleared.Select(column => column.ColumnName), StringComparer.OrdinalIgnoreCase).ToList();
+                var column = cleared[0];
+                var advice = new[]
+                {
+                    column.IsNullable ? null : $"make '{column.ColumnName}' nullable",
+                    NullCollides(column)
+                        ? $"replace the index with a unique index that leaves out the rows where '{column.ColumnName}' is null (WHERE {column.ColumnName} IS NOT NULL)"
+                        : null,
+                };
+                refuse(named[column.ColumnName].First(),
+                    $"column '{column.ColumnName}' must be unique{(others.Count == 0 ? "" : $" together with '{string.Join("', '", others)}'")} " +
+                    $"(index '{index.Name}'), so only one row{(others.Count == 0 ? "" : " of each such group")} could hold {(column.IsNullable ? "null" : "empty text")}; " +
+                    string.Join(" and ", advice.OfType<string>()));
+            }
+
+            // A unique index over some of the rows is known by its columns only.
+            foreach (var column in named.Select(pair => table.ColumnLookup[pair.Key]).Where(column => !column.IsNullable && column.IsUnique
+                         && !table.Indexes.Any(i => i.IsUnique && i.ColumnNames.Contains(column.ColumnName, StringComparer.OrdinalIgnoreCase))))
+                refuse(named[column.ColumnName].First(),
+                    $"column '{column.ColumnName}' is NOT NULL and must be unique, so only one row could hold empty text; make it nullable");
         }
 
         /// <summary>

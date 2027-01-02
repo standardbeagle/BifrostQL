@@ -270,7 +270,9 @@ SELECT
     ix.indisclustered   AS is_clustered,
     ix.indisprimary     AS is_primary_key,
     a.attname           AS column_name,
-    k.ord               AS key_ordinal
+    k.ord               AS key_ordinal,
+    -- Read by name: the column is there from PostgreSQL 15 on.
+    COALESCE((to_jsonb(ix) ->> 'indnullsnotdistinct')::boolean, false) AS null_collides
 FROM pg_index ix
 JOIN pg_class ci ON ci.oid = ix.indexrelid
 JOIN pg_class t  ON t.oid = ix.indrelid
@@ -397,7 +399,7 @@ WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f')
 
     private static async Task<IReadOnlyList<DbIndex>> ReadIndexesAsync(DbDataReader reader)
     {
-        var rows = new List<(string Schema, string Table, string Name, bool IsUnique, bool IsClustered, bool IsPrimaryKey, string Column)>();
+        var rows = new List<(string Schema, string Table, string Name, bool IsUnique, bool IsClustered, bool IsPrimaryKey, string Column, bool NullCollides)>();
         while (await reader.ReadAsync())
         {
             rows.Add((
@@ -407,7 +409,8 @@ WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f')
                 (bool)reader["is_unique"],
                 (bool)reader["is_clustered"],
                 (bool)reader["is_primary_key"],
-                (string)reader["column_name"]));
+                (string)reader["column_name"],
+                (bool)reader["null_collides"]));
         }
         return rows
             .GroupBy(r => (r.Schema, r.Table, r.Name))
@@ -420,6 +423,7 @@ WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f')
                 IsClustered = g.First().IsClustered,
                 IsPrimaryKey = g.First().IsPrimaryKey,
                 ColumnNames = g.Select(r => r.Column).ToArray(),
+                NullCollidesIn = g.Where(r => r.NullCollides).Select(r => r.Column).ToArray(),
             })
             .ToList();
     }

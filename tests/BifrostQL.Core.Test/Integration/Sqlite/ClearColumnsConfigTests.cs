@@ -35,6 +35,7 @@ public sealed class ClearColumnsConfigTests : IAsyncLifetime
                 email      TEXT NULL,
                 code       TEXT NOT NULL UNIQUE,
                 nickname   TEXT NULL UNIQUE,
+                badge      TEXT NOT NULL,
                 level      TEXT NOT NULL,
                 score      INTEGER NOT NULL,
                 secret     TEXT NULL,
@@ -47,6 +48,7 @@ public sealed class ClearColumnsConfigTests : IAsyncLifetime
                 deleted_at DATETIME NULL,
                 closed_at  DATETIME NULL
             );
+            CREATE UNIQUE INDEX customers_badge ON customers (badge) WHERE badge <> 'none';
             CREATE TABLE notes (
                 id             INTEGER PRIMARY KEY,
                 customer_email TEXT NULL REFERENCES customers(nickname)
@@ -94,6 +96,7 @@ public sealed class ClearColumnsConfigTests : IAsyncLifetime
     [InlineData("clear-columns: region_id; clear-after: 30d after closed_at", "part of a foreign key")]
     [InlineData("clear-columns: nickname; clear-after: 30d after closed_at", "another table refers")]
     [InlineData("clear-columns: code; clear-after: 30d after closed_at", "must be unique")]
+    [InlineData("clear-columns: badge; clear-after: 30d after closed_at", "must be unique")]
     [InlineData(Clear + "; approval: enabled; approver-role: boss", "cannot be combined with 'approval'")]
     [InlineData("tenant-filter: tenant_id; clear-columns: tenant_id; clear-after: 30d after closed_at", "'tenant-filter' reads")]
     [InlineData("soft-delete: deleted_at; clear-columns: deleted_at; clear-after: 30d after closed_at", "'soft-delete' reads")]

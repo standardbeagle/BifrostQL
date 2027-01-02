@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { BaseEdge, EdgeLabelRenderer, Handle, Position, ReactFlow, Background, Controls, MiniMap, getBezierPath, useNodesInitialized, useReactFlow, type EdgeProps, type NodeProps } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import type { GraphQLFetcher } from '@standardbeagle/edit-db';
-import { tableLabels } from '@bifrostql/react';
+import { tableLabels, tableTitle } from '@bifrostql/react';
 import type { ErdSchemaTable, ErdTable as Table } from './types';
 import { useResolvedTheme } from '../hooks/useTheme';
 import type { ResolvedTheme } from '../lib/theme';
@@ -20,7 +20,7 @@ export const GET_ERD_SCHEMA = `query ErdSchema { _dbSchema { schema dbName graph
  * identical "Customer" entries.
  */
 export function normalizeErdSchema(tables: ErdSchemaTable[]): Table[] {
-  const labels = tableLabels(tables.map((table) => ({ name: table.dbName, schema: table.schema })));
+  const labels = tableLabels(tables.map((table) => ({ name: table.dbName, schema: table.schema, title: tableTitle(table) })));
   return tables.map((table, index) => ({
     ...table,
     name: table.graphQlName,

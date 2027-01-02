@@ -141,6 +141,18 @@ describe('useSchema over react useDbSchema', () => {
         expect(result.current.findTable('tblStock')!.columns[0].label).toBe('Tbl Ref');
     });
 
+    it('shows a table by its title metadata', async () => {
+        const titled = {
+            _maxQueryRows: 5000,
+            _dbSchema: [{ ...answer._dbSchema[1], dbName: 'wp_posts', graphQlName: 'wp_posts', metadata: [{ key: 'title', value: 'Posts' }] }],
+        } as unknown as typeof answer;
+        const { wrapper } = harness(undefined, titled);
+        const { result } = renderHook(() => useSchema(), { wrapper });
+        await waitFor(() => expect(result.current.loading).toBe(false));
+
+        expect(result.current.findTable('wp_posts')!.label).toBe('Posts');
+    });
+
     it("labels a column by its label metadata, the rest by their humanized names", async () => {
         const labelled = {
             _maxQueryRows: 5000,

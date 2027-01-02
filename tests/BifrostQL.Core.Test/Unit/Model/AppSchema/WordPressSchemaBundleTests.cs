@@ -190,9 +190,9 @@ public class WordPressSchemaBundleTests
         var annotations = bundle.BuildMetadataAnnotations(detectionResult);
 
         annotations.Should().NotBeEmpty();
-        // Should include labels for core tables
-        annotations.Should().Contain(a => a.Contains("wp_posts") && a.Contains("label:"));
-        annotations.Should().Contain(a => a.Contains("wp_users") && a.Contains("label:"));
+        // Should include titles for core tables
+        annotations.Should().Contain(a => a.Contains("wp_posts") && a.Contains("title:"));
+        annotations.Should().Contain(a => a.Contains("wp_users") && a.Contains("title:"));
     }
 
     [Fact]

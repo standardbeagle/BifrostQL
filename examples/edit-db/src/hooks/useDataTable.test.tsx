@@ -600,6 +600,18 @@ describe('FK cell: a NULL key and a key with no linked row read differently (T-0
         expect(marked!.querySelector('[aria-hidden="true"]')!.textContent).toBe('no match');
     });
 
+    // WordPress stores 0 for "no parent": every ordinary post read "0 no match" in red.
+    it.each([0, '0'])('a key of %j with no linked row reads as no link, without the marker', (key) => {
+        const container = cell('productId', { mediaId: 9, productId: key, product: null });
+        expect(container.querySelector('[data-unmatched-key]')).toBeNull();
+        expect(container.querySelector('[data-no-link]')!.textContent).toBe('0 (none)');
+    });
+
+    it('a linked row whose key is 0 still shows its label', () => {
+        const container = cell('productId', { mediaId: 9, productId: 0, product: { productId: 0, name: 'Free sample' } });
+        expect(container.querySelector('[data-no-link]')).toBeNull();
+    });
+
     it('a NULL key still reads NULL, with no marker', () => {
         const container = cell('productId', { mediaId: 8, productId: null, product: null });
         expect(container.textContent).toBe('NULL');

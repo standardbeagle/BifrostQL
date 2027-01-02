@@ -25,6 +25,8 @@ export interface BuilderTable {
   qualified: string;
   /** The table's GraphQL name — what GraphQL-facing bridges address it by. */
   graphQlName: string;
+  /** The table's `title` metadata, or null when it has none. */
+  title?: string | null;
 }
 
 export interface BuilderColumn {

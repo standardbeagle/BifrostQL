@@ -10,7 +10,7 @@ The WordPress Schema Bundle provides comprehensive support for WordPress databas
 - **File Storage**: Supports WordPress attachment file uploads and downloads
 - **Foreign Keys**: Injects implicit WordPress foreign key relationships
 - **Hidden Tables**: Automatically hides Action Scheduler tables
-- **Friendly Labels**: Adds human-readable labels to WordPress tables
+- **Table titles**: Adds the name people see to WordPress tables (`title` metadata)
 
 ## Quick Start
 
@@ -70,7 +70,7 @@ services.AddWordPressBundle(WordPressBundleConfiguration.FullFeatured(storageCon
 | `EnableEavFlattening` | `true` | Enable EAV flattening for meta tables |
 | `EnableFileStorage` | `false` | Enable file storage for attachments |
 | `HideActionSchedulerTables` | `true` | Hide Action Scheduler tables by default |
-| `InjectTableLabels` | `true` | Add friendly labels to tables |
+| `InjectTableLabels` | `true` | Add titles to tables |
 | `InjectForeignKeys` | `true` | Inject WordPress FK relationships |
 | `CustomPrefix` | `null` | Override auto-detected table prefix |
 | `FileStorageConfig` | `null` | Storage configuration for file uploads |

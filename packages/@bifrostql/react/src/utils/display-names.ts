@@ -138,11 +138,30 @@ export interface TableNameRef {
   name: string;
   /** Its schema (`sales`); absent for an engine without schemas. */
   schema?: string | null;
+  /** Its `title` metadata ({@link tableTitle}); absent when it has none. */
+  title?: string | null;
+}
+
+/** What a table reads as on its own: its title, else its humanized name. */
+function ownTableLabel(table: TableNameRef): string {
+  return table.title?.trim() || humanizeTableName(table.name);
+}
+
+/** The `title` metadata pair a table may carry in `_dbSchema` (MetadataKeys.DataType.Title). */
+const TITLE_KEY = 'title';
+
+/** A table's `title` metadata from `_dbSchema`, or null when it has none. */
+export function tableTitle(table: {
+  metadata?: ReadonlyArray<{ key: string; value: string }> | null;
+}): string | null {
+  return (
+    table.metadata?.find((m) => m.key === TITLE_KEY)?.value?.trim() || null
+  );
 }
 
 /**
- * The display label of each table in a list, in the list's order: its
- * {@link humanizeTableName}, with the schema added only when another table in
+ * The display label of each table in a list, in the list's order: its title, or
+ * without one its {@link humanizeTableName}, with the schema added only when another table in
  * the list reads the same ("Customer (sales)" beside "Customer (dbo)"). When
  * the schema does not tell two apart either (a table and a `v`-prefixed view
  * in one schema), the label carries the database name. Every surface that
@@ -151,7 +170,7 @@ export interface TableNameRef {
  * identical rows.
  */
 export function tableLabels(tables: readonly TableNameRef[]): string[] {
-  const base = tables.map((t) => humanizeTableName(t.name));
+  const base = tables.map(ownTableLabel);
   const count = (items: readonly string[]) => {
     const map = new Map<string, number>();
     for (const item of items) map.set(item, (map.get(item) ?? 0) + 1);
@@ -184,7 +203,7 @@ export function tableLabel(
       t === table ||
       (t.name === table.name && (t.schema ?? null) === (table.schema ?? null)),
   );
-  if (index < 0) return humanizeTableName(table.name);
+  if (index < 0) return ownTableLabel(table);
   return tableLabels(all)[index];
 }
 

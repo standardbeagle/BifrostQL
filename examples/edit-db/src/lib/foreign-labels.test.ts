@@ -26,7 +26,7 @@ const schema = { findTable: (name: string) => [people, codes].find((table) => ta
 
 describe('gridForeignLabelLookup', () => {
     it('reads a labelled single-column FK through its linked table, by the column it references', () => {
-        expect(gridForeignLabelLookup(tickets, schema, 'owner_id')).toEqual({ field: 'people', filterType: 'TableFilterpeopleInput', keyColumn: 'id', labelColumn: 'name', tableLabel: 'T' });
+        expect(gridForeignLabelLookup(tickets, schema, 'owner_id')).toEqual({ field: 'people', filterType: 'TableFilterpeopleInput', keyColumn: 'id', labelColumn: 'name', tableLabel: 'T', keyType: 'Int' });
     });
 
     it('has none for a composite FK or a plain column', () => {
@@ -38,7 +38,7 @@ describe('gridForeignLabelLookup', () => {
     // T-07: a link labelled by its key had no lookup, so a grouped bucket on a
     // key no row has read as a bare key.
     it('reads a link labelled by its key through the key itself', () => {
-        expect(gridForeignLabelLookup(tickets, schema, 'code')).toEqual({ field: 'codes', filterType: 'TableFiltercodesInput', keyColumn: 'code', labelColumn: 'code', tableLabel: 'T' });
+        expect(gridForeignLabelLookup(tickets, schema, 'code')).toEqual({ field: 'codes', filterType: 'TableFiltercodesInput', keyColumn: 'code', labelColumn: 'code', tableLabel: 'T', keyType: 'String' });
     });
 });
 

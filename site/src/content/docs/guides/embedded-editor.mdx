@@ -76,7 +76,7 @@ If something fails on load or save:
 - **Generated forms and validation:** Each form picks an input control per column type and validates against BifrostQL's server metadata keys (`required`, `min`, `max`, `pattern`, `input-type`, `enum-values`, `enum-labels`, and `step` for numeric increments). For example, `min: 0` and `max: 1000` on `products.price` displays `Range: 0 to 1000` and blocks `-1` with `Price must be at least 0.`
 - **Jump, copy, and export:** `Ctrl+G` (`Cmd+G` on macOS) opens **Go to record** by key. Users can also copy any cell or row as TSV, JSON, or SQL `INSERT`, or export a table to CSV or JSON (see [Grid Sort, Copy & Paging](/BifrostQL/guides/workbench/grid-power-features/)).
 - **Foreign keys and join tables:** Single-column and composite foreign keys render as links with hover previews and stacked parent/child drill-down panels. Many-to-many relationships support attaching and detaching junction links, including junction tables with payload columns.
-- **Value formatting:** Setting the `display-format` column metadata key to `date`, `datetime`, `time`, `relative`, `number`, `percent`, or `raw` controls how cell values format.
+- **Value formatting:** Setting the `display-format` column metadata key to `date`, `datetime`, `time`, `relative`, `number`, `percent`, `image`, or `raw` controls how cell values format. `image` is for a column that holds the web address of a picture: the editor loads the picture when you open the cell.
 
 ## Permissions, keyless tables, and server boundaries
 

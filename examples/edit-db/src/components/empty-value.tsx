@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { unmatchedRowPhrase } from '../lib/row-label';
+import { isNoLinkKey, unmatchedRowPhrase } from '../lib/row-label';
 
 /**
  * Renders a muted placeholder so empty grid/detail cells are visibly distinct
@@ -26,9 +26,18 @@ export function EmptyValue({ kind, title }: { kind: 'null' | 'empty'; title?: st
  * stored key, then a "no match" badge. A screen reader hears the key and
  * "no matching <table> row" (the badge's visible word is hidden from it), and
  * the tooltip says the same, so the cell never reads as NULL, which it is not.
- * Text-only surfaces use row-label.ts's unmatchedKeyText.
+ * A 0 that stands for "no link" (isNoLinkKey) is no data issue: it shows muted,
+ * without the badge. Text-only surfaces use row-label.ts's unmatchedKeyText.
  */
-export function UnmatchedKey({ children, tableLabel }: { children: ReactNode; tableLabel: string }) {
+export function UnmatchedKey({ value, paramType, children, tableLabel }: { value: unknown; paramType: string | undefined; children: ReactNode; tableLabel: string }) {
+    if (isNoLinkKey(value, paramType)) {
+        return (
+            <span className="text-muted-foreground" data-no-link="" title={`links to no ${tableLabel} row`}>
+                {children}
+                <span className="sr-only"> (none)</span>
+            </span>
+        );
+    }
     const phrase = unmatchedRowPhrase(tableLabel);
     return (
         <span className="inline-flex items-center gap-1" data-unmatched-key="" title={phrase}>

@@ -85,7 +85,8 @@ namespace BifrostQL.Server.Feeds
     /// planner builds a programmatic <see cref="GqlObjectQuery"/> and executes it EXCLUSIVELY through
     /// <see cref="IQueryIntentExecutor"/>, so tenant isolation, soft-delete, policy row/column scope,
     /// field-crypto and every other query transformer apply unskippably. The only predicate the
-    /// adapter contributes is its declared <c>since</c> lower bound, AND-composed with the pipeline's
+    /// adapter contributes is on the timestamp column (the <c>since</c> lower bound, which no row
+    /// without a timestamp meets, or else that there is one), AND-composed with the pipeline's
     /// filters downstream (.claude/rules/protocol-adapter-security.md, read-seam invariant).
     /// </summary>
     public sealed class FeedReadPlanner
@@ -105,8 +106,9 @@ namespace BifrostQL.Server.Feeds
         /// Builds the programmatic query for a feed read: projects only the timestamp, body, template,
         /// and full primary-key columns; orders timestamp DESC with every primary-key component
         /// ascending as a deterministic tiebreak (composite-safe, never a first-key shortcut); bounds
-        /// the limit under the server maximum; and sets the sole <c>since</c> predicate. No other
-        /// WHERE is built — the pipeline scopes rows from the caller's identity.
+        /// the limit under the server maximum; and sets one predicate on the timestamp, the
+        /// <c>since</c> bound or that there is a timestamp. No other WHERE is built — the pipeline
+        /// scopes rows from the caller's identity.
         /// </summary>
         public static GqlObjectQuery BuildQuery(IDbTable table, FeedConfig config, FeedRequest request, FeedOptions options)
         {
@@ -161,7 +163,7 @@ namespace BifrostQL.Server.Feeds
                 Path = table.GraphQlName,
                 Sort = sort,
                 Limit = limit,
-                Filter = BuildSinceFilter(table, timestampColumn, request.Since),
+                Filter = BuildTimestampFilter(table, timestampColumn, request.Since),
             };
             foreach (var column in projected)
                 query.ScalarColumns.Add(column);
@@ -417,16 +419,17 @@ namespace BifrostQL.Server.Feeds
             _ => value.ToString() ?? string.Empty,
         };
 
-        private static TableFilter? BuildSinceFilter(IDbTable table, ColumnDto timestampColumn, DateTime? since)
+        /// <summary>
+        /// The rows a feed can date. In the query rather than after the read, so that a row without
+        /// a timestamp does not take a place under the limit.
+        /// </summary>
+        private static TableFilter? BuildTimestampFilter(IDbTable table, ColumnDto timestampColumn, DateTime? since)
         {
-            if (since is null)
-                return null;
-
             // The GraphQL-shaped predicate the shared filter machinery binds as a SQL parameter — the
             // column is a schema-derived name, the value a bound parameter; nothing is spliced as text.
             var predicate = new Dictionary<string, object?>
             {
-                { timestampColumn.GraphQlName, new Dictionary<string, object?> { { FilterOperators.Gte, since.Value } } },
+                { timestampColumn.GraphQlName, new Dictionary<string, object?> { { since is null ? FilterOperators.Neq : FilterOperators.Gte, since } } },
             };
             return TableFilter.FromObject(predicate, table);
         }

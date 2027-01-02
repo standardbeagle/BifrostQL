@@ -117,16 +117,23 @@ namespace BifrostQL.Core.QueryModel
             var clauses = new List<string>(rightCols.Count);
             for (var i = 0; i < rightCols.Count; i++)
             {
+                // A zero date on either side matches nothing, as the null it reads as does.
+                var left = new TableFilter.FilterColumnRef(leftAlias, JoinKeyNames.JoinIdAt(i, rightCols.Count), null)
+                {
+                    Column = ColumnOf(FromTable, FromColumns.ElementAtOrDefault(i)),
+                };
                 var clause = TableFilter.GetSingleFilterParameterized(
-                    dialect, parameters,
-                    leftAlias, JoinKeyNames.JoinIdAt(i, rightCols.Count),
-                    Operator,
+                    dialect, parameters, left, Operator,
                     new FieldRef { TableName = rightAlias, ColumnName = rightCols[i] });
-                clauses.Add(clause.Sql);
+                clauses.Add(NoDate.Compared(dialect, ColumnOf(ConnectedTable, rightCols[i]),
+                    $"{dialect.EscapeIdentifier(rightAlias)}.{dialect.EscapeIdentifier(rightCols[i])}", clause.Sql));
                 collected.AddRange(clause.Parameters);
             }
             return (string.Join(" AND ", clauses), collected);
         }
+
+        private static ColumnDto? ColumnOf(GqlObjectQuery? table, string? column)
+            => column is not null && table?.DbTable?.ColumnLookup?.TryGetValue(column, out var found) == true ? found : null;
 
         public override string ToString()
         {

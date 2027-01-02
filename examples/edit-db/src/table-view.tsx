@@ -20,6 +20,7 @@ import { BulkEditDialog } from './components/bulk-edit-dialog';
 import { blankMeansNull, buildStagedUpdatePayloads, isFieldRequired, offersExplicitNull } from './lib/mutation-payload';
 import { labelFieldMessage, validateFieldValue } from './lib/field-validation';
 import { ContentPanel, type ContentPanelTarget } from './components/content-panel';
+import { imageAddressOf } from './lib/image-address';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { refreshTableData } from './lib/invalidate';
@@ -395,6 +396,7 @@ export function TableView({ table, id, filterTable, filterColumn, selectedRowId,
         const fileNameColumn = fileNameColumnOf(table.columns);
         return {
             value: stringValue,
+            imageAddress: valueLoading ? null : imageAddressOf(rawValue, col),
             columnName: col.name,
             columnLabel: col.label,
             dbType: col.dbType,

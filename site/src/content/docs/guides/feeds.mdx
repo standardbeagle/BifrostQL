@@ -248,7 +248,8 @@ Both writers escape XML characters in titles and bodies so row values can't brea
 
 - A `NULL` `feed-title` renders an empty `<title>` or empty placeholder.
 - A `NULL` `feed-body` omits RSS `<description>` and Atom `<content>`.
-- A `NULL` `feed-timestamp` or primary key returns `404`, and the server log says why.
+- A row with a `NULL` `feed-timestamp` stays out of the feed and does not count toward the item limit. In versions up to NuGet `0.4.1326`, one such row made the whole feed return `404`.
+- A `NULL` in the primary key returns `404`, and the server log says why.
 - A non-absolute `FeedOptions.Link` makes Atom `<link rel="self">` relative.
 - A proxy that strips a path prefix causes Atom `<link rel="self">` to omit that prefix.
 

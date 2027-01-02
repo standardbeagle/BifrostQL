@@ -10,7 +10,7 @@ namespace BifrostQL.Core.Modules;
 /// <summary>
 /// Optimistic-concurrency (lost-update prevention) on the write path. For a table
 /// carrying <c>concurrency-token: &lt;column&gt;</c>, an UPDATE must carry the token
-/// value the client last read. This transformer:
+/// value the client last read, which is null for a row that holds no version yet. This transformer:
 /// <list type="bullet">
 /// <item>ANDs <c>token = @clientVersion</c> into the UPDATE WHERE (via AdditionalFilter),
 /// so a row whose token has moved matches nothing; in a statement that a batch's rows share, a
@@ -72,16 +72,19 @@ public sealed class ConcurrencyMutationTransformer : MetadataMutationTransformer
         var tokenKey = data.Keys.FirstOrDefault(k =>
             string.Equals(k, columnName, StringComparison.OrdinalIgnoreCase));
 
-        if (tokenKey == null || data[tokenKey] == null)
+        // A row can hold no version: its token is null (it was there before the column was), or a MySQL
+        // zero date, which reads as null. The null the caller read is then the version to compare.
+        var canHoldNone = column.ReadsNull && !context.Model.TypeMapper.IsRowVersion(column.EffectiveDataType);
+        if (tokenKey == null || (data[tokenKey] == null && !canHoldNone))
             return Rejected(
                 $"The update must include the concurrency token column '{column.GraphQlName}' (the version the row was read at).",
                 $"Missing concurrency token '{columnName}' on table '{table.TableSchema}.{table.DbName}'.",
                 mutationType, data, BifrostExecutionError.InvalidValueCode);
 
-        var clientVersion = data[tokenKey]!;
+        var clientVersion = data[tokenKey];
         ApprovalInterceptMutationHook.KeepRequestedValue(table, context, columnName, clientVersion);
         if (context.Model.TypeMapper.IsRowVersion(column.EffectiveDataType))
-            return GuardRowVersion(table, mutationType, data, columnName, column, tokenKey, clientVersion);
+            return GuardRowVersion(table, mutationType, data, columnName, column, tokenKey, clientVersion!);
 
         var graphQlType = context.Model.TypeMapper.GetGraphQlType(column.EffectiveDataType);
         if (!TryBump(column.EffectiveDataType, graphQlType, clientVersion, out var bumped, out var reason, out var code))
@@ -97,7 +100,9 @@ public sealed class ConcurrencyMutationTransformer : MetadataMutationTransformer
         {
             MutationType = MutationType.Update,
             Data = next,
-            AdditionalFilter = context.StagedVersion?.TryTake(column, clientVersion) == true
+            AdditionalFilter = clientVersion is null
+                ? TableFilterFactory.IsNull(table, columnName)
+                : context.StagedVersion?.TryTake(column, clientVersion) == true
                 ? null
                 : graphQlType == "DateTime"
                     ? DateTimeGuard(table, columnName, clientVersion)
@@ -184,11 +189,11 @@ public sealed class ConcurrencyMutationTransformer : MetadataMutationTransformer
     }
 
     /// <summary>
-    /// Computes the next token: a numeric token increments, a datetime token restamps
-    /// to now. Any other type is unsupported (DB-managed tokens are rejected upstream): the
+    /// Computes the next token: a numeric token increments (from no version to 1), a datetime token
+    /// restamps to now. Any other type is unsupported (DB-managed tokens are rejected upstream): the
     /// model's fault, so <paramref name="code"/> is null for it, and the caller's otherwise.
     /// </summary>
-    private static bool TryBump(string dataType, string graphQlType, object clientVersion, out object? bumped, out string reason, out string? code)
+    private static bool TryBump(string dataType, string graphQlType, object? clientVersion, out object? bumped, out string reason, out string? code)
     {
         code = null;
         if (NumericTypes.Contains(graphQlType))
@@ -199,7 +204,7 @@ public sealed class ConcurrencyMutationTransformer : MetadataMutationTransformer
                 // checked long arithmetic so an at-max token surfaces as a clean error,
                 // not a silent wrap to a negative value or an unhandled OverflowException.
                 bumped = graphQlType == "Decimal"
-                    ? checked(DecimalConvert.ToDecimal(clientVersion) + 1m)
+                    ? checked(DecimalConvert.ToDecimal(clientVersion ?? 0m) + 1m)
                     : (object)checked(Convert.ToInt64(clientVersion, CultureInfo.InvariantCulture) + 1);
             }
             catch (OverflowException)

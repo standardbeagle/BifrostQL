@@ -314,7 +314,7 @@ public class WordPressDetectorTests
     #region Metadata: Labels
 
     [Fact]
-    public void Detect_InjectsLabels()
+    public void Detect_GivesTablesTheirTitles()
     {
         var tables = MakeTables(StandardWpTables);
 
@@ -324,19 +324,19 @@ public class WordPressDetectorTests
         var meta = result!.SchemaResult.AdditionalMetadata;
 
         meta.Should().ContainKey("dbo.wp_posts");
-        meta["dbo.wp_posts"]["label"].Should().Be("Posts");
+        meta["dbo.wp_posts"]["title"].Should().Be("Posts");
 
         meta.Should().ContainKey("dbo.wp_users");
-        meta["dbo.wp_users"]["label"].Should().Be("Users");
+        meta["dbo.wp_users"]["title"].Should().Be("Users");
 
         meta.Should().ContainKey("dbo.wp_comments");
-        meta["dbo.wp_comments"]["label"].Should().Be("Comments");
+        meta["dbo.wp_comments"]["title"].Should().Be("Comments");
 
         meta.Should().ContainKey("dbo.wp_options");
-        meta["dbo.wp_options"]["label"].Should().Be("Options");
+        meta["dbo.wp_options"]["title"].Should().Be("Options");
 
         meta.Should().ContainKey("dbo.wp_terms");
-        meta["dbo.wp_terms"]["label"].Should().Be("Terms");
+        meta["dbo.wp_terms"]["title"].Should().Be("Terms");
     }
 
     [Fact]
@@ -349,7 +349,7 @@ public class WordPressDetectorTests
         result.Should().NotBeNull();
         // Keys should use the actual table schema
         result!.SchemaResult.AdditionalMetadata.Should().ContainKey("mydb.wp_posts");
-        result.SchemaResult.AdditionalMetadata["mydb.wp_posts"]["label"].Should().Be("Posts");
+        result.SchemaResult.AdditionalMetadata["mydb.wp_posts"]["title"].Should().Be("Posts");
     }
 
     #endregion
@@ -458,6 +458,23 @@ public class WordPressDetectorTests
 
         result.SchemaResult.ColumnMetadata.Should().ContainKey("dbo.wp_options.option_value");
         result.SchemaResult.ColumnMetadata["dbo.wp_options.option_value"]["type"].Should().Be("php_serialized");
+    }
+
+    [Fact]
+    public void Detect_PostGuid_MarkedAsPictureAddress_OnlyWhereTheColumnExists()
+    {
+        var tables = new List<IDbTable>
+        {
+            MakeTableWithColumns("wp_posts", "site_a", ("ID", "int"), ("guid", "varchar")),
+            MakeTableWithColumns("wp_users", "site_a", ("ID", "int")),
+            MakeTableWithColumns("wp_options", "site_a", ("option_id", "int")),
+            MakeTableWithColumns("wp_posts", "site_b", ("ID", "int")),
+        };
+
+        var columns = _detector.Detect(tables, Array.Empty<string>())!.SchemaResult.ColumnMetadata;
+
+        columns["site_a.wp_posts.guid"]["display-format"].Should().Be("image");
+        columns.Should().NotContainKey("site_b.wp_posts.guid");
     }
 
     [Fact]
@@ -689,8 +706,8 @@ public class WordPressDetectorTests
 
         result.Should().NotBeNull();
         var meta = result!.SchemaResult.AdditionalMetadata;
-        meta["site_a.wp_posts"]["label"].Should().Be("Posts");
-        meta["site_b.wp_posts"]["label"].Should().Be("Posts");
+        meta["site_a.wp_posts"]["title"].Should().Be("Posts");
+        meta["site_b.wp_posts"]["title"].Should().Be("Posts");
         meta.Keys.Should().NotContain("wp_posts", "a name shared by two schemas never keys metadata bare");
     }
 

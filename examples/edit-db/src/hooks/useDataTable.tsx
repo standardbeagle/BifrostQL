@@ -15,6 +15,8 @@ import type { DrillFrame } from "../lib/drill-stack";
 import { Button } from "../components/ui/button";
 import { HoverCard, HoverCardTrigger, HoverCardContent } from "../components/ui/hover-card";
 import { ContentViewer } from "../components/content-viewer";
+import { ImageAddressCell } from "../components/address-image";
+import { imageAddressOf } from "../lib/image-address";
 import { isJsonNullCell, useNullProbe } from "./useNullProbe";
 import { EmptyValue, UnmatchedKey } from "../components/empty-value";
 import { columnFormatter } from "../lib/format-value";
@@ -223,7 +225,7 @@ function buildJoinColumn(
                 const keyParts = (anchorJoin.sourceColumnNames ?? [c.name]).map((name) => row.original[name]);
                 // A composite key with a NULL part references no row (MATCH SIMPLE).
                 if (keyParts.some((part) => part === null || part === undefined)) return format(value);
-                return <UnmatchedKey tableLabel={joinSchema?.label ?? anchorJoin.destinationTable}>{format(value)}</UnmatchedKey>;
+                return <UnmatchedKey value={composite ? undefined : value} paramType={c.paramType} tableLabel={joinSchema?.label ?? anchorJoin.destinationTable}>{format(value)}</UnmatchedKey>;
             }
             const joinedPk = getJoinedRowPkValue(joined, joinSchema);
             // The destination table is not in the schema (or the row carries no
@@ -239,7 +241,9 @@ function buildJoinColumn(
             // decodes it), so it carries joinedRoute, not the raw key.
             const joinedRoute = composite ? joinedPk : encodeRouteParts([joinedPk]);
             return (
-                <span className="group/fk inline-flex items-center gap-0.5">
+                // The link and its preview (a portal, which React still bubbles
+                // through here) must not also select the row.
+                <span className="group/fk inline-flex items-center gap-0.5" onClick={(e) => e.stopPropagation()}>
                     <FkCellPopover
                         tableName={anchorJoin.destinationTable}
                         fkValue={joinedPk}
@@ -327,6 +331,11 @@ function buildScalarColumn(
     // cell printed as text with no way into the image/file viewer (T-06). Ordinary
     // strings (Postgres text / SQLite TEXT, see isLargeValueColumn) render as plain
     // cells.
+    const imageCell = (value: unknown, rowIndex: number) => {
+        const address = onExpandContent ? imageAddressOf(value, c) : null;
+        return address ? <ImageAddressCell address={address} onOpen={() => onExpandContent!(rowIndex, c.name)} /> : null;
+    };
+
     const useContentViewer = isLargeValueColumn(c) || isJsonColumn(c) || isBinaryDbType(c.dbType);
 
     if (useContentViewer) {
@@ -339,7 +348,7 @@ function buildScalarColumn(
             // sort it had (H-38). A small binary column still sorts.
             enableSorting: isSortableColumn(c),
             meta: columnMeta(c, operators, { dbType: c.dbType }),
-            cell: ({ row }) => (
+            cell: ({ row }) => imageCell(row.original[c.name], row.index) ?? (
                 <ContentViewer
                     value={row.original[c.name]}
                     dbType={c.dbType}
@@ -364,6 +373,8 @@ function buildScalarColumn(
         // values keep the ordinary inline rendering.
         cell: ({ row }) => {
             const raw = row.original[c.name];
+            const image = imageCell(raw, row.index);
+            if (image) return image;
             if (typeof raw === 'string' && raw.length > 1) {
                 const kind = detectContentKind(raw);
                 if (kind === 'json' || kind === 'xml' || kind === 'php-serialized') {
@@ -434,7 +445,8 @@ export const getTableColumns = (table: Table, schema: SchemaContextValue, onExpa
                     const titles = children.slice(0, 10).map(c => String((labelCol && c[labelCol]) ?? '')).filter(Boolean);
                     const joinLabel = joinTable?.label ?? j.destinationTable;
                     return (
-                        <span className="group/fk inline-flex items-center gap-1">
+                        // As the foreign-key cell: the count and its preview do not select the row.
+                        <span className="group/fk inline-flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
                             <HoverCard openDelay={300} closeDelay={100}>
                                 <HoverCardTrigger asChild>
                                     <Link

@@ -1,0 +1,80 @@
+{
+  "name": "wordpress-editor",
+  "posterAt": 54,
+  "setup": {
+    "upstream": "./upstream.mjs",
+    "waitFor": "http://127.0.0.1:5431/",
+    "upstreamReadyMs": 300000
+  },
+  "segments": [
+    {
+      "id": "film",
+      "type": "browser",
+      "raw": true,
+      "contentFrame": "app",
+      "url": "http://127.0.0.1:5431/",
+      "script": "./segments/film.mjs",
+      "keep": [
+        [
+          "mark:open",
+          "end"
+        ]
+      ],
+      "endAt": "mark:tagline-0.7"
+    },
+    {
+      "id": "card-outro",
+      "title": "Open your WordPress database in the BifrostQL desktop app",
+      "sub": "The BifrostQL desktop app opens a SQL database as tables you can browse and edit.",
+      "cta": {
+        "cmd": "./scripts/build-ui-spa.sh && dotnet run --project src/BifrostQL.UI",
+        "url": "dev.standardbeagle.com/BifrostQL/guides/desktop-app"
+      }
+    }
+  ],
+  "narration": {
+    "segments": [
+      {
+        "id": "n1",
+        "text": "Maya runs the hiking blog and has two jobs. They need the picture for \"Alder Ridge at sunrise\" and the trail's length in the title of the draft \"Autumn route\". WordPress mixes posts, drafts, and pictures in one table."
+      },
+      {
+        "id": "n2",
+        "text": "The author and a picture's post are numbers. Even custom fields like the length name their post by number. No foreign keys are declared, so MySQL doesn't say which table numbers point to."
+      },
+      {
+        "id": "n3",
+        "text": "Maya opens the same database in the BifrostQL desktop app. It recognizes WordPress tables and adds the links itself. Maya didn't have to map anything."
+      },
+      {
+        "id": "n4",
+        "text": "The author column shows Tom Okafor where SQL showed numbers."
+      },
+      {
+        "id": "n5",
+        "text": "In Post Meta, each length sits beside its post title. Nine kilometers belongs to the draft \"Autumn route\"."
+      },
+      {
+        "id": "n6",
+        "text": "Maya's back in the posts for the picture. It's stored as a child, so they open what belongs to \"Alder Ridge at sunrise\". There's one entry, and it's the picture."
+      },
+      {
+        "id": "n7",
+        "text": "Maya clicks alder-ridge.jpg. The picture opens beside the table."
+      },
+      {
+        "id": "n8",
+        "text": "Maya opens \"Autumn route\", changes the title to say nine kilometers, and saves. The table shows the new title."
+      },
+      {
+        "id": "n9",
+        "text": "In WordPress itself, the list of posts shows the draft with its new title."
+      },
+      {
+        "id": "n10",
+        "at": "card-outro+0.35",
+        "text": "Follow links and edit rows in your WordPress database without looking up numbers."
+      }
+    ]
+  }
+}

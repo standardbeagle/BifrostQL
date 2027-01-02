@@ -140,7 +140,7 @@ The plan's high-value anchor terms are each owned by exactly one page:
 | `guides/react-native.md` | React Native client support | mobile GraphQL database client; auth refresh and session failure; known React Native gaps | yes (12 ch) | yes (~120 ch) |
 | `guides/hosted-spa.md` | hosting an SPA and GraphQL API together | single ASP.NET process; local dev proxy; production static hosting | yes (23 ch) | yes (~95 ch) |
 | `guides/desktop-app.md` | desktop database explorer app | native GraphQL playground; Photino desktop shell; local database browsing | yes (26 ch) | yes (63 ch) |
-| `guides/wordpress.md` | GraphQL API for a WordPress database | WordPress MySQL introspection; postmeta flattening; PHP serialized value decoding | yes (26 ch) | yes (~145 ch) |
+| `guides/wordpress.mdx` | GraphQL API for a WordPress database | WordPress MySQL introspection; postmeta flattening; PHP serialized value decoding | yes (26 ch) | yes (~145 ch) |
 
 ## Guides — extensibility and internals
 

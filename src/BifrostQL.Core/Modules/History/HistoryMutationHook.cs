@@ -325,7 +325,8 @@ namespace BifrostQL.Core.Modules.History
                 // A trigger can store a row under another key than the caller gave: the per-row
                 // read-back, by the caller's key, answers for that.
                 var storedKey = RecordedKey(context.Model!.TypeMapper, table, keyColumns.ToDictionary(k => k, k => asInserted[k], StringComparer.OrdinalIgnoreCase));
-                if (!keyColumns.All(k => RowValues.Same(record.Key[k], storedKey[k])))
+                var callersKey = RecordedKey(context.Model.TypeMapper, table, keyData);
+                if (!keyColumns.All(k => RowValues.Same(callersKey[k], storedKey[k])))
                     return null;
                 images.Add(new RowImages(null, WithoutVersion(after)));
                 if (config.Records(MutationType.Insert))
@@ -447,7 +448,7 @@ namespace BifrostQL.Core.Modules.History
 
             return new HistoryRecord(
                 table,
-                RecordedKey(model.TypeMapper, table, keyData),
+                RecordedKey(model.TypeMapper, table, keyData, before ?? after),
                 operation,
                 AuditMutationTransformer.ResolveActor(model, userContext),
                 DateTime.UtcNow,
@@ -683,13 +684,23 @@ namespace BifrostQL.Core.Modules.History
         /// <c>{"id":"5"}</c>; an erasure keyed by the typed row then missed the string-keyed rows
         /// and left their PII images behind. Only the recorded copy is converted: the row reads
         /// keep the values the write bound.
+        /// <para>A text key can find its row under several spellings (<c>m1</c> for <c>M1</c>, <c>M1</c> for a
+        /// padded <c>CHAR</c>), as its collation decides. The trail takes the one in <paramref name="image"/>, the
+        /// row as it was read for the entry anyway, so nothing here needs to know the collation.</para>
         /// </summary>
         private static Dictionary<string, object?> RecordedKey(
-            ITypeMapper typeMapper, IDbTable table, Dictionary<string, object?> keyData)
+            ITypeMapper typeMapper, IDbTable table, Dictionary<string, object?> keyData, IReadOnlyDictionary<string, object?>? image = null)
         {
             var recorded = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
             foreach (var column in table.KeyColumns)
-                recorded[column.ColumnName] = KeyValueCanonicalizer.Canonicalize(typeMapper, column, keyData[column.ColumnName]);
+            {
+                var name = column.ColumnName;
+                var stored = image is null ? null : KeyValueCanonicalizer.Canonicalize(typeMapper, column, Lookup(image, name));
+                // Numbers and booleans have one spelling, and a provider's own type may not serialize: the caller's value then.
+                recorded[name] = stored is string or Guid or byte[]
+                    ? stored
+                    : KeyValueCanonicalizer.Canonicalize(typeMapper, column, keyData[name]);
+            }
             return recorded;
         }
 

@@ -17,6 +17,9 @@ public abstract class SqlDialectBase : ISqlDialect
     private readonly string _lastInsertedIdentity;
     private readonly string? _returningIdentityClause;
 
+    bool ISqlDialect.PadsFixedLengthText => PadsFixedLengthText;
+    internal virtual bool PadsFixedLengthText => true;
+
     protected SqlDialectBase(
         char identifierQuote,
         string stringConcatOperator,

@@ -31,6 +31,11 @@ their fixes are in the full changelog.
   of the column: text stays as it is, a number column gets a number, a UUID column a UUID. A value that does not fit,
   such as `anonymous` in a number column, still writes no row and leaves the transition committed, and the logged
   error now names the table and the column.
+- **An operation id record answers only the exact key it was written under:** tenant, caller, operation id and field
+  name, character for character. A write whose key differs from a recorded one only in a way the store's collation
+  ignores is refused with `OPERATION_ID_REUSED` and writes nothing. The server logs a warning then, and at startup
+  when the collation's name shows that it ignores case or accents. Hosts need no change. The [operation id guide](/BifrostQL/guides/mutations/#operation-ids)
+  now creates the SQL Server and MySQL tables with binary collations, and has the statements for an existing table.
 - **A foreign key of 0 that names no row reads as no link in the editor.** A database without constraints often stores 0
   for "none": WordPress does for every post with no parent, and the grid marked each one "no match" in red. In a
   numeric column it now shows a muted 0 on screen, and text (a form field, an export, a chart) and screen readers
@@ -128,6 +133,21 @@ their fixes are in the full changelog.
   encryption, raw SQL, row ceilings, mutation forms, storage and `x-*` keys), a stricter value included, stops
   the endpoint's load. The message names the profile and the key. Remove the change, or set
   `allowWidening: true` on a profile callers cannot pick for themselves.
+
+### Fixed
+
+- **A purge matches the history entries of a purged row by its exact key.** Among the change-history entries the history
+  table finds under the key of a row that a `retain` or `ttl` purge removed, or that a cascade removed with it, the
+  purge deletes those whose `entity_id` is the same key to the tracked table too. On a tenant-filtered table an entry
+  must also hold the row's tenant. An entry of the same key with `NULL` or another tenant stays, and the server logs a
+  warning with the counts and the first entry ids: fill in the tenant of older entries before you purge, and delete the
+  entries the log names if they belong to an erased row.
+- **A purge finds the history entries in a MySQL history table whose `entity_id` is a `JSON` column.** It compared the
+  key as text, which MySQL never takes for a JSON object, so the entries of a purged row stayed beside its erase marker.
+- **A purge finds the history entries of a fixed-length key.** With a primary key of type `CHAR(10)`, SQL Server and
+  PostgreSQL give a shorter key back padded with spaces, while an insert or update records it as the caller wrote it.
+  The purge deletes the entries under the padded and the unpadded key, also where such a column is one part of a
+  composite key.
 
 ## 0.4.63 — 2026-12-31 (one SQL statement per table, edit-db on React 19)
 

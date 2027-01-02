@@ -78,6 +78,11 @@ apply each breaking or behaviour-change step on the way.
   of the column: text stays as it is, a number column gets a number, a UUID column a UUID. A value that does not fit,
   such as `anonymous` in a number column, still writes no row and leaves the transition committed, and the logged
   error now names the table and the column.
+- **An operation id record answers only the exact key it was written under:** tenant, caller, operation id and field
+  name, character for character. A write whose key differs from a recorded one only in a way the store's collation
+  ignores is refused with `OPERATION_ID_REUSED` and writes nothing. The server logs a warning then, and at startup
+  when the collation's name shows that it ignores case or accents. Hosts need no change. The operation id guide
+  now creates the SQL Server and MySQL tables with binary collations, and has the statements for an existing table.
 - **The editor and the desktop app can save a row on a table with a `concurrency-token`.** Every update of such a row was
   refused with `INVALID_VALUE`, because the editor left the token out. It now sends the token each row was read with,
   from the record dialog, cell edits, the content panel, forms and bulk edit, and the token is no longer a field the
@@ -448,6 +453,18 @@ apply each breaking or behaviour-change step on the way.
 
 ### Fixed
 
+- **A purge matches the history entries of a purged row by its exact key.** Among the change-history entries the history
+  table finds under the key of a row that a `retain` or `ttl` purge removed, or that a cascade removed with it, the
+  purge deletes those whose `entity_id` is the same key to the tracked table too. On a tenant-filtered table an entry
+  must also hold the row's tenant. An entry of the same key with `NULL` or another tenant stays, and the server logs a
+  warning with the counts and the first entry ids: fill in the tenant of older entries before you purge, and delete the
+  entries the log names if they belong to an erased row.
+- **A purge finds the history entries in a MySQL history table whose `entity_id` is a `JSON` column.** It compared the
+  key as text, which MySQL never takes for a JSON object, so the entries of a purged row stayed beside its erase marker.
+- **A purge finds the history entries of a fixed-length key.** With a primary key of type `CHAR(10)`, SQL Server and
+  PostgreSQL give a shorter key back padded with spaces, while an insert or update records it as the caller wrote it.
+  The purge deletes the entries under the padded and the unpadded key, also where such a column is one part of a
+  composite key.
 - **WordPress and Drupal tables have their names.** Detection gives `wp_posts` the title "Posts"; it set the name
   under `label`, which names a column on a table, so in versions up to NuGet `0.4.1326` it had no effect. The address
   of an uploaded WordPress picture opens the picture. A client that read the table's `label` pair from `_dbSchema`

@@ -11,6 +11,8 @@ namespace BifrostQL.Sqlite;
 /// </summary>
 public sealed class SqliteDialect : StandardConcatDialectBase
 {
+    internal override bool PadsFixedLengthText => false;
+
     /// <inheritdoc />
     /// <remarks>SQLite: columns declared <c>date</c>, <c>datetime</c> or <c>timestamp</c>, which hold
     /// ISO-8601 text (the form Microsoft.Data.Sqlite writes).</remarks>

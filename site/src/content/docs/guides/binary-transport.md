@@ -179,10 +179,10 @@ Create `operation_ids` in `shop`:
 
 ```sql
 CREATE TABLE operation_ids (
-  tenant NVARCHAR(200) NOT NULL,
-  caller NVARCHAR(200) NOT NULL,
-  operation_id NVARCHAR(200) NOT NULL,
-  field_name NVARCHAR(128) NOT NULL,
+  tenant NVARCHAR(200) COLLATE Latin1_General_100_BIN2 NOT NULL,
+  caller NVARCHAR(200) COLLATE Latin1_General_100_BIN2 NOT NULL,
+  operation_id NVARCHAR(200) COLLATE Latin1_General_100_BIN2 NOT NULL,
+  field_name NVARCHAR(128) COLLATE Latin1_General_100_BIN2 NOT NULL,
   table_name NVARCHAR(200) NOT NULL,
   action NVARCHAR(50) NOT NULL,
   target_key NVARCHAR(400) NOT NULL,

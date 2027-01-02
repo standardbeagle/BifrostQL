@@ -563,6 +563,12 @@ public interface ISqlDialect
     string UpdateLockTableHint => "";
 
     /// <summary>
+    /// Whether trailing spaces in a fixed-length character column (<c>CHAR</c>) are padding and not part of the value.
+    /// SQLite has no such type and keeps the text as it was written.
+    /// </summary>
+    internal bool PadsFixedLengthText => true;
+
+    /// <summary>
     /// Table hint for a locked read of a whole child SET (tree sync's child-collection
     /// read: every row whose foreign key is one of the synced parents), which must also
     /// keep a NEW child out of that set until the transaction ends. Defaults to

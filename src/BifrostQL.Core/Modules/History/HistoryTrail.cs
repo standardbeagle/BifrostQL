@@ -21,7 +21,9 @@ namespace BifrostQL.Core.Modules.History;
 /// <para>An entry under the row's key that names no tenant, or another one, is left as it is and reported in the log:
 /// nothing says that it is this row's, and a key can be used again.</para>
 /// <para>An entry under a spelling of the key that the history table does not match is not found. A write records the
-/// key as its caller spelled it, so a case-insensitive key can have one under a case-sensitive <c>entity_id</c>.</para>
+/// key as its caller spelled it, so a case-insensitive key can have one under a case-sensitive <c>entity_id</c>.
+/// The one exception is a fixed-length part of the key, such as <c>CHAR(10)</c>: the database gives it back padded with
+/// spaces, so the entries are looked up under the padded and the unpadded text.</para>
 /// </summary>
 internal sealed class HistoryTrail
 {
@@ -73,7 +75,7 @@ internal sealed class HistoryTrail
         {
             await MutationCommandExecutor.ExecuteNonQuery(
                 _connection, _transaction, HistoryErasure.BuildTrailPurgeSql(_dialect, _historyTable, HistoryTableRef, _entity, _entityIds),
-                KeyParameters(), _cancellationToken);
+                KeyParameters(_entityIds), _cancellationToken);
             return;
         }
 
@@ -138,11 +140,39 @@ internal sealed class HistoryTrail
         return (own, kept);
     }
 
-    private Dictionary<string, object?> KeyParameters()
+    /// <summary>
+    /// The texts to look the keys up under: the rows' serialized keys, and for a key with fixed-length parts each part
+    /// as it is, unpadded and padded to the column's length.
+    /// </summary>
+    private IReadOnlyList<string> Spellings()
+    {
+        var padded = _table.KeyColumns.Where(column => DeclaredTypeFacts.PadsText(_dialect, column)).ToList();
+        if (padded.Count == 0)
+            return _entityIds;
+        var spellings = new List<string>(_entityIds);
+        foreach (var id in _entityIds)
+        {
+            if (RowKey.ValuesOf(_model, _table, id) is not { } key)
+                continue;
+            IEnumerable<Dictionary<string, object?>> keys = new[] { key };
+            foreach (var column in padded)
+                if (key[column.ColumnName] is string part)
+                {
+                    var unpadded = part.TrimEnd(' ');
+                    var parts = new[] { part, unpadded, unpadded.PadRight(column.CharacterMaxLength ?? 0) }.Distinct(StringComparer.Ordinal).ToList();
+                    keys = keys.SelectMany(spelled => parts.Select(
+                        text => new Dictionary<string, object?>(spelled) { [column.ColumnName] = text })).ToList();
+                }
+            spellings.AddRange(keys.Select(HistoryTableWriter.EntityIdOf));
+        }
+        return spellings.Distinct(StringComparer.Ordinal).ToList();
+    }
+
+    private Dictionary<string, object?> KeyParameters(IReadOnlyList<string> entityIds)
     {
         var named = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase) { [Column.Entity] = _entity };
-        for (var i = 0; i < _entityIds.Count; i++)
-            named[HistoryErasure.EntityIdParameter(i)] = _entityIds[i];
+        for (var i = 0; i < entityIds.Count; i++)
+            named[HistoryErasure.EntityIdParameter(i)] = entityIds[i];
         return named;
     }
 
@@ -153,13 +183,22 @@ internal sealed class HistoryTrail
     private async Task<List<Found>> LoadAsync(
         IReadOnlyList<string> images, Func<IReadOnlyList<string?>, bool> matters, string hint, string clause)
     {
+        var entries = new List<Found>();
+        foreach (var entityIds in Spellings().Chunk(EntriesPerStatement))
+            entries.AddRange(await LoadAsync(images, matters, hint, clause, entityIds));
+        return entries.DistinctBy(entry => entry.Id).ToList();
+    }
+
+    private async Task<List<Found>> LoadAsync(
+        IReadOnlyList<string> images, Func<IReadOnlyList<string?>, bool> matters, string hint, string clause, IReadOnlyList<string> entityIds)
+    {
         await using var command = _connection.CreateCommand();
         command.Transaction = _transaction;
         command.CommandText =
             $"SELECT {_dialect.EscapeIdentifier(Column.Id)}, {_dialect.EscapeIdentifier(Column.EntityId)}, {ScopeOf()}" +
             $"{string.Concat(images.Select(image => $", {_dialect.EscapeIdentifier(image)}"))} " +
-            $"FROM {HistoryTableRef}{hint} WHERE {HistoryErasure.TrailTest(_dialect, _historyTable, _entity, _entityIds)}{clause};";
-        DbParameterBinder.AddParameters(command, KeyParameters());
+            $"FROM {HistoryTableRef}{hint} WHERE {HistoryErasure.TrailTest(_dialect, _historyTable, _entity, entityIds)}{clause};";
+        DbParameterBinder.AddParameters(command, KeyParameters(entityIds));
 
         var entries = new List<Found>();
         await using var reader = await command.ExecuteReaderAsync(_cancellationToken);
@@ -231,6 +270,8 @@ internal sealed class HistoryTrail
             {
                 var (left, right) = (row[column.ColumnName], stored[column.ColumnName]);
                 if (Equals(left, right))
+                    continue;
+                if (left is string l && right is string r && DeclaredTypeFacts.PadsText(_trail._dialect, column) && l.TrimEnd(' ') == r.TrimEnd(' '))
                     continue;
                 if (left is not string a || right is not string b || ValidationRules.IsBinaryType(column.DataType) || !await AreOneAsync(column, a, b))
                     return false;

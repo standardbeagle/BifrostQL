@@ -48,6 +48,11 @@ their fixes are in the full changelog.
   as for a purge: rows already deleted from the table, other tables, outbox rows and delivered events, pending
   changes, stored operation results, uploaded files, backups, logs, replicas and encryption keys.
   `bifrost undo-scrub` follows `clear` entries too.
+- **An operation id record answers only the exact key it was written under:** tenant, caller, operation id and field
+  name, character for character. A write whose key differs from a recorded one only in a way the store's collation
+  ignores is refused with `OPERATION_ID_REUSED` and writes nothing. The server logs a warning then, and at startup
+  when the collation's name shows that it ignores case or accents. Hosts need no change. The [operation id guide](/BifrostQL/guides/mutations/#operation-ids)
+  now creates the SQL Server and MySQL tables with binary collations, and has the statements for an existing table.
 - **A foreign key of 0 that names no row reads as no link in the editor.** A database without constraints often stores 0
   for "none": WordPress does for every post with no parent, and the grid marked each one "no match" in red. In a
   numeric column it now shows a muted 0 on screen, and text (a form field, an export, a chart) and screen readers
@@ -163,6 +168,10 @@ Tag `v0.4.63` · NuGet `0.4.1326`.
 
 ### Changed
 
+- **A purge finds the history entries of a fixed-length key.** With a primary key of type `CHAR(10)`, SQL Server and
+  PostgreSQL give a shorter key back padded with spaces, while an insert or update records it as the caller wrote it, so
+  those entries stayed beside the erase marker. The purge now finds them under the padded and the unpadded key, also
+  where such a column is one part of a composite key.
 - **A GraphQL query counts a table's rows only when you ask for `total`.** Every query on a table used to send a
   `COUNT(*)` along with its rows. Now four connected tables are four SQL statements in one round trip, however many
   rows come back; selecting `total` adds the count. The answers are the same.

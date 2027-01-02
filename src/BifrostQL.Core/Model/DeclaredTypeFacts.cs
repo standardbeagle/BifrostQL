@@ -1,3 +1,4 @@
+using BifrostQL.Core.QueryModel;
 using BifrostQL.Core.Utils;
 
 namespace BifrostQL.Core.Model;
@@ -46,6 +47,13 @@ public static class DeclaredTypeFacts
     /// </summary>
     public static bool IsCharacterType(string? dataType)
         => CharacterTypeNames.Contains(BaseTypeName(dataType));
+
+    /// <summary>
+    /// Whether trailing spaces in <paramref name="column"/> are padding: a fixed-length character column, except on
+    /// SQLite, which takes the type name and stores the text as it comes.
+    /// </summary>
+    internal static bool PadsText(ISqlDialect dialect, ColumnDto column)
+        => dialect.PadsFixedLengthText && BaseTypeName(column.DataType) is "char" or "nchar" or "character" or "bpchar";
 
     /// <summary>
     /// The type name without its length/precision arguments, lower-cased with inner

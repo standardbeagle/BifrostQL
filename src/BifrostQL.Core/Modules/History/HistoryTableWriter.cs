@@ -33,6 +33,8 @@ namespace BifrostQL.Core.Modules.History
                 context.Connection!, context.Transaction, sql, historyRow, cancellationToken: context.CancellationToken);
         }
 
+        internal static string EntityIdOf(IReadOnlyDictionary<string, object?> key) => JsonSerializer.Serialize(key);
+
         /// <summary>Stores the records of one table's insert run, in order, as <see cref="WriteAsync"/> stores each.</summary>
         internal static ValueTask WriteRunAsync(IReadOnlyList<HistoryRecord> records, MutationSetContext context, int parameterLimit)
             => MutationCommandExecutor.InsertOwnRows(

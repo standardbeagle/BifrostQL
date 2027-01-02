@@ -200,8 +200,6 @@ namespace BifrostQL.Core.Modules.History
             }
         }
 
-        private static string EntityIdOf(IReadOnlyDictionary<string, object?> key) => JsonSerializer.Serialize(key);
-
         // An erasure's record holds no values, so its row is a tombstone once it says so.
         private static Dictionary<string, object?> TombstoneOf(HistoryRecord record)
         {

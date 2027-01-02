@@ -234,6 +234,14 @@ namespace BifrostQL.Integration.Test.Feeds
                 title        TEXT    NOT NULL,
                 body         TEXT    NOT NULL
             );",
+            // A publication time is NULL until the row is published.
+            @"CREATE TABLE notices (
+                id           INTEGER PRIMARY KEY,
+                published_at datetime NULL,
+                title        TEXT    NOT NULL
+            );",
+            "INSERT INTO notices (id, published_at, title) VALUES " +
+                "(1, '2026-05-05 00:00:00', 'Published'), (2, NULL, 'Draft'), (3, '2026-05-06 00:00:00', 'Newer');",
             // Timestamps use the space-separated "yyyy-MM-dd HH:mm:ss" form Microsoft.Data.Sqlite itself
             // writes a DateTime parameter as (verified: a bound DateTime renders as "2026-05-03 06:07:08").
             // Storing the seed in that exact form makes the planner's bound `since` parameter lexically
@@ -260,6 +268,7 @@ namespace BifrostQL.Integration.Test.Feeds
             "main.posts { feed-link: https://feeds.example.test/posts/{slug} }",
             "main.posts { tenant-filter: tenant_id }",
             "main.posts { soft-delete: deleted_at }",
+            "main.notices { feed-timestamp: published_at; feed-title: title; feed-body: title }",
             "main.bulletins { feed-timestamp: published_at }",
             "main.bulletins { feed-title: title }",
             "main.bulletins { feed-body: body }",

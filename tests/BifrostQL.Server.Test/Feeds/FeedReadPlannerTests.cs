@@ -84,15 +84,20 @@ namespace BifrostQL.Server.Test.Feeds
             query.Limit.Should().Be(Options.MaxItems);
         }
 
-        // ---- since predicate (the ONLY adapter-built filter) ------------------------------------
+        // ---- timestamp predicate (the ONLY adapter-built filter) --------------------------------
 
         [Fact]
-        public void BuildQuery_builds_no_filter_when_no_since_boundary()
+        public void BuildQuery_leaves_out_rows_without_a_timestamp_when_no_since_boundary()
         {
             var table = FeedTableFixture.Posts();
             var query = FeedReadPlanner.BuildQuery(table, FeedConfig.FromTable(table), new FeedRequest(null, null), Options);
 
-            query.Filter.Should().BeNull("without a since boundary the adapter contributes no predicate; the pipeline scopes rows");
+            // In the query, so that rows without a date do not use up the limit.
+            query.Filter!.ColumnName.Should().Be("published_at");
+            query.Filter.And.Should().BeEmpty();
+            query.Filter.Or.Should().BeEmpty();
+            query.Filter.Next!.RelationName.Should().Be(FilterOperators.Neq);
+            query.Filter.Next.Value.Should().BeNull();
         }
 
         [Fact]
@@ -129,7 +134,9 @@ namespace BifrostQL.Server.Test.Feeds
             reads.Captured.Should().NotBeNull();
             reads.Captured!.UserContext.Should().BeSameAs(userContext);
             reads.Captured.Endpoint.Should().Be("/graphql");
-            reads.Captured.Query.Filter.Should().BeNull("the seam must carry no adapter predicate beyond the declared since bound");
+            reads.Captured.Query.Filter!.ColumnName.Should().Be("published_at", "the only adapter predicate is the one on the timestamp");
+            reads.Captured.Query.Filter.And.Should().BeEmpty();
+            reads.Captured.Query.Filter.Or.Should().BeEmpty();
             reads.Captured.Query.Limit.Should().Be(3);
         }
 

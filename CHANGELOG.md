@@ -76,6 +76,12 @@ apply each breaking or behaviour-change step on the way.
   for "none": WordPress does for every post with no parent, and the grid marked each one "no match" in red. In a
   numeric column it now shows a muted 0 on screen, and text (a form field, an export, a chart) and screen readers
   say `(none)`. The text `0` in a text column, and other keys with no row, keep the mark.
+- **Undo puts a row back that its change set wrote more than once.** A server operation that edited one row twice,
+  or a batch that inserted a row and then edited it, ends `undone` with the row as it was before the change set. Each step
+  of an undo now records that it ran: it sets its delta's `inverse_op` to `applied`. A later `undo` of an interrupted one
+  goes by that record, also on rows with `updated-on` or `updated-by` columns. A write by someone else, after the change
+  set or between two steps, is still a `CONFLICT` and stays, and so does a row inserted under the key of a deleted one.
+  The server's database login needs `UPDATE` on `change_set_deltas`.
 - **A MySQL or MariaDB zero date (`0000-00-00`) reads as `null`, and its row can be read.** WordPress stores that value
   in `post_date_gmt` for every draft, and up to NuGet 0.4.1326 one draft made every read of those columns fail. In
   versions after NuGet 0.4.1326 a date with a zero month or day reads as `null` too, and no connection string option is
@@ -83,10 +89,26 @@ apply each breaking or behaviour-change step on the way.
   nullable field in the GraphQL schema and in the schemas of the other protocols, so generate typed clients again. Other
   date columns keep their type; a zero date in a `NOT NULL` one of those costs that row, with an error naming the field,
   and not the page. In a column with the zero default, filters, groups, pivots and `ttl` treat the zero date as no date:
-  `_eq: null` finds it and `_lt` does not. An update that leaves the column out keeps the stored value, and writing `null`
+  `_eq: null` finds it and `_lt` does not. Filters still compare a date with only a zero month or day, such as
+  `2026-00-00`, as the value that is stored, so `_eq: null` does not find it: MySQL could not use an index to look for
+  those dates. An update that leaves the column out keeps the stored value, and writing `null`
   to the `NOT NULL` column is refused. Where an `undo` would have to store a value the column refuses, such as a zero
   date in MySQL's strict mode with the binary log off, it lists the row as a conflict with `INVALID_VALUE` and goes on with the other rows.
   Remove `ConvertZeroDateTime=True` from the connection string if you set it, because it reads these dates as `0001-01-01`.
+- **A feed leaves out a row without a date.** One row whose `feed-timestamp` was `NULL` made the whole feed answer `404`,
+  on every database. The query now skips such rows, so they do not count toward the item limit.
+- **A row whose `concurrency-token` is `null` can be updated.** Every update of such a row was refused with `INVALID_VALUE`,
+  because `null` counted as a missing token. Send the `null` you read: the update runs only while the row still holds no
+  token, and it sets one, so a second update that sends `null` gets `CONFLICT`. This covers nullable date-time and number
+  tokens, and MySQL zero dates in a column with the zero default. Leaving the token out is still refused.
+- **`_nin: []` on a MySQL column with the zero default returns the rows without a date too.** An empty list excludes
+  nothing, and a row with a real `NULL` was already returned.
+- **A row with a MySQL zero date in a link column is linked to no row.** When a foreign key was a date column with the
+  zero default and the parent table held a zero date too, the two rows were linked, and a filter or an `_agg` over the
+  link counted them. The link now reads as `null` or an empty list, as it does for a real `NULL`.
+- **`AllowZeroDateTime=True` in a MySQL connection string no longer changes what a date reads as.** With that option the
+  driver returned each date as an object of its own type. BifrostQL now turns the option off for its connections: a zero
+  date reads as `null`, and every other date as its value.
 - **A column heading's info card no longer covers the first rows of the table.** It opened below the heading, so a
   pointer that crossed the heading on its way to the first row landed on the card, and the click was lost. It opens above.
 - **A record saves when a field nobody touched is blank in a required column.** The editor's record form and the form

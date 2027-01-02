@@ -442,6 +442,12 @@ apply each breaking or behaviour-change step on the way.
 
 ### Fixed
 
+- **A purge matches the history entries of a purged row by its exact key.** A `retain` or `ttl` purge, and the erasure of
+  rows removed with it by a cascade, deletes the change-history entries whose `entity_id` is the row's key as the
+  tracked table compares keys. On a tenant-filtered table an entry must also hold the row's tenant. An entry of the
+  same key with `NULL` or another tenant stays, and the server logs a warning with the counts and the first entry ids:
+  fill in the tenant of older entries before you purge, and delete the entries the log names if they belong to an
+  erased row.
 - **WordPress and Drupal tables have their names.** Detection gives `wp_posts` the title "Posts"; it set the name
   under `label`, which names a column on a table, so in versions up to NuGet `0.4.1326` it had no effect. The address
   of an uploaded WordPress picture opens the picture. A client that read the table's `label` pair from `_dbSchema`

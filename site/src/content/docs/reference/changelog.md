@@ -123,6 +123,15 @@ their fixes are in the full changelog.
   the endpoint's load. The message names the profile and the key. Remove the change, or set
   `allowWidening: true` on a profile callers cannot pick for themselves.
 
+### Fixed
+
+- **A purge matches the history entries of a purged row by its exact key.** A `retain` or `ttl` purge, and the erasure of
+  rows removed with it by a cascade, deletes the change-history entries whose `entity_id` is the row's key as the
+  tracked table compares keys. On a tenant-filtered table an entry must also hold the row's tenant. An entry of the
+  same key with `NULL` or another tenant stays, and the server logs a warning with the counts and the first entry ids:
+  fill in the tenant of older entries before you purge, and delete the entries the log names if they belong to an
+  erased row.
+
 ## 0.4.63 — 2026-12-31 (one SQL statement per table, edit-db on React 19)
 
 Tag `v0.4.63` · NuGet `0.4.1326`.

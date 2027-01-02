@@ -32,10 +32,13 @@ their fixes are in the full changelog.
   transaction the old values leave every `before` and `after` of the row's history and its stored undo records, and the
   history gets one entry with `op` `clear` that names the columns and holds no value. An undo of a change from before the
   clear passes that row over with `ERASED`. The retention service does it in its normal pass, with the same dry run,
-  and its log line ends with the number of rows cleared. A value entered later is cleared again by the next pass. An
+  and its log line ends with the number of rows cleared. A value entered later is cleared again by the next pass. So is
+  a row that someone emptied by hand, before its time or after a clear, as long as its history or its undo records still
+  hold a value. A pass looks up at most 10,000 such empty rows per table and tenant, and the next one goes on behind them. An
   encrypted column is cleared with its blind index. Model load refuses a column that cannot be cleared or that another
   rule reads, and the combination with `approval: enabled`. A `history-writer` plugin takes part by implementing
-  `IHistoryWriter.ClearAsync`; without it, the clear of a row is refused and rolled back. Out of reach, as for a purge:
+  `IHistoryWriter.ClearAsync`; without it, the clear of a row is refused and rolled back. A plugin cannot be asked what
+  it still holds, so the history of a row emptied by hand stays with it. Out of reach, as for a purge:
   rows already deleted from the table, other tables, outbox rows and delivered events, pending changes, stored operation
   results, uploaded files, backups, logs, replicas and encryption keys. `bifrost undo-scrub` follows `clear` entries too.
 - **A MySQL or MariaDB zero date (`0000-00-00`) reads as `null`, and its row can be read.** WordPress stores that value

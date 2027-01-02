@@ -1225,8 +1225,8 @@ namespace BifrostQL.Core.Model
             /// A nullable column becomes null and a NOT NULL text column becomes empty text. The old values
             /// also leave the row's change history and its undo records. Needs <see cref="ClearAfter"/>, and the
             /// table must have a primary key. Model load fails for a column that does not exist, a primary or
-            /// foreign key, a computed or identity column, a NOT NULL column that is not text or has to be unique,
-            /// and a column another rule of the table reads, such as its tenant, soft-delete or state column. In versions after
+            /// foreign key, a computed or identity column, a NOT NULL column that is not text, has to be unique or is a SQL Server
+            /// <c>text</c> or <c>ntext</c>, and a column another rule of the table reads, such as its tenant, soft-delete or state column. In versions after
             /// NuGet <c>0.4.1326</c>.
             /// </summary>
             public const string ClearColumns = "clear-columns";
@@ -1234,8 +1234,11 @@ namespace BifrostQL.Core.Model
             /// <summary>
             /// Table-level time after which the <see cref="ClearColumns"/> of a row are cleared: a duration and
             /// the timestamp column it counts from, <c>30d after closed_at</c>, written as for <see cref="Ttl"/>.
-            /// It applies to live and to soft-deleted rows. A row whose timestamp is null is left alone, and a
-            /// value entered after the clear is cleared again by the next pass. Cannot be combined with
+            /// It applies to live and to soft-deleted rows. A row is cleared while one of the columns holds a
+            /// value, and also when they are empty but its change history or undo records still hold one, as
+            /// after someone emptied them by hand; the history of a custom <c>history-writer</c> is not
+            /// looked at for that. A value entered after the clear is cleared again by the next pass, and a row
+            /// whose timestamp is null is left alone. Cannot be combined with
             /// <c>approval: enabled</c>. In versions after NuGet <c>0.4.1326</c>.
             /// </summary>
             public const string ClearAfter = "clear-after";

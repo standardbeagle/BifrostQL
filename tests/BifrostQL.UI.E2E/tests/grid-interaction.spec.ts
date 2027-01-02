@@ -54,6 +54,23 @@ test.describe('Grid interaction (E-commerce)', () => {
     await expect(card).toHaveCount(1);
   });
 
+  // The card opened below the header, over the first rows, and stays open while
+  // the pointer is on it: a pointer that crossed a header on its way down to
+  // the first row landed on the card, and a click there did nothing.
+  test('an open header card leaves the first row free for the pointer', async ({ page }) => {
+    await openTable(page, 'products');
+    const label = header(page, /^price$/i);
+    await label.hover();
+    const card = page.locator('[data-slot="hover-card-content"][data-state="open"]');
+    await expect(card).toHaveCount(1);
+    const from = (await label.boundingBox())!;
+    const cell = (await dataRows(page).first().locator('td[data-col-id="price"]').boundingBox())!;
+    const [x, y] = [from.x + from.width / 2, cell.y + cell.height / 2];
+    await page.mouse.move(x, y, { steps: 5 });
+    expect(await page.evaluate(([px, py]) => document.elementFromPoint(px, py)?.closest('td')?.dataset.colId, [x, y])).toBe('price');
+    await expect(card).toHaveCount(0);
+  });
+
   // UI-007: deleting an order cascades its order items away; the confirm said
   // only "Delete 1 row?".
   test('the delete confirm counts the rows that link to the row', async ({ page }) => {

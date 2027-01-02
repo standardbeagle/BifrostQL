@@ -72,6 +72,8 @@ apply each breaking or behaviour-change step on the way.
 
 ## Unreleased
 
+- **A column heading's info card no longer covers the first rows of the table.** It opened below the heading, so a
+  pointer that crossed the heading on its way to the first row landed on the card, and the click was lost. It opens above.
 - **An enum field reads a value stored in another spelling.** Where the column's collation ignores case (or the
   engine ignores trailing spaces), the foreign key accepts `OPEN` for the lookup value `open`, and the field read
   nothing; it now reads `OPEN`'s member. An enum member in a relationship filter or in a filtered update's `where`

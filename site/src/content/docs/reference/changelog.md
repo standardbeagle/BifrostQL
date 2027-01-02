@@ -78,9 +78,6 @@ their fixes are in the full changelog.
   already deleted from the table, other tables, outbox rows and delivered events, pending changes, stored operation
   results, uploaded files, backups, logs, replicas and encryption keys. `bifrost undo-scrub` follows `clear` entries
   too.
-
-### Fixed
-
 - **An update of a row with a binary primary key is recorded in the change history.** On a table with `history: enabled`,
   an update that gave the key as base64 text was refused and rolled back.
 

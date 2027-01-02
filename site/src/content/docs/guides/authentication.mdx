@@ -1,0 +1,1092 @@
+---
+title: "Authentication: Local Login, MFA, OIDC, and JWT"
+description: "Set up BifrostQL authentication with local DB login, TOTP MFA, Microsoft 365 or Google OIDC, JWT bearer tokens, API tokens, and per-request grants."
+---
+
+import DemoVideo from '../../../components/DemoVideo.astro';
+
+BifrostQL handles local database login with TOTP MFA, sessions, lockout, rate limits, audit logs, Microsoft 365 and Google OIDC, JWT bearer tokens, personal API tokens, and database-backed user context in one shared identity model. Your app still writes its own sign-in page, MFA QR codes, user creation, and password resets. For read and write permissions, see [Row and Column Authorization Policies](/BifrostQL/guides/authorization/); for wire protocols, gRPC, WebSocket, or MCP, jump to [Endpoints beside GraphQL over HTTP](#non-http-transports).
+
+<DemoVideo
+  scene="sign-in-mfa"
+  title="Local sign-in, TOTP MFA, and server-side sessions on the shop database"
+  description="Signing in as Ada Park with a password, enrolling an authenticator app and recovery codes, querying her tenant's orders, and confirming a revoked cookie stops working."
+/>
+
+## Choose an authentication path
+
+Every sign-in method builds the same `AppIdentity` (a shared identity object holding the user ID, email, tenant, roles, and permissions) and copies it into `UserContext` (the per-request dictionary that tenant filters, audit columns, and authorization policies read). Pick the path that matches how your callers sign in:
+
+| You have | Use |
+|---|---|
+| Self-hosted users in your own database table, with optional TOTP MFA | [Local-user login](#local-user-login) |
+| Browser users signing in with Microsoft 365 or Google | [OIDC providers (Microsoft 365 and Google)](#oidc-providers-microsoft-365-and-google) |
+| API clients or backend services sending `Authorization: Bearer` tokens | [JWT bearer tokens](#jwt-bearer-tokens) |
+| Signed-in users who need revocable personal tokens for scripts or tools | [API tokens from a table](#api-tokens-from-a-table) |
+| Accounts, memberships, grants, or visible IDs stored in PostgreSQL or SQL Server | [Loading the user context from a SQL function](#loading-the-user-context-from-a-sql-function-user-context-function) |
+| Permissions in a database that must take effect on the next request | [Loading grants per request (`IGrantResolver`)](#loading-grants-per-request-igrantresolver) |
+
+## Local-user login
+
+For self-hosted deployments, BifrostQL checks passwords against a user table in the database it already serves. The password is checked on the server, and the browser receives only an HTTP-only session cookie.
+
+BifrostQL ships the login, logout, session, password-change, MFA, and admin endpoints, along with server-side sessions, lockout, rate limits, and an audit table. Your host provides the user table with at least one seeded password hash, a 32-byte encryption root key, a durable key folder, HTTPS in production, and your own sign-in page and QR code rendering. There is no self-service sign-up endpoint and no forgotten-password email flow; your host creates user rows, and an administrator resets a lost password by writing a new hash into the user table.
+
+### 1. Register local auth
+
+This walkthrough builds on the SQL Server `shop` database from the [Quickstart](/BifrostQL/getting-started/) (`customers`, `products`, `orders`, and `order_items`). You need the `BifrostQL.Server` and `BifrostQL.SqlServer` packages.
+
+First, add `tenant_id` and `updated_by` to `orders`, assign orders 1, 3, and 4 to `'north'` and orders 2 and 5 to `'south'`, and create `app_users`. Keep the `GO` batch separator between `ALTER TABLE` and `UPDATE` because SQL Server compiles an entire batch before running it and rejects a new column referenced in the same batch:
+
+```sql
+ALTER TABLE orders ADD tenant_id VARCHAR(128) NOT NULL DEFAULT 'south';
+ALTER TABLE orders ADD updated_by NVARCHAR(100) NULL;
+GO
+UPDATE orders SET tenant_id = 'north' WHERE id IN (1, 3, 4);
+
+CREATE TABLE app_users (
+    id            INT PRIMARY KEY,
+    email         VARCHAR(256) NOT NULL UNIQUE,
+    display_name  VARCHAR(256),
+    password_hash VARCHAR(512) NOT NULL,
+    tenant_id     VARCHAR(128),
+    roles         VARCHAR(1024)
+);
+```
+
+Generate Ada Park's initial password hash using ASP.NET Core's `PasswordHasher<string>` (from `Microsoft.AspNetCore.Identity`), passing her login email as the user argument. Run these lines in a small console project (add `Microsoft.Extensions.Identity.Core`) or `dotnet script` and copy the printed hash:
+
+```csharp
+using Microsoft.AspNetCore.Identity;
+
+var hash = new PasswordHasher<string>()
+    .HashPassword("ada@example.com", "ChangeMe!2026");
+Console.WriteLine(hash);
+```
+
+Insert Ada Park into `app_users` with the printed hash:
+
+```sql
+INSERT INTO app_users (id, email, display_name, password_hash, tenant_id, roles)
+VALUES (2, 'ada@example.com', 'Ada Park', '<hash printed by the snippet>', 'north', 'clerk,packer; night');
+```
+
+BifrostQL splits `roles` on both `,` and `;`, so that value produces three roles. On .NET 8 and later, `PasswordHasher<string>` hashes passwords with 100,000 iterations; on first login, `LocalUserStore` verifies that hash and rehashes it in place using PBKDF2-HMAC-SHA512 at `PasswordHashIterations` (`210000`).
+
+Next, configure `appsettings.json`. A local-auth-only host sets `BifrostQL:DisableAuth` to `true`, because `BindStandardConfig` requires a `JwtSettings` section when auth is on. Supply a base64-encoded 32-byte random key in `Bifrost:RootKey` so BifrostQL can seal MFA secrets (for example, from `Convert.ToBase64String(RandomNumberGenerator.GetBytes(32))`). Keep `app_users` hidden in metadata:
+
+```json
+{
+  "ConnectionStrings": {
+    "bifrost": "Server=localhost;Database=shop;User Id=sa;Password=xxx;TrustServerCertificate=True"
+  },
+  "Bifrost": {
+    "RootKey": "<base64-encoded-32-byte-key>"
+  },
+  "BifrostQL": {
+    "DisableAuth": true,
+    "Metadata": [
+      ":root { user-audit-key: user_id }",
+      "dbo.orders { tenant-filter: tenant_id }",
+      "dbo.orders.updated_by { populate: updated-by }",
+      "dbo.app_users { visibility: hidden }"
+    ]
+  }
+}
+```
+
+Sign-in and password changes read `app_users` directly, so hiding it never blocks login. Up to NuGet `0.4.1326`, the table is served unless hidden. In versions after NuGet `0.4.1326`, BifrostQL omits `options.UserTable` from every endpoint and profile until base `Metadata` names it without a wildcard, logging a startup warning if no rule names it (`visibility: hidden` silences it). Manage accounts in a migration, script, or host tool, or open it in versions after NuGet `0.4.1326`:
+
+```json
+"dbo.app_users { visibility: visible; policy-actions: read,update[user-admin] }",
+"dbo.app_users.roles { write-requires: user-admin }"
+```
+
+In those versions, `options.PasswordHashColumn` is never served through the generated API (a rule showing it is overridden), and a computed column over it, `search` on it, or `deferrable` on the table fails model load. `_rawQuery` and custom views still read what the database login can. Only callers in `options.RolesColumn`'s `write-requires` rule and `policy-admin-role` can write roles; profiles can hide the table again, while never opening it. If callers update the table, put `write-requires` on the login, tenant, and disabled columns too.
+
+Keep `Bifrost:RootKey` and the key folder paired across restarts and backups. Changing the root key against an existing key folder stops startup with `AuthenticationTagMismatchException`.
+
+Now wire `Program.cs`. `AddBifrostLocalAuth` registers cookie authentication, the user store, and the startup service that creates local auth's state tables. Because `DisableAuth` is `true`, `UseBifrostQL()` skips its login gate (the middleware that blocks unauthenticated requests), so call `UseAuthentication()` before `UseBifrostLocalAuth()` and gate `/graphql` yourself. `:root { policy-default: deny }` alone closes only tables that no rule opens. A grant in brackets on every action that needs a sign-in (such as `read[member]`) closes those tables to callers without one. The endpoint stays open, so keep the `/graphql` gate. Replace the connection string and key folder path for your OS:
+
+```csharp
+using BifrostQL.Core.Crypto;
+using BifrostQL.Core.Model;
+using BifrostQL.Server;
+using BifrostQL.Server.Auth;
+using BifrostQL.SqlServer;
+
+// Dialect packages don't register themselves; register SQL Server before startup.
+DbConnFactoryResolver.Register(BifrostDbProvider.SqlServer, cs => new SqlServerDbConnFactory(cs));
+
+var builder = WebApplication.CreateBuilder(args);
+
+// Local auth requires TOTP MFA by default, so supply a 32-byte root key and durable key store.
+builder.Services.AddSingleton<IRootKeyProvider>(
+    ConfigRootKeyProvider.FromBase64(builder.Configuration["Bifrost:RootKey"]!));
+builder.Services.AddSingleton<IDataEncryptionKeyStore>(
+    new FileDataEncryptionKeyStore("/var/lib/bifrost/keys"));
+
+builder.Services.AddBifrostLocalAuth(
+    builder.Configuration.GetConnectionString("bifrost")!,
+    options =>
+    {
+        options.MfaKeyRef = "config:mfa";
+        options.MfaIssuer = "Shop";
+    });
+
+builder.Services.AddBifrostQL(o => o.BindStandardConfig(builder.Configuration));
+
+var app = builder.Build();
+app.UseAuthentication();
+app.UseBifrostLocalAuth();   // maps /auth/login, /auth/logout, /auth/session, /auth/password, /auth/mfa/*
+
+// Because DisableAuth is true, gate /graphql explicitly.
+app.UseWhen(
+    ctx => ctx.Request.Path.StartsWithSegments("/graphql"),
+    branch => branch.Use(async (ctx, next) =>
+    {
+        if (ctx.User.Identity?.IsAuthenticated != true)
+        {
+            ctx.Response.StatusCode = StatusCodes.Status401Unauthorized;
+            return;
+        }
+        await next();
+    }));
+
+app.UseBifrostQL();
+await app.RunAsync();
+```
+
+That `UseWhen` branch gates `/graphql` only. With `DisableAuth: true`, any other endpoint you turn on (OData, S3, binary WebSocket, chat, or feeds) isn't gated by that line, so extend the gate to those paths; `:root { policy-default: deny }` closes only tables that no rule opens.
+
+`MfaKeyRef` is a field-encryption key reference (a name such as `"config:mfa"` that tells the key store which encryption key seals TOTP secrets). To offer local login alongside an OIDC provider, keep `DisableAuth: false` with `JwtSettings`; `AddBifrostQL` and `AddBifrostLocalAuth` share one `Cookies` scheme in either call order.
+
+Start the host on port 5000 for local testing (`dotnet run --urls http://localhost:5000`). Plain HTTP works locally, while production deployments need HTTPS so the cookie carries the `secure` attribute.
+
+<details>
+<summary>If startup fails</summary>
+
+- **Missing `MfaKeyRef`**: Startup stops with `LocalAuthOptions requires a second factor (RequireMfa defaults to true) but MfaKeyRef is not set. Set MfaKeyRef to a field-encryption key-ref such as "config:mfa" and register an IRootKeyProvider and a durable IDataEncryptionKeyStore, or set RequireMfa = false to let users who have not enrolled sign in with a password alone.`
+- **Missing `JwtSettings`**: With `DisableAuth: false`, startup stops with `GraphQL auth is enabled and JwtSettings is missing from config`.
+- **Missing `CREATE TABLE` permission**: Startup fails unless the database login can create local auth's state tables, those tables already exist, or you register a custom `ILocalAuthStateStore` before `AddBifrostLocalAuth`.
+- **Out-of-range options**: Invalid settings fail startup. Setting `PasswordHashIterations` below `210000` stops startup with `LocalAuthOptions.PasswordHashIterations must be at least 210000.`
+
+</details>
+
+### 2. Sign in, enroll MFA, and run your first query
+
+Local auth requires TOTP MFA by default, so Ada must enroll an authenticator app before she can query `/graphql`. For a first try without an authenticator app on a test host only, set `options.RequireMfa = false` so login returns `204`. Unauthenticated requests to `/graphql` and wrong credentials at `/auth/login` both return an empty `401`.
+
+Sign Ada in:
+
+```bash
+curl -i -c cookies.txt -X POST http://localhost:5000/auth/login \
+  -H "Content-Type: application/json" \
+  -d '{"login":"ada@example.com","password":"ChangeMe!2026"}'
+```
+
+Because Ada hasn't enrolled yet, the server returns `200` with an enrollment-only cookie (`.AspNetCore.Cookies=...; path=/; samesite=lax; httponly`, plus `secure` over HTTPS):
+
+```json
+{"status":"mfa-enrollment-required","challenge":null,"expiresAt":null}
+```
+
+An enrollment-only cookie authenticates only on `/auth/mfa/enroll`, `/auth/mfa/enroll/confirm`, and `/auth/logout`. On every other route, the caller runs anonymous, so `GET /auth/session` returns `200` `{"status":"mfa-enrollment-required"}` with no identity fields, while `/graphql`, `/auth/mfa/disable`, and `/auth/mfa/recovery-codes` return `401`.
+
+Start enrollment to get a TOTP secret and `otpauth://` URI:
+
+```bash
+curl -i -b cookies.txt -X POST http://localhost:5000/auth/mfa/enroll \
+  -H "Content-Type: application/json" \
+  -d '{}'
+```
+
+The `200` response sends `Cache-Control: no-store`. Your UI renders `otpAuthUri` as a QR code or displays `secret` (52 base32 characters from 32 random bytes):
+
+```json
+{
+  "secret": "<52-character-base32-secret>",
+  "otpAuthUri": "otpauth://totp/Shop:ada%40example.com?secret=<secret>&issuer=Shop&algorithm=SHA1&digits=6&period=30",
+  "expiresAt": "2026-12-31T12:10:00Z",
+  "algorithm": "SHA1",
+  "digits": 6,
+  "period": 30
+}
+```
+
+Add `otpAuthUri` (or type `secret`) into an authenticator app, and send the current six-digit code within 10 minutes:
+
+```bash
+curl -i -b cookies.txt -c cookies.txt -X POST http://localhost:5000/auth/mfa/enroll/confirm \
+  -H "Content-Type: application/json" \
+  -d '{"code":"<6-digit-code>"}'
+```
+
+Confirming returns `200`, replaces `cookies.txt` with a full session cookie, and returns ten single-use recovery codes (`XXXX-XXXX-XXXX-XXXX`) this once. A wrong code or expired enrollment returns `400` (see [MFA endpoints](#mfa-endpoints) for error codes).
+
+Check the active session with `GET /auth/session`:
+
+```bash
+curl -i -b cookies.txt http://localhost:5000/auth/session
+```
+
+```json
+{
+  "id": "2",
+  "email": "ada@example.com",
+  "displayName": "Ada Park",
+  "provider": "local",
+  "tenantId": "north",
+  "orgIds": [],
+  "roles": ["clerk", "packer", "night"],
+  "permissions": [],
+  "grants": ["clerk", "packer", "night"],
+  "claims": {}
+}
+```
+
+Now query `orders` and update order 1:
+
+```bash
+curl -i -b cookies.txt -X POST http://localhost:5000/graphql \
+  -H "Content-Type: application/json" \
+  -d '{"query":"{ orders(sort: [id_asc]) { data { id region status customers { name } } total } }"}'
+
+curl -i -b cookies.txt -X POST http://localhost:5000/graphql \
+  -H "Content-Type: application/json" \
+  -d '{"query":"mutation { orders(update: { id: 1, status: \"packed\" }) }"}'
+```
+
+The tenant filter returns only `north` orders 1, 3, and 4 (`total: 3`), leaving out `south` orders 2 and 5. The mutation returns `{"data":{"orders":1}}`, and SQL records `updated_by = '2'`.
+
+Signing out revokes the session row on the server immediately, so even a copied cookie returns `401` after `/auth/logout` returns `204`:
+
+```bash
+cp cookies.txt old-cookies.txt
+curl -i -b cookies.txt -c cookies.txt -X POST http://localhost:5000/auth/logout
+curl -i -b old-cookies.txt http://localhost:5000/auth/session
+```
+
+On the next sign-in, `POST /auth/login` returns `200` with a challenge ticket and no cookie, so `/graphql` still returns `401`:
+
+```json
+{"status":"mfa-required","challenge":"<ticket>","expiresAt":"2026-12-31T12:15:00Z"}
+```
+
+Wait for the next 30-second code and exchange the ticket (reusing the code from enrollment returns an empty `401`):
+
+```bash
+curl -i -c cookies.txt -X POST http://localhost:5000/auth/mfa/verify \
+  -H "Content-Type: application/json" \
+  -d '{"challenge":"<ticket>","code":"<next-6-digit-code>"}'
+```
+
+A valid code returns `204` and sets a full session cookie. Passing `"recoveryCode":"XXXX-XXXX-XXXX-XXXX"` instead of `"code"` also returns `204` once, then `401` if tried again.
+
+In SQL, `_bifrost_auth_mfa` seals TOTP secrets and hashes recovery codes, `_bifrost_auth_sessions` stores `session_hash` instead of the cookie value, and `_bifrost_auth_audit` records each event. Querying `_bifrost_auth_sessions` over GraphQL returns `Cannot query field '_bifrost_auth_sessions' on type 'database'.`
+
+### Multi-factor authentication
+
+Built-in MFA covers local sign-in only. It uses TOTP (RFC 6238: SHA-1, 30-second period, 6 digits by default) and recovery codes; it doesn't include SMS, email, push notifications, or passkeys. OIDC and bearer callers enforce MFA at their identity provider.
+
+`RequireMfa` defaults to `true` for every local user regardless of role. If you set `options.RequireMfa = false`, unenrolled users sign in with a password alone (`204`), enrolled users are still asked for a second factor, and `RequireMfaForRoles` enforces MFA for listed roles only. A password-only session belonging to a newly covered user is revoked at its next check, and long-lived endpoints end the session as described in [Sessions, lockout and password policy](#sessions-lockout-and-password-policy).
+
+- **Wrong passwords:** BifrostQL checks MFA only after the password verifies, so a wrong password returns the same empty `401` with the same work whether or not the account has MFA. For enrolled users, the failed-attempt counter clears only after the second factor passes.
+- **TOTP replay and storage:** BifrostQL accepts a code only for a time step newer than the last accepted one, allowing plus or minus one step of clock drift. The 32-byte secret is sealed with field encryption per user, and the ten 80-bit recovery codes are stored as salted SHA-256 hashes (ignoring case and dashes, valid once).
+- **Removing `MfaKeyRef`:** Without `MfaKeyRef`, MFA endpoints return `404` and an enrolled user's login fails closed with `403` `{"error":"mfa_unavailable"}`.
+- **Session claims:** Cookies and session rows record `amr` claims (`pwd` and `otp` per RFC 8176, plus BifrostQL's `recovery` value for recovery codes) and `bifrost:mfa-pending` during enrollment.
+- **Recovery-code rotation and admin resets:** `POST /auth/mfa/recovery-codes` replaces all codes, revokes every session, and re-issues a cookie that the client must keep. An admin MFA reset removes the factor and revokes all sessions, prompting enrollment at next login.
+- **MFA rate limits:** Every MFA endpoint (including `/auth/mfa/enroll`, which checks no code) counts toward `MaxMfaAttemptsPerSource` and `MaxMfaAttemptsPerAccount` within `LoginAttemptWindow` before checking any code. Going over either cap returns `429` and writes an audit row with reason `rate-limited`.
+
+See [MFA endpoints](#mfa-endpoints) and [MFA options](#mfa-options) in Reference for all status codes and defaults.
+
+### Sessions, lockout and password policy
+
+Each sign-in stores a SHA-256 hash of its session ID in `_bifrost_auth_sessions`, and every authenticated request checks that row. Long-lived endpoints check it too: `/bifrost-ws` checks before each message (closing with `PolicyViolation` when ended), and `/_chat` checks before each tool call (sending `session-ended`). An idle session may live up to a minute past `SessionIdleTimeout`, and ended rows older than a day are purged hourly.
+
+At startup, `AddBifrostLocalAuth` creates six state tables in the user database: `_bifrost_auth_sessions`, `_bifrost_auth_lockouts`, `_bifrost_auth_password_history`, `_bifrost_auth_audit`, `_bifrost_auth_mfa`, and `_bifrost_auth_mfa_challenges`. None appear in the GraphQL schema; they are reachable only through `_rawQuery` when `raw-sql: enabled` and `raw-sql-role` are configured.
+
+- **Session revalidation:** Every `SessionRevalidationInterval`, BifrostQL re-reads the user row. Deleting the user, setting `DisabledColumn` to true or non-zero, or changing the password, roles, tenant, or `household_id` (when you configure `MemberTable`) revokes all sessions (`401`). A display-name change refreshes claims without revoking the session.
+- **Login rate limits:** Attempts are counted before password hashing against two sliding `LoginAttemptWindow` caps: `MaxLoginAttemptsPerAccount` per account and `MaxLoginAttemptsPerSource` per source IP across all accounts. Whichever cap trips first returns an empty `429` regardless of whether the account exists, and logs an audit row with reason `rate-limited`, omitting both the subject and the login name that was typed in.
+- **Account lockout:** Reaching `LockoutThreshold` consecutive failed logins or password-change attempts locks the account for `LockoutDuration` (or indefinitely when `null`). Locked accounts return an empty `401` even for the right password.
+- **Password changes:** `POST /auth/password` verifies the current password using the same rate limits, lockout, and audit path (allowing expired passwords) and requires `"code"` or `"recoveryCode"` when MFA is enabled (else `401`). Policy failures return `400` `{"error":"password_policy","rule":"..."}` (`min_length`, `max_length`, `letter_and_digit`, or `reused`). A successful change revokes all sessions and returns `204`.
+- **In-place rehashing:** When an unlocked user signs in with outdated hash parameters, `LocalUserStore` upgrades the stored hash in place without revoking other sessions. For MFA users, this happens at the password step before the challenge ticket is issued.
+- **Audit logging:** Every login, logout, lock, unlock, password change, revocation, privilege change, and MFA event writes to `_bifrost_auth_audit`, logs under `BifrostQL.Audit.Authentication`, and notifies every registered `IAuthAuditSink`. See [Compliance controls](/BifrostQL/guides/compliance-controls/) for HIPAA, SOX, and PCI DSS mapping.
+- **Admin actions:** Setting `AdminRole` enables `/auth/admin/revoke-sessions`, `/auth/admin/unlock`, and `/auth/admin/reset-mfa` (see [Local auth endpoints and status codes](#local-auth-endpoints-and-status-codes)); host code can call the same operations on `LocalAuthAdministration`.
+
+See [Local auth options](#local-auth-options) for every configurable default and bound.
+
+### Customizing the app-user table
+
+If your database already has a users table with different column names, map them in `AddBifrostLocalAuth` and add a `{ visibility: hidden }` rule in metadata for whatever table name `UserTable` points to:
+
+```csharp
+builder.Services.AddBifrostLocalAuth(
+    builder.Configuration.GetConnectionString("bifrost")!,
+    options =>
+    {
+        options.UserTable = "users";
+        options.LoginColumn = "username";
+        options.IdColumn = "user_id";
+        options.PasswordHashColumn = "pwd_hash";
+        options.DisplayNameColumn = "full_name";
+        options.TenantColumn = "org_code";
+        options.RolesColumn = "role_list";
+        options.LoginPath = "/auth/login";
+        options.LogoutPath = "/auth/logout";
+        options.MfaKeyRef = "config:mfa";
+        options.MfaIssuer = "Shop";
+    });
+```
+
+A successful login sets `AppIdentity.Provider` to `local`, sets `Email` to the stored value in `LoginColumn` (preserving canonical casing), and splits `Roles` on `,` or `;`. If your schema stores a user's household ID in a separate profile table, set `MemberTable`, `MemberUserIdColumn`, and `MemberHouseholdColumn` together to attach a `household_id` claim at login.
+
+## OIDC providers (Microsoft 365 and Google)
+
+BifrostQL normalizes OpenID Connect (OIDC) sign-ins into the same `AppIdentity` contract that local auth produces. Each provider ships a claim mapper that maps provider-specific claim types for subject, email, name, tenant, and groups.
+
+### 1. Configure OIDC and register claim mappers
+
+`AddBifrostQL` registers cookie authentication and an `AddOpenIdConnect("oauth2", ...)` browser sign-in handler automatically only when both `BifrostQL:DisableAuth` is `false` and `JwtSettings:ClientId` is set. A `JwtSettings` section without `ClientId` (such as one containing only `Bearer`) registers no OIDC login.
+
+For a single provider, set `JwtSettings:Mapper` (`google` or `microsoft365`, case-insensitive) and you need no extra host code:
+
+```json
+{
+  "JwtSettings": {
+    "Authority": "https://accounts.google.com",
+    "ClientId": "<client-id>",
+    "ClientSecret": "<client-secret>",
+    "Scopes": "profile email",
+    "Callback": "/signin-oidc",
+    "Mapper": "google"
+  },
+  "BifrostQL": {
+    "DisableAuth": false
+  }
+}
+```
+
+`Scopes` is space-delimited (`openid` is always added automatically), while `Callback` and `ClaimsIssuer` are optional. For Microsoft 365, set `Authority` to `https://login.microsoftonline.com/<tenant-id>/v2.0` and `Mapper` to `microsoft365`. Each mapper binds `Authority` with any trailing `/` removed (`GoogleClaimMapper` or `Microsoft365ClaimMapper`).
+
+Unauthenticated API requests (`Accept: application/json`) receive `401`. Browsers redirect (`302`) to the provider, return via `/signin-oidc`, receive a session cookie, and land on `/`. Local test providers over plain HTTP need `RequireHttpsMetadata = false` set in host code, because `JwtSettings` has no key for it.
+
+An unknown `JwtSettings:Mapper` stops startup with `JwtSettings:Mapper: '<value>' is not a known OIDC claim mapper. Use one of: google, microsoft365.`, and setting `Mapper` with an empty `Authority` stops startup with `JwtSettings:Mapper is set but JwtSettings:Authority is empty.`
+
+To register claim mappings for multiple providers or pass a custom `OidcClaimMapping`, call `AddBifrostOidcClaimMappers`. This call registers claim mappings only; each additional provider still needs its own `AddOpenIdConnect` handler and host logic to select which provider handles a login. It merges with `JwtSettings:Mapper` in either call order, and registering the same issuer twice stops startup with `An OIDC mapper is already registered for issuer '<issuer>'.`:
+
+```csharp
+builder.Services.AddBifrostOidcClaimMappers(mappers =>
+{
+    mappers.AddMicrosoft365("https://login.microsoftonline.com/<tenant-id>/v2.0");
+    mappers.AddGoogle("https://accounts.google.com");
+});
+```
+
+Two conditions fail closed with `403` (`The caller identity is not accepted by this deployment.` on GraphQL, with details logged server-side): an `iss` claim that matches no registered mapper, or a principal missing a subject (`sub` or `ClaimTypes.NameIdentifier`).
+
+### 2. Provider claim mappings
+
+Microsoft 365 maps `tid` to `TenantId` and `groups` to `OrgIds`. Google sets neither by default, so override `TenantClaimType` (for example, Google Workspace's hosted-domain `hd` claim) when you need tenant isolation:
+
+```csharp
+mappers.AddGoogle(
+    "https://accounts.google.com",
+    new OidcClaimMapping { TenantClaimType = "hd" });
+```
+
+The same `OidcClaimMapping` override works for Microsoft 365. Subject, email, and display name map across standard OIDC and ASP.NET claim types automatically.
+
+The login gate (`UseUiAuth()`) selects the mapper from the `id_token`'s `iss` claim and re-issues the cookie in the shared shape (see [The email and `email_verified`](#the-email-and-email_verified)). Because ASP.NET Core's `OpenIdConnect` handler strips `iss` by default, any custom `AddOpenIdConnect` handler needs `options.ClaimActions.Remove("iss")` so BifrostQL's mappers can run.
+
+<a id="3-signing-out"></a>
+### Signing out
+
+With auth on and `JwtSettings` present, `UseBifrostQL()` and `UseBifrostEndpoints()` map sign-out ahead of the login gate at `JwtSettings:SignOutPath` (default `/auth/logout`):
+
+```json
+{
+  "JwtSettings": {
+    "SignOutPath": "/auth/logout",
+    "SignOutOfProvider": false
+  }
+}
+```
+
+A `POST` with `Content-Type: application/json` (no body is read) clears the cookie and returns `204`. Other HTTP methods return `405`, and non-JSON `POST` requests return `415` without signing out.
+
+With `SignOutOfProvider: true`, the endpoint clears the cookie and returns `200` with `{"redirect": "<end-session URL>"}`. Navigate the browser there so the provider ends its session and returns via `/signout-callback-oidc` to `/`. If the provider publishes no `end_session_endpoint` (Google publishes none), BifrostQL logs a warning and returns `204`.
+
+Requiring `Content-Type: application/json` blocks cross-site form CSRF because an HTML form cannot send JSON, and a cross-origin `fetch` with `application/json` triggers a CORS preflight. Returning the end-session URL in JSON lets your page sign out with `fetch` and then navigate, because following a redirect in `fetch` doesn't move the browser:
+
+```js
+const res = await fetch('/auth/logout', {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  credentials: 'same-origin',
+});
+if (res.status === 200) window.location.assign((await res.json()).redirect);
+else window.location.assign('/');
+```
+
+<details>
+<summary>Sign-out configuration rules and path collisions</summary>
+
+- `SignOutPath` must start with `/`, and `SignOutOfProvider` must be `true` or `false`. Invalid values stop startup with `InvalidOperationException`, such as `JwtSettings:SignOutPath must be an absolute path such as '/auth/logout', not 'logout'.`
+- When `AddBifrostLocalAuth` uses the same path for `LogoutPath`, local logout handles it (also revoking the server-side session). Combining that shared path with `SignOutOfProvider: true` stops startup because local logout never contacts the OIDC provider.
+- Host routes mapped at `SignOutPath` after `UseBifrostQL()` are never reached; move the route or change `SignOutPath`.
+
+</details>
+
+<a id="4-returning-to-the-requested-screen-after-sign-in"></a>
+### Returning to the requested screen after sign-in
+
+By default, the login gate sends browsers back to `/` after OIDC sign-in regardless of the URL they opened. Set `JwtSettings:RetainRequestUrl` to `true` so a user whose cookie expired while opening `/orders/3?tab=history` returns to that exact path and query string after signing in:
+
+```json
+{
+  "JwtSettings": {
+    "RetainRequestUrl": true
+  }
+}
+```
+
+The gate retains `PathBase + Path + QueryString` only for `GET` requests whose target is a local path starting with a single `/` (never `//` or `/\`), with no scheme, host, or control characters. Everything else returns to `/`, including sign-in routes (the OIDC callback, sign-out route, and local auth's login, logout, and session routes) so sign-in can't loop. Any value other than `true` or `false` stops startup with `JwtSettings:RetainRequestUrl must be true or false, not '<value>'.` API callers still receive `401`; only browser navigations redirect to the provider.
+
+### Onboarding path: start local, add OIDC later
+
+Self-hosted apps can start on local login and add Microsoft 365 or Google later through configuration without rewriting tenant filters, audit columns, or policies.
+
+1. **Start with local auth.** Register `AddBifrostLocalAuth` against a hidden `app_users` table so filters, audits, and policies run on local `AppIdentity` claims.
+2. **Add OIDC via `JwtSettings`.** Add `Authority`, `ClientId`, `ClientSecret`, and `Mapper` with `BifrostQL:DisableAuth: false` (call `AddBifrostOidcClaimMappers` only for multiple providers or custom mappings). See the [HostedSpa sample](https://github.com/standardbeagle/BifrostQL/tree/main/samples/HostedSpa) for a config-gated setup.
+3. **Verify claim values before cutover.** Local login and OIDC write into the same `UserContext` key names (`id`, `user_id`, `tenant_id`, and `roles`), so downstream modules don't depend on provider-specific keys. The values still depend on each provider and its mapper: Google sets no `tenant_id` and no `roles` by default, and OIDC doesn't automatically link accounts to `app_users` rows. While `UseBifrostLocalAuth()` is still mapped (an OIDC-only host returns `404` on `GET /auth/session`), sign in on both paths with a test account and compare `id`, `tenantId`, `roles`, and `permissions` before turning local auth off.
+
+## JWT bearer tokens
+
+API clients and backend services can authenticate with raw JWT bearer tokens without session cookies.
+
+### From configuration: `JwtSettings:Bearer`
+
+Adding a `JwtSettings:Bearer` section makes `AddBifrostQL` register JWT bearer validation with no host code:
+
+```json
+{
+  "JwtSettings": {
+    "Bearer": {
+      "Authority": "https://login.microsoftonline.com/<tenant-id>/v2.0",
+      "Audience": "api://<api-client-id>",
+      "Mapper": "microsoft365"
+    }
+  },
+  "BifrostQL": {
+    "DisableAuth": false
+  }
+}
+```
+
+| Key | Required | Meaning |
+|---|---|---|
+| `Authority` | this or `SigningKey` | An `https` OpenID provider URL supplying signing keys and the default issuer. |
+| `Issuer` | with `SigningKey` | The expected `iss` claim every token must carry (optional with `Authority`). |
+| `Audience` | yes | The expected `aud` claim every token must carry. |
+| `SigningKey` | this or `Authority` | **Tests and dev only.** A UTF-8 HS256 shared key (at least 32 bytes) that skips discovery and logs a startup warning. |
+| `Mapper` | no | The claim mapper (`google` or `microsoft365`) registered for `Issuer` (or `Authority` without trailing `/`). |
+
+How missing and invalid tokens behave depends on what else the host configures:
+
+- **Invalid token:** An altered, malformed, expired, or wrong-audience `Authorization: Bearer` token always returns an empty `401`.
+- **Missing token on a bearer-only host:** Without `JwtSettings:ClientId` (and without local auth), no OIDC login is registered, so every request without a bearer token returns an empty `401`, including browser navigations.
+- **Missing token on a mixed host:** When OIDC or local auth is also configured, requests carrying `Authorization: Bearer ...` use the token, and requests without that header fall through to the session cookie (redirecting browsers on OIDC hosts, or returning `401` to API clients).
+
+Bearer tokens share the OIDC mapper table:
+
+- When a mapper matches the token's `iss`, that mapper builds the identity. Omit `Bearer:Mapper` when the bearer issuer matches `JwtSettings:Authority` to avoid a duplicate-issuer startup error.
+- When mappers are registered and none matches the token's `iss`, the request fails closed with `403`.
+- When no mappers are registered anywhere, the token is read in the local claim shape (`sub` as subject, `Provider` = `unknown`). In this mode, tenant IDs come only from `bifrost:tenant` and org IDs from `bifrost:org`; a raw `tenant_id` claim is ignored, so `tenant-filter` refuses the caller.
+
+Bearer requests never set a session cookie. The gRPC listener, `/bifrost-ws`, and other HTTP endpoints read the same authenticated principal. Do not also call `AddJwtBearer()` for the default scheme (`BifrostQL.Host` skips its own bearer wiring automatically when this section is present).
+
+<details>
+<summary>Bearer configuration validation rules</summary>
+
+Startup validates `JwtSettings:Bearer` even when `BifrostQL:DisableAuth` is `true` (tokens are ignored while auth is off). Any of these stops startup with `InvalidOperationException`:
+
+- Missing `Audience`: `JwtSettings:Bearer:Audience is required: a token must name this API in its 'aud' claim.`
+- Both `Authority` and `SigningKey` set: `JwtSettings:Bearer sets both Authority and SigningKey. Use Authority; SigningKey is for tests and development only.`
+- Missing both `Authority` and `SigningKey`, an `http` authority, a `SigningKey` shorter than 32 bytes, `SigningKey` without `Issuer`, or an unknown `Mapper`.
+- `JwtSettings:SignOutOfProvider: true` on a bearer-only host: `JwtSettings:SignOutOfProvider is true, but no OIDC login is configured (JwtSettings:ClientId is empty), so there is no provider to sign out of.`
+
+</details>
+
+### In code
+
+When you need custom `JwtBearerOptions` callbacks, configure bearer authentication in `Program.cs` instead of `JwtSettings:Bearer`.
+
+Add your provider settings to `appsettings.json` (with no `ClientId`, so BifrostQL registers no OIDC login):
+
+```json
+{
+  "JwtSettings": {
+    "Authority": "https://your-idp.com",
+    "Audience": "your-api"
+  },
+  "BifrostQL": {
+    "DisableAuth": false
+  }
+}
+```
+
+Register `AddJwtBearer` before or after `AddBifrostQL`:
+
+```csharp
+using BifrostQL.Server;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
+
+var builder = WebApplication.CreateBuilder(args);
+
+builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
+    .AddJwtBearer(o => builder.Configuration.Bind("JwtSettings", o));
+
+builder.Services.AddBifrostQL(o => o.BindStandardConfig(builder.Configuration));
+
+var app = builder.Build();
+app.UseAuthentication();
+app.UseBifrostQL();
+await app.RunAsync();
+```
+
+`AddBifrostQL` fills in only default authentication schemes your host left unset, so `JwtBearerDefaults.AuthenticationScheme` stays the default scheme for `/graphql`. When `DisableAuth` is `false`, `UseBifrostQL()` calls `UseAuthentication()` before installing the login gate; still call `app.UseAuthentication()` earlier whenever `DisableAuth` is `true` or middleware before `UseBifrostQL()` reads `HttpContext.User`.
+
+Verify with `curl`: an unauthenticated API request returns `401` rather than an OIDC redirect, and a valid token returns `200`:
+
+```bash
+# Without a token: 401 Unauthorized
+curl -i -X POST http://localhost:5000/graphql \
+  -H "Content-Type: application/json" \
+  -H "Accept: application/json" \
+  -d '{"query":"{ __typename }"}'
+
+# With a valid bearer token: 200 OK
+curl -i -X POST http://localhost:5000/graphql \
+  -H "Content-Type: application/json" \
+  -H "Accept: application/json" \
+  -H "Authorization: Bearer <token>" \
+  -d '{"query":"{ __typename }"}'
+```
+
+## Which routes the login gate covers
+
+With auth enabled, `UseBifrostQL()` installs a login gate that returns `401` to API clients and redirects browsers to OIDC sign-in. By default, that gate covers **every request reaching it**, including host routes such as `/health`.
+
+To restrict the gate to BifrostQL's own GraphQL endpoint and playground, pass `BifrostAuthGateScope.BifrostRoutes`:
+
+```csharp
+builder.Services.AddAuthorization();
+
+var app = builder.Build();
+app.UseBifrostQL(BifrostAuthGateScope.BifrostRoutes);
+app.UseAuthorization();
+app.MapGet("/health", () => "ok");                    // returns 200 anonymously
+app.MapPost("/billing", Bill).RequireAuthorization(); // host route declares its own auth
+```
+
+`BifrostRoutes` widens anonymous reach, so every route your host maps must declare its own authorization. Register `builder.Services.AddAuthorization()` before `builder.Build()`, and call `app.UseAuthorization()` after `app.UseBifrostQL(...)` and before your routes. Without either line, a route with `.RequireAuthorization()` returns `500`. With `AddAuthorization()` alone, ASP.NET Core runs authorization before `UseBifrostQL()` reads the token, so a signed-in caller gets `401`. Under either scope, the gate also allows anonymous `GET` or `HEAD` requests under a `:root { link-paths: ... }` prefix and GraphQL `POST` requests matching a `link-read` object by its exact link value. A model without those keys opens nothing; see [Link Reads](/BifrostQL/guides/link-reads/).
+
+## Loading the user context from a SQL function (`user-context-function`)
+
+When accounts, person rows, grants, and visible record IDs live in your database, point `:root { user-context-function: ... }` at a PostgreSQL or SQL Server table-valued function. Each time BifrostQL builds a caller's `UserContext`, it calls the function with the caller's subject, email, and any configured extra arguments, and merges the single returned row into `UserContext`.
+
+The PostgreSQL pattern below binds a sign-in inside `user-context-function` with a `VOLATILE` write (SQL Server table-valued functions are read-only, so bind subjects outside the function there). It assumes a `people(id, account_id, name, email, auth_subject, status, manager_id, grants)` table, an `orders` table with `account_id`, `salesperson_id`, and `updated_by`, and two functions you write yourself (`person_grants(p.id)` returning `text[]` and `visible_people(p.id)` returning `uuid[]`). Ada leads Ben in the same account; order 1 belongs to Ada and order 2 belongs to Ben. Ben is invited by email and starts with an unverified address (`email_verified: false`).
+
+Declare the metadata and the function:
+
+```text
+:root { user-context-function: public.sign_in_context; user-audit-key: person_id }
+public.people { tenant-filter: account_id; policy-actions: read }
+public.orders { tenant-filter: account_id; auto-filter: salesperson_id:visible_person_ids }
+public.orders.updated_by { populate: updated-by }
+```
+
+```sql
+CREATE FUNCTION public.sign_in_context(p_subject text, p_email text)
+RETURNS TABLE (tenant_id text, person_id uuid, roles text[], visible_person_ids uuid[])
+LANGUAGE plpgsql VOLATILE AS $$
+BEGIN
+  -- First sign-in: bind by verified email (see "The email and email_verified" below).
+  UPDATE people p SET auth_subject = p_subject, status = 'active'
+   WHERE p.email = p_email AND p.auth_subject IS NULL AND p.status <> 'archived';
+  -- person_grants() and visible_people() stand for your own SQL returning text[] and uuid[].
+  RETURN QUERY
+    SELECT p.account_id, p.id, person_grants(p.id), visible_people(p.id)
+      FROM people p
+     WHERE p.auth_subject = p_subject AND p.status <> 'archived';
+END $$;
+```
+
+Returned columns feed metadata like any claim: `tenant-filter` reads `tenant_id`, `user-audit-key` stamps `person_id`, `policy-*` reads `roles`, and `auto-filter` compiles array columns to `IN`.
+
+On Ada's first verified call, the function binds `auth_subject`, marks her `active`, and returns both orders 1 and 2 (hers and Ben's). Updating order 2 stamps `updated_by` with Ada's `person_id` rather than her provider subject.
+
+While Ben's provider sends `email_verified: false`, `p_email` arrives as `NULL` (see [The email and `email_verified`](#the-email-and-email_verified)), so he stays unbound and receives `403` `{"errors":[{"message":"The caller identity is not accepted by this deployment."}]}`. Once verified, he binds and sees only his own order. When Ben is archived, his next request with the same token returns `403`, just like an unknown caller.
+
+### Passing the request's selector and extra claims
+
+The two fixed arguments identify the person. When a person belongs to several accounts or your SQL rule depends on how they signed in, pass extra bound `text` arguments after subject and email using `user-context-function-args`.
+
+Here is an eight-parameter pattern using a `memberships` table, where two fixed parameters (`p_subject`, `p_email`) plus six listed arguments match the function's eight parameters:
+
+```text
+:root {
+  user-context-function: public.sign_in_context;
+  user-context-function-args: cookie:shop_account, header:X-Shop-Account, claim:identity_provider, claim:amr, claim:organization, claim:scope
+}
+```
+
+```sql
+CREATE FUNCTION public.sign_in_context(
+    p_subject text, p_email text,
+    p_account_cookie text, p_account_header text,      -- cookie:shop_account, header:X-Shop-Account
+    p_idp text, p_amr text, p_org text, p_scope text)  -- the four claim: entries
+RETURNS TABLE (tenant_id text, person_id uuid, roles text[], refusal text)
+LANGUAGE plpgsql VOLATILE AS $$
+DECLARE wanted text := nullif(coalesce(p_account_header, p_account_cookie), '');
+BEGIN
+  RETURN QUERY
+    SELECT m.account_id, m.person_id, m.grants, NULL::text
+      FROM memberships m
+     WHERE m.auth_subject = p_subject
+       -- Select the requested account if the person belongs to it; otherwise fall back to last used.
+     ORDER BY (m.account_id = wanted) DESC NULLS LAST, m.last_signed_in_at DESC
+     LIMIT 1;
+END $$;
+```
+
+| Entry | Value passed |
+|---|---|
+| `cookie:<name>` | The named request cookie. |
+| `header:<name>` | The named request header (multiple values joined with `, `). |
+| `claim:<type>` | The signed-in identity's claim of that type (also matching raw names like `amr`). Multiple values or JSON arrays join with spaces (`pwd otp`), and JSON objects pass their keys joined with spaces (`acme`). |
+
+- **Missing or oversized values:** Missing values and values over 256 characters pass `NULL`. Oversized values log a warning naming the argument without logging its value.
+- **HTTP cookies and headers:** GraphQL, OData, S3, feeds, chat, and `/bifrost-ws` pass cookies and headers. gRPC, MCP, pgwire, RESP, and LDAP pass `NULL` for cookies and headers; claims pass on every endpoint.
+- **Unverified selectors:** Cookies and headers come from the client, so verify membership in SQL and fall back instead of refusing stale selectors. Only returned columns enter `UserContext`.
+- **OIDC cookie retention:** BifrostQL keeps listed `claim:` entries (except `iss`) when re-issuing OIDC session cookies. ASP.NET Core's `OpenIdConnect` handler drops `acr`, `aud`, and `nonce` earlier, so name only claims present in the ID token or userinfo response.
+- **API token callers:** [API token](#api-tokens-from-a-table) requests pass request cookies, headers, and only the token scheme's claims: subject (`http://schemas.xmlsoap.org/ws/2005/05/identity/claims/nameidentifier`), email, `bifrost:provider` (`api-token`), `bifrost:api_token`, `bifrost:api_token_person`, and (on read-only tokens) `bifrost:read_only` (`true`). Sign-in claims (`amr`, `identity_provider`, `scope`) arrive `NULL`, so list `claim:bifrost:provider` if your function branches for `api-token` callers. Token validation calls the function with these same arguments.
+- **Model-load checks:** When BifrostQL loads the database schema and metadata (model load), invalid prefixes, cookie or header names with invalid HTTP token characters, or setting `user-context-function-args` without `user-context-function` fail model load. PostgreSQL checks `pg_proc` parameter counts and fails with `<config> takes <n> parameters, but it is called with <m> (user id, email and <k> configured argument(s)). Make the function's parameters match the list.`
+
+### What the row does to the context
+
+| Column | Effect |
+|---|---|
+| Any column | Each column becomes a `UserContext` key of the same name, replacing the provider's value (including `tenant_id` and `tenant_ids`). |
+| `roles`, `permissions` | Values union case-insensitively with the token's own grants. Use an array column on PostgreSQL or a comma-separated string (`'staff, reviewer'`) on engines without arrays. |
+| An array column | Array columns stay array claims so `auto-filter` compiles them to `IN`; an empty array matches no rows. |
+| A `NULL` column | `NULL` removes the key from `UserContext`, so a `NULL` `tenant_id` leaves the caller with no tenant (refused by `tenant-filter`) instead of falling back to the provider's value. |
+| A reserved column | Reserved column names refuse every caller before any row is read. |
+
+### Who is refused
+
+- **No row returned:** Unknown, archived, or differently bound callers receive `403` (`The caller identity is not accepted by this deployment.`) on HTTP. pgwire, RESP, and LDAP refuse login, and gRPC and MCP refuse the call.
+- **Database unavailable:** Outages, pool or lock timeouts, deadlocks, or SQLSTATE `57014` log an `Error` and return `503` with `Retry-After: 5` and `"The server could not check who you are because a service it depends on is unavailable. Try again shortly."` (gRPC returns `UNAVAILABLE`; wire protocols refuse login), never falling back to claims. A pre-commit killed connection (SQLSTATE `57P01` or class `08`) retries once on a fresh connection first.
+- **Function or contract fault:** Raised SQL errors, missing functions, bad casts, multiple rows, or duplicate column names log a server fault and return `403` without falling back or leaking driver text.
+- **Reserved column names:** Columns named `user_id`, `id`, `sub`, `iss`, `user`, `email`, `email_verified`, `operation_id`, the name-identifier or email claim URI, or any name starting with `_` or `bifrost` refuse every caller before rows are read. Return your own column (such as `person_id`) for `user-audit-key`.
+- **Existing `user-audit-key` claim:** If the caller's identity already carries `user-audit-key` (for example, Entra's `oid`), a function column of the same name refuses the caller before commit; otherwise the function may supply it.
+
+### The email and `email_verified`
+
+The function receives `p_email` from the authenticated identity only, never from client input. Whenever a provider sends an `email_verified` claim other than `true` (Google and most OIDC providers send it), BifrostQL drops the email on every sign-in path (OIDC cookies and unmapped bearer tokens alike). As a result, `UserContext`, `GET /auth/session`, grant resolvers, and `user-context-function` see no email (`p_email` arrives as `NULL`), so an unverified address can never match a person.
+
+Providers that omit `email_verified` (Microsoft Entra ID and local auth) pass the email through as-is. Because Microsoft Entra ID's `email` claim isn't reliably verified, bind a person by email only when your provider verifies emails (`email_verified: true`). On Microsoft Entra ID, match by `oid` or `sub` instead, and always match by `auth_subject` on every sign-in after binding.
+
+<details>
+<summary>Transaction, cost, endpoints, and configuration rules</summary>
+
+- **Own short transaction:** The function runs on its own connection and commits only when the caller is admitted (one row, no reserved columns), rolling back otherwise.
+- **Uncached, before `IGrantResolver`:** The function runs every time BifrostQL builds a `UserContext` (see [When the resolver runs by endpoint](#when-the-resolver-runs-by-transport)), so database changes take effect immediately. Because it runs first, `IGrantResolver` sees the function's `tenant_id`, roles, and permissions. Keep queries fast and writes idempotent.
+- **Every endpoint:** GraphQL, OData, S3, feeds, chat, app-metadata, saved-objects, `/bifrost-ws`, gRPC, MCP, pgwire, RESP, LDAP, and Prometheus all await `IBifrostAuthContextFactory.CreateUserContextAsync`. Make sure the function also answers for Prometheus's fixed service identity if you enable scraping. Host decorators must await `CreateUserContextAsync` too; calling synchronous `CreateUserContext` refuses callers whenever a function is set or metadata isn't loaded yet.
+- **Name and engine checks:** Write `schema.function` using letters, digits, and underscores. Bare names fail with `'<text>' is not a schema-qualified function name: write schema.function, each part letters, digits and underscores` to prevent `search_path` hijacking, and both parts are quoted (case-sensitive on PostgreSQL). SQLite and MySQL fail with `this database has no table-valued functions; user-context-function needs PostgreSQL or SQL Server`. A bad function name or parameter count leaves the host running while refusing signed-in callers (`The caller's user context could not be loaded.`) and logging the cause.
+- **Multi-database hosts:** At most one endpoint's base model may set `user-context-function`, and named configuration profiles can't add or override it. Configuring two endpoints with a function refuses every caller.
+- **Static vs dynamic metadata:** Hosts whose static `Metadata` rules name no function pay zero database cost to build an identity. File or database metadata loads on the first authenticated request and refuses callers if loading fails.
+
+</details>
+
+## API tokens from a table
+
+Personal API tokens are opaque, revocable bearer tokens stored in a table you own. Signed-in users create a token once, copy it for `/graphql`, `/odata`, `/bifrost-ws`, or gRPC, and revoke it at any time through GraphQL. Without a `user-context-function`, however, a token belonging to a user who left keeps working until `revoked_at` or `expires_at` stops it.
+
+**Prerequisites:** This walkthrough runs on the OIDC host from earlier on this page (`BifrostQL:DisableAuth: false` with `JwtSettings` configured), backed by the PostgreSQL `people` and `orders` database with `user-context-function` active, and a signed-in OIDC browser session. You can't run API tokens on the local-login-only host from Section 1: setting `ApiTokens` with `BifrostQL:DisableAuth: true` stops startup with `ApiTokens is configured but BifrostQL:DisableAuth is true: tokens authenticate callers, so auth must be on.`
+
+Enable API tokens in `appsettings.json`:
+
+```json
+{
+  "ApiTokens": {
+    "Table": "public.api_tokens",
+    "Prefix": "shop_pat_"
+  }
+}
+```
+
+Create the token table with a single-column primary key, a tenant column, and these contract columns:
+
+```sql
+CREATE TABLE api_tokens (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  account_id text NOT NULL,
+  person_id uuid NOT NULL REFERENCES people ON DELETE CASCADE,
+  name text NOT NULL,
+  token_prefix text NOT NULL,        -- e.g. 'shop_pat_3f9a', shown in lists
+  token_hash bytea NOT NULL UNIQUE,  -- 32-byte SHA-256 digest of the token
+  read_only boolean NOT NULL DEFAULT false,
+  expires_at timestamptz,
+  revoked_at timestamptz,
+  last_used_at timestamptz
+);
+```
+
+Configure metadata so users can list, revoke (`revoked_at`), and delete only their own tokens while hiding `token_hash`:
+
+```text
+public.api_tokens { tenant-filter: account_id; policy-actions: read, update, delete; policy-row-scope: person_id = {person_id}; policy-write-deny: person_id,token_prefix,read_only,expires_at,last_used_at,name }
+public.api_tokens.token_hash { visibility: hidden }
+```
+
+BifrostQL refuses to serve token requests (logging a server fault) if `token_hash` isn't `visibility: hidden`, if `policy-actions` allows `create`, or if `person_id`, `token_prefix`, `read_only`, and `expires_at` aren't in `policy-write-deny`.
+
+**Keep the people table visible to the model.** Putting `visibility: hidden` on `public.people` (or `ApiTokens:People:Table`) breaks every token check and mint with HTTP `500` and `The API token could not be checked.` (plus a stack trace in Development). Restrict `people` with `policy-actions: read` and `tenant-filter` instead, and add `visibility: visible` if it is also your sign-in table in versions after NuGet `0.4.1326`.
+
+### Minting a token
+
+Mint a token from a browser signed in through OIDC, or export its `.AspNetCore.Cookies` cookie after OIDC sign-in to `oidc-cookies.txt` (don't reuse Section 1's `cookies.txt`):
+
+```bash
+curl -i -b oidc-cookies.txt -X POST http://localhost:5000/auth/api-tokens \
+  -H "Content-Type: application/json" \
+  -d '{"name":"Stock sheet","read_only":true,"expires_at":"2028-06-30T00:00:00Z"}'
+```
+
+The `201` (`Cache-Control: no-store`) response returns the plaintext `token` once:
+
+```json
+{
+  "id": "6c1f...",
+  "name": "Stock sheet",
+  "token": "shop_pat_3f9a...",
+  "token_prefix": "shop_pat_3f9a",
+  "read_only": true,
+  "expires_at": "2028-06-30T00:00:00.0000000Z"
+}
+```
+
+Pass `Authorization: Bearer shop_pat_...` to read Ada's orders. Querying `api_tokens` returns `name`, `token_prefix`, `read_only`, and `revoked_at`, while requesting `token_hash` fails with `Cannot query field 'token_hash' on type 'api_tokens'.`
+
+Switch back to your browser session (`oidc-cookies.txt`) to revoke the token through GraphQL, since the read-only token can't write:
+
+```graphql
+mutation {
+  api_tokens(update: { id: "<token-id>", revoked_at: "2026-12-31T12:00:00Z" })
+}
+```
+
+Revoked and unknown tokens return an empty `401`. Archiving Ada turns her tokens into `401` and her browser session into `403`.
+
+- **Request body rules:** The JSON body (at most 4096 bytes) requires `name` (up to 200 characters), boolean `read_only`, and an optional future `expires_at`. Bad bodies return `400` with `Give the token a name.`, `Say whether the token is read only (read_only: true or false).`, `Unknown field '<name>'. Send name, read_only and expires_at only.`, or `expires_at must be in the future.`
+- **Browser sessions only:** Any request with an `Authorization` header returns `401` `{"error":"Sign in to do this."}`. Read-only callers receive `403`, and sign-ins without a person row receive `403` `Your sign-in is not linked to a person, so it cannot have API tokens.`
+- **Write pipeline:** BifrostQL inserts the row through its write path as the caller (running tenant filters, auto-filters, audits, and history), while BifrostQL alone sets `person_id` (from `PersonContextKey`, the `UserContext` key holding the person ID), `token_prefix`, and `token_hash`.
+
+### Read-only callers
+
+Any caller whose `UserContext` has `read_only` set to `true` can run queries, while every mutation, `_batch`, and file upload is refused before execution across every write-capable endpoint (GraphQL, OData, gRPC, S3, and MCP):
+
+```json
+{"errors": [{"message": "This token can only read. Make a token that can write.", "extensions": {"code": "TOKEN_READ_ONLY"}}]}
+```
+
+A writable token (`read_only: false`) runs whatever mutations the person's authorization policies allow, and your `user-context-function` can still mark the caller read-only. Two sources set `read_only`:
+
+- **A read-only API token** (`read_only = true` on its row). BifrostQL applies this after `user-context-function`, so no function column can clear it.
+- **Your `user-context-function`**, by returning a boolean `read_only` column (for example, for a read-only user or a read-only OAuth scope on any sign-in path).
+
+Once `read_only` is set for a request, nothing the client sends can clear it.
+
+### Token storage, checks, and settings
+
+Each token combines `Prefix` with 43 base62 characters (256 bits from the OS cryptographic RNG). Only the 32-byte SHA-256 `token_hash` (binary or lowercase hex, compared in constant time) and `token_prefix` (prefix plus four characters) are stored.
+
+Token checks aren't cached, so token revocations and expirations take effect on the next call; archived or revoked people lose access then only when `user-context-function` checks their status. On each request carrying `Authorization: Bearer <Prefix>...`, BifrostQL verifies the token in order:
+
+1. The token matches `Prefix` plus 43 base62 characters.
+2. A row matches its `token_hash` with empty `revoked_at` and empty or future `expires_at`.
+3. The person row has a stored sign-in subject.
+4. When a [`user-context-function`](#loading-the-user-context-from-a-sql-function-user-context-function) is configured, calling it with that subject, email, and [extra arguments](#passing-the-requests-selector-and-extra-claims) returns a row whose `PersonContextKey` (`person_id`) matches the token's person (switching accounts fails here). Without a `user-context-function`, this fourth check doesn't exist.
+
+A rejected token returns an empty `401`. If the people table can't be read (for example, because it is marked `visibility: hidden`), the request fails with a server fault (`500`).
+
+`last_used_at` updates at most once a minute per token. `/bifrost-ws` and `/_chat` re-check the token row before each message and close if it was revoked or expired.
+
+Because the API token scheme authenticates host-wide (setting `bifrost:provider` = `api-token`, plus `bifrost:read_only` = `true` on read-only tokens), your own `[Authorize]` controllers also see token callers as signed in. BifrostQL enforces `read_only` only on its own endpoints, so any host route that writes must check those claims or require the cookie scheme.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `Table` | required | The token table (`schema.name`, or a name unique across schemas). |
+| `Prefix` | required | Token prefix routing requests here (3 to 32 letters, digits, or `_`, starting with a letter, never `eyJ`). |
+| `People:Table`, `People:Key` | `person_id` FK | The people table and key column when `person_id` has no foreign key. |
+| `People:SubjectColumn` | `auth_subject` | Column storing the sign-in subject for `user-context-function`. |
+| `People:EmailColumn` | `email` | Column storing the email for `user-context-function` and the username for OData HTTP Basic authentication. |
+| `PersonContextKey` | `person_id` | The `UserContext` key holding the person ID. |
+| `Path` | `/auth/api-tokens` | Path of the token mint endpoint. |
+| `Endpoint` | single endpoint | The GraphQL endpoint whose database holds the table on multi-database hosts. |
+
+## Loading grants per request (`IGrantResolver`)
+
+Claims baked into a JWT live until the token expires. When permissions live in your database and need to take effect on the next request, register a grant resolver. Each time BifrostQL builds a caller's `UserContext`, it awaits the resolver and unions the returned strings into `permissions` before policies or filters run. Removing a database grant takes away only that grant; any grant supplied by another source (such as token claims or `user-context-function`) stays.
+
+Suppose your shop also tracks `shipments` protected by `policy-actions: read[shipments.read]` and stores each user's live capabilities in a PostgreSQL `permission_profiles(user_id, capabilities text[])` table:
+
+```csharp
+using Npgsql;
+
+builder.Services.AddBifrostGrantResolver(async (identity, sp, ct) =>
+{
+    await using var conn = await sp.GetRequiredService<NpgsqlDataSource>()
+        .OpenConnectionAsync(ct);
+    await using var cmd = new NpgsqlCommand(
+        "SELECT capabilities FROM permission_profiles WHERE user_id = @id",
+        conn);
+    cmd.Parameters.AddWithValue("id", identity.Id);
+    return await cmd.ExecuteScalarAsync(ct) as string[] ?? Array.Empty<string>();
+});
+```
+
+You can also register a scoped class with `AddBifrostGrantResolver<MyGrantResolver>()` (`MyGrantResolver : IGrantResolver`). Return an empty array when the user has no row instead of throwing. After running `UPDATE permission_profiles SET capabilities = '{}' WHERE user_id = '<user-id>'`, the next `{ shipments { data { id region } } }` request with that user's same token returns `Access denied by authorization policy.` (`ACCESS_DENIED`).
+
+<a id="when-the-resolver-runs-by-transport"></a>
+### When the resolver runs by endpoint
+
+BifrostQL doesn't cache `UserContext` across requests, so the resolver runs as often as each endpoint builds the caller's context:
+
+| Endpoint | How often context is built | When grant changes take effect |
+|---|---|---|
+| HTTP endpoints (GraphQL, OData, S3, Feeds, `/_chat`, `/_app-metadata`, `/_saved-objects`, `/_blob`) | Once per HTTP request | Next request |
+| Binary WebSocket (`/bifrost-ws`) | Once per message (in that message's DI scope) | Next message |
+| gRPC | Once per RPC call | Next call |
+| MCP | Once per tool call | Next tool call |
+| pgwire, RESP, LDAP | Once per connection, at login or bind | Next connection |
+| Prometheus `/metrics` | Once per row-scoped metric per scrape, for the fixed service identity (in its own DI scope) | Next scrape |
+
+### Contract and behavior
+
+- **Async cost:** Endpoints await the resolver asynchronously, so budget one fast read per call. If you add caching, you decide how stale a grant may be.
+- **Union semantics:** Returned grants union into `permissions`. A `null` result leaves pre-resolver permissions intact, and client-sent wire context (extra request metadata) can never add permissions.
+- **Fail closed on errors:** If the resolver throws, BifrostQL clears all `permissions` (including pre-resolver ones) and logs a `Warning` naming the identity ID. The caller keeps the token's `roles`, so policies those roles satisfy still allow the request, while permission-gated policies return a policy denial instead of a server error; the next call retries.
+- **Cancellation refuses the caller:** If the resolver throws after request cancellation (regardless of driver exception type, such as `SqlException`), BifrostQL propagates `OperationCanceledException` and refuses the caller instead of proceeding with empty permissions.
+- **Tenant claim timing:** Because the resolver runs before model resolution, `identity.TenantId` holds `tenant_id` (from the mapper or `user-context-function`), never a custom `tenant-context-key`. Under `tenant-context-key: org_id`, `identity.TenantId` stays `null`.
+- **Custom claims across endpoints:** Read custom claims from `identity.Claims`, which holds case-insensitive `string[]` values (`identity.Claims.TryGetValue("org_id", out var org)`). This works across every endpoint, including pgwire, RESP, and LDAP, where no `IHttpContextAccessor` exists; key custom tenant lookups on a single value.
+
+<details>
+<summary>Advanced host wiring: custom factories, IPolicyGateAccessor, and SignalR</summary>
+
+- **Await `CreateUserContextAsync`:** Every BifrostQL gate and host decorator must await `IBifrostAuthContextFactory.CreateUserContextAsync`. Calling synchronous `CreateUserContext` throws `InvalidOperationException` (refusing the caller) when a resolver is registered. Custom sync-only factories keep working via the interface default, while sync-only decorators are refused.
+- **`IPolicyGateAccessor` reuse:** Pass `IPolicyGateAccessor.GetAsync(userContext)` after calling `GetBifrostUserContextAsync()` so context building runs once instead of twice. `IPolicyGateAccessor` caches one gate per DI scope, rebuilds it when user ID, roles, or permissions change, and throws `InvalidOperationException` if resolved from the root container.
+- **SignalR hubs:** When projecting through `Context.GetHttpContext()`, `RequestServices` lasts for the entire connection, so fields cached on a scoped resolver instance live until the client reconnects.
+
+</details>
+
+## Disabling authentication
+
+For local development, testing, or a cookie-only local-auth host, set `DisableAuth` to `true`:
+
+```json
+{
+  "BifrostQL": {
+    "DisableAuth": true
+  }
+}
+```
+
+`DisableAuth: true` skips the login gate (`UseUiAuth`) and the `UseAuthentication()` call that `UseBifrostQL()` normally inserts.
+
+- **Anonymous request (no principal):** The caller receives an empty `UserContext` with no placeholder identity. Tables without tenant filters answer normally, tenant-filtered tables refuse every request, and actor columns (`created-by`, `updated-by`, `deleted-by`, `soft-delete-by`) and history `actor` stamp `NULL` (failing writes on `NOT NULL` actor columns). Any `Authorization: Bearer` header is ignored.
+- **Host-authenticated request:** `BifrostHttpMiddleware` still builds `AppIdentity` and `UserContext` from `HttpContext.User`. Local-auth-only hosts rely on this by calling `UseAuthentication()` and `UseBifrostLocalAuth()` alongside `DisableAuth: true`.
+
+Even when `DisableAuth` is `true`, startup still validates `JwtSettings:Mapper` and `JwtSettings:Bearer` if present, and rejects `ApiTokens` because API tokens require authentication to be enabled.
+
+## CORS
+
+If a browser app on another origin calls `/graphql`, configure CORS before `UseAuthentication()` and `UseBifrostQL()`. For local development only:
+
+```csharp
+builder.Services.AddCors();
+
+var app = builder.Build();
+app.UseCors(x => x.AllowAnyMethod().AllowAnyHeader().AllowAnyOrigin());
+app.UseAuthentication();
+app.UseBifrostQL();
+```
+
+In production, restrict origins explicitly. `.AllowCredentials()` can't be combined with `.AllowAnyOrigin()`:
+
+```csharp
+app.UseCors(x => x
+    .WithOrigins("https://app.example.com")
+    .AllowAnyMethod()
+    .AllowAnyHeader()
+    .AllowCredentials());
+```
+
+BifrostQL issues session cookies with `SameSite=Lax` (no `SameSite` option is exposed on `LocalAuthOptions`). Across origins on the same *site* (such as `app.example.com` calling `api.example.com`), a browser attaches the cookie when the request sets `credentials: 'include'`, and CORS `.AllowCredentials()` with an explicit origin lets page JavaScript read the response:
+
+```js
+const res = await fetch('https://api.example.com/graphql', {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  credentials: 'include',
+  body: JSON.stringify({ query: '{ __typename }' }),
+});
+```
+
+A browser may still send a credentialed request even when CORS stops the page from reading the answer, so CORS isn't CSRF protection. Across *different* sites, a browser won't send a `SameSite=Lax` cookie on `fetch` calls regardless of CORS. If your frontend lives on a different site, proxy API requests through the frontend's own origin or authenticate with bearer tokens instead.
+
+<a id="non-http-transports"></a>
+## Endpoints beside GraphQL over HTTP
+
+Other BifrostQL endpoints authenticate on their own wire protocols or HTTP upgrades and pass their `ClaimsPrincipal` through the same `IBifrostAuthContextFactory` pipeline as GraphQL over HTTP:
+
+| Endpoint | Wire authentication | Guide |
+|---|---|---|
+| PostgreSQL wire protocol (pgwire) | `IPgCredentialStore` (SCRAM-SHA-256 or cleartext over TLS) | [PostgreSQL Wire Protocol (pgwire)](/BifrostQL/guides/pgwire/) |
+| Redis wire protocol (RESP) | `IRespCredentialStore` (`AUTH` or inline `HELLO ... AUTH`) | [Redis Wire Protocol (RESP)](/BifrostQL/guides/resp/) |
+| LDAP directory | `ILdapCredentialStore` + `ILdapPasswordHasher` (simple bind over LDAPS or StartTLS) | [LDAP Directory Endpoint](/BifrostQL/guides/ldap/) |
+| gRPC | HTTP/2 bearer token via ASP.NET Core `UseAuthentication()` | [gRPC Endpoint](/BifrostQL/guides/grpc/) |
+| Binary WebSocket (`/bifrost-ws`) | HTTP upgrade principal (cookie or bearer) | [Binary Transport](/BifrostQL/guides/binary-transport/) |
+| MCP server | `McpAuthOptions` (`FailClosed` by default; `Bearer` via `ValidateBearerToken` or `IMcpCredentialStore`) | [MCP Server (Agent Tools)](/BifrostQL/guides/mcp-server/) |
+
+## Reference
+
+### The shared identity contract
+
+Every sign-in path produces an `AppIdentity` (`OrgIds`, `Roles`, `Permissions`, `Grants`, and `Claims` default to empty collections, never `null`). `IdentityContextMapper` copies `AppIdentity.Claims` into `BifrostContext.UserContext` first, then writes the fixed mapped keys so they always win:
+
+| `AppIdentity` field | `UserContext` key | Purpose |
+|---|---|---|
+| `Id` | `user_id`, `id` (string) | Stable, provider-neutral user identifier. |
+| `Email` | *(none)* | User's email address when known (see [The email and `email_verified`](#the-email-and-email_verified)). |
+| `DisplayName` | *(none)* | Human-readable display name when known. |
+| `Provider` | *(none)* | Source identifier: `local`, `oidc:microsoft365`, `oidc:google`, `api-token`, or `unknown` (unmapped bearer). |
+| `TenantId` | `tenant_id` (string, omitted if none) | Primary tenant identifier for tenant isolation. |
+| `OrgIds` | `tenant_ids` (list) | Organization or group IDs from OIDC or `bifrost:org` (always `[]` for local login, so `auto-filter: tenant_id:tenant_ids` matches no rows). |
+| `Roles` | `roles` (list) | Roles granted to the user. |
+| `Permissions` | `permissions` (list) | Fine-grained grants from `user-context-function` or `IGrantResolver`; no shipped login fills it and raw `permissions` claims are ignored. |
+| `Grants` | *(none)* | Case-insensitive union of `Roles` and `Permissions` evaluated by policies. |
+| `Claims` | copied first | Extra provider claims copied into `UserContext` before mapped keys. |
+
+Raw HTTP principal claims also merge into `UserContext` under five rules:
+
+- **Array values:** Raw claims arrive as `string[]` (for example, `region`: `["us-east"]`).
+- **Case-insensitive keys:** `groups` and `Groups` merge into one key, and a raw claim never overwrites an existing key in another case.
+- **Protected mapped keys:** Raw `tenant_id` claims are ignored even when `tenant_id` is empty.
+- **SQL function precedence:** `user-context-function` runs after the mapper; its columns replace mapped keys (including `tenant_id`) and union into `roles` and `permissions`.
+- **Metadata lookup keys:** `TenantFilterTransformer` reads `tenant_id` (or `tenant-context-key`), `AuditMutationTransformer` reads `user-audit-key` (`user_id`, or `person_id` with `user-context-function`), and `AutoFilterTransformer` reads `auto-filter`; none change the keys `IdentityContextMapper` writes.
+
+### Changing claim keys
+
+Override tenant and audit lookup keys in root metadata:
+
+```text
+:root { tenant-context-key: org_id; user-audit-key: user_id; }
+```
+
+- **`tenant-context-key: org_id`** tells `TenantFilterTransformer` to read a single-valued raw claim or `user-context-function` column instead of `tenant_id` (never falling back to `tenant_id` or trusting client-sent wire context). Missing `org_id` fails with `Tenant context required but not found. Expected 'org_id' in user context for table 'public.orders'.` Multiple values fail with `Tenant context value is invalid for the target column.`
+- **`user-audit-key: user_id`** stamps actor columns. Avoid raw claims like `sub` (ASP.NET inbound mapping renames it, and raw claims arrive as arrays). Non-single values refuse writes, and clients can't supply `user-audit-key` through wire context.
+
+Map extra row filters with `auto-filter`:
+
+```text
+dbo.orders { auto-filter: organization_id:org_id,region_id:region; }
+```
+
+### Local auth endpoints and status codes
+
+Every local-auth endpoint returns `405` for the wrong HTTP method. All `POST` endpoints except `/auth/logout` (which reads no body) return `415` for non-JSON requests.
+
+| Endpoint | Method | Behavior |
+|---|---|---|
+| `/auth/login` | `POST` | This endpoint verifies `{"login","password"}` and opens a session or starts MFA (see the status table below). |
+| `/auth/logout` | `POST` | This endpoint revokes the server-side session, clears the cookie, and returns `204`. |
+| `/auth/session` | `GET` | This endpoint returns `200` `AppIdentity` JSON, `200` `{"status":"mfa-enrollment-required"}` during enrollment, `401` anonymously, or `403` without a subject. |
+| `/auth/password` | `POST` | This endpoint verifies `{"login","currentPassword","newPassword"}` (plus `"code"` or `"recoveryCode"` with MFA), revokes all sessions (`204`), or returns `400` `{"error":"password_policy","rule":"..."}`. |
+| `/auth/admin/revoke-sessions`, `/auth/admin/unlock`, `/auth/admin/reset-mfa` | `POST` | Enabled by `AdminRole`, these endpoints accept `{"userId":"..."}` (max 128 chars or `400`) and return `204` for admins, `403` for non-admins, and `401` anonymously. |
+
+#### `POST /auth/login` responses
+
+| Status | Body | Meaning |
+|---|---|---|
+| `204` | *(empty)* | Credentials pass without MFA and set a session cookie. |
+| `200` | `{"status":"mfa-required","challenge":"...","expiresAt":"..."}` | Password passes for an enrolled user; no cookie is set until `/auth/mfa/verify`. |
+| `200` | `{"status":"mfa-enrollment-required","challenge":null,"expiresAt":null}` | Password passes for an unenrolled user required to enroll; an enrollment-only cookie is set. |
+| `400` | *(empty)* | The JSON body is malformed or missing `login` or `password`. |
+| `401` | *(empty)* | The user is missing, disabled, or locked, or the password is wrong. |
+| `403` | `{"error":"password_expired"}` | The password exceeds `MaxPasswordAge`; no session opens. |
+| `403` | `{"error":"mfa_unavailable"}` | The user has MFA enabled, but `MfaKeyRef` was removed; no session opens. |
+| `405` | *(empty)* | The HTTP method isn't `POST`. |
+| `415` | *(empty)* | `Content-Type` isn't JSON. |
+| `429` | *(empty)* | The login rate cap was exceeded (audited as `rate-limited`). |
+
+#### MFA endpoints
+
+| Endpoint | Session | Body | Result |
+|---|---|---|---|
+| `/auth/mfa/verify` | Challenge | `{"challenge","code"}` or `recoveryCode` | A valid code sets a full cookie (`204`). A missing `challenge` returns `400`, bad tickets return `401` `{"error":"mfa_challenge_invalid"}`, and bad or replayed codes or locks return an empty `401`. |
+| `/auth/mfa/enroll` | Any | `{}` | Enrollment returns `200` (`{"secret","otpAuthUri","expiresAt","algorithm","digits","period"}`, `Cache-Control: no-store`) or `409` `{"error":"mfa_already_enabled"}`. |
+| `/auth/mfa/enroll/confirm` | Any | `{"code"}` | Confirmation enables MFA, revokes prior sessions, sets a full cookie, and returns `200` `{"recoveryCodes":[10 codes]}`. Errors return `400` `{"error":"mfa_enrollment_expired"}`, `400` `{"error":"mfa_code_invalid"}`, or `403` `{"error":"account_locked"}`. |
+| `/auth/mfa/recovery-codes` | Full | `{"code"}` or `recoveryCode` | Rotation replaces recovery codes, revokes all sessions, and re-issues a cookie (`200`). Errors return `409` `{"error":"mfa_not_enabled"}`, `400` `{"error":"mfa_code_invalid"}`, or `403` `{"error":"account_locked"}`. |
+| `/auth/mfa/disable` | Full | `{"code"}` or `recoveryCode` | Disabling MFA removes the second factor and revokes all sessions (`204`). Errors return `409` `{"error":"mfa_not_enabled"}`, `400` `{"error":"mfa_code_invalid"}`, or `403` `{"error":"account_locked"}`. |
+
+### Local auth options
+
+#### Table, path, and member-claim options
+
+| Option | Default | Effect |
+|---|---|---|
+| `UserTable` | `app_users` | This sets the table holding local user rows. |
+| `LoginColumn`, `IdColumn`, `PasswordHashColumn`, `DisplayNameColumn`, `TenantColumn`, `RolesColumn` | `email`, `id`, `password_hash`, `display_name`, `tenant_id`, `roles` | These set the column names mapped to local auth fields. |
+| `DisabledColumn` | none | A true or non-zero value in this column blocks sign-in and revokes sessions. |
+| `LoginPath`, `LogoutPath`, `SessionPath`, `PasswordChangePath`, `MfaPath`, `AdminPath` | `/auth/login`, `/auth/logout`, `/auth/session`, `/auth/password`, `/auth/mfa`, `/auth/admin` | These set the HTTP route paths for local auth endpoints. |
+| `MemberTable`, `MemberUserIdColumn`, `MemberHouseholdColumn` | none | These name the profile table and columns used together to attach a `household_id` claim at login. |
+
+#### Throttling, sessions, lockout, password policy, and admin options
+
+| Option | Default | Effect |
+|---|---|---|
+| `MaxLoginAttemptsPerSource` / `MaxLoginAttemptsPerAccount` | `20` / `10` | Login attempt caps per source IP and per login within `LoginAttemptWindow` (counted before password checking). |
+| `LoginAttemptWindow` | `5 min` | Sliding window shared by login and MFA rate caps. |
+| `SessionLifetime` / `SessionIdleTimeout` | `8 h` / `15 min` | Absolute session lifetime (max `3650 days`) and idle timeout (up to 1 min grace). |
+| `SessionRevalidationInterval` | `1 min` | Interval for re-reading the user row on active sessions. |
+| `MaxConcurrentSessions` | none | Maximum active sessions per user; newer sign-ins revoke the oldest. |
+| `LockoutThreshold` / `LockoutDuration` | `10` / `30 min` | Consecutive failures that lock the account and the lock duration (max `3650 days`; `null` until admin unlock). |
+| `PasswordHashIterations` | `210000` | PBKDF2-HMAC-SHA512 iteration count (minimum `210000`). |
+| `MinPasswordLength` / `MaxPasswordLength` | `12` / `256` | Character length bounds for new passwords. |
+| `PasswordRequiresLetterAndDigit` | `true` | New passwords must include at least one letter and one digit. |
+| `PasswordHistoryCount` | `4` | Prior passwords blocked from reuse (`0` to `24`, plus current password). |
+| `MaxPasswordAge` | none | Maximum password age; older or unrecorded passwords must rotate before login. |
+| `AdminRole` | none | Role name that enables `/auth/admin/*` endpoints. |
+
+#### MFA options
+
+| Option | Default | Effect |
+|---|---|---|
+| `RequireMfa` | `true` | Every local user must enroll MFA unless set to `false`. |
+| `RequireMfaForRoles` | empty | Listed roles still require MFA when `RequireMfa` is `false`. |
+| `MfaKeyRef` | none | Field-encryption key-ref (such as `config:mfa`) sealing TOTP secrets via `IRootKeyProvider` and `IDataEncryptionKeyStore`; `null` turns MFA off and fails startup if required. |
+| `MfaIssuer` | `BifrostQL` | Label displayed in authenticator apps (must not contain `:`). |
+| `MfaTotpAlgorithm` / `MfaTotpDigits` / `MfaTotpPeriodSeconds` | `Sha1` / `6` / `30` | Parameters for new TOTP enrollments (digits `6` to `8`, period `15` to `300` s). |
+| `MfaChallengeLifetime` / `MaxMfaChallengeAttempts` | `5 min` / `5` | Challenge ticket lifetime (max `15 min`) and wrong-code limit per ticket. |
+| `MfaEnrollmentTimeout` | `10 min` | Lifetime for unconfirmed enrollments and enrollment-only sessions. |
+| `MaxMfaAttemptsPerSource` / `MaxMfaAttemptsPerAccount` | `20` / `10` | MFA verify and enroll caps per source IP and per account within `LoginAttemptWindow`. |
+
+## Related
+
+- [Row and Column Authorization Policies](/BifrostQL/guides/authorization/): control what signed-in callers can read or write per table, row, and column.
+- [Multi-Tenant Org Model](/BifrostQL/guides/org-model/): wire tenant isolation, org hierarchies, and `user-context-function` patterns across tables.
+- [Compliance Controls (HIPAA, SOX, PCI)](/BifrostQL/guides/compliance-controls/): map local auth sessions, lockout, MFA, and audit events to compliance controls.
+- [Rotating Field-Encryption Keys](/BifrostQL/guides/field-encryption/): manage and rotate the `IRootKeyProvider` and `IDataEncryptionKeyStore` keys that seal TOTP secrets.

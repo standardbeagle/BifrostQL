@@ -83,6 +83,10 @@ apply each breaking or behaviour-change step on the way.
   to the `NOT NULL` column is refused. Where an `undo` would have to store a value the column refuses, such as a zero
   date in MySQL's strict mode with the binary log off, it lists the row as a conflict with `INVALID_VALUE` and goes on with the other rows.
   Remove `ConvertZeroDateTime=True` from the connection string if you set it, because it reads these dates as `0001-01-01`.
+- **A record saves when a field nobody touched is blank in a required column.** The editor's record form and the form
+  runner refused any edit of such a row ("is required"): a WordPress draft, for one, has an empty excerpt and no
+  publishing date. Both forms now check only the fields you changed, and the form runner, like the record form, sends
+  only those, so a save no longer writes old values back over someone else's change.
 - **An enum field reads a value stored in another spelling.** Where the column's collation ignores case (or the
   engine ignores trailing spaces), the foreign key accepts `OPEN` for the lookup value `open`, and the field read
   nothing; it now reads `OPEN`'s member. An enum member in a relationship filter or in a filtered update's `where`

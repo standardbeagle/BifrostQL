@@ -1,0 +1,125 @@
+WEBVTT
+
+00:00:00.063 --> 00:00:02.229
+This is Dana's products table.
+
+00:00:02.229 --> 00:00:05.118
+She saw the trail tent at 249 yesterday,
+
+00:00:05.418 --> 00:00:06.541
+and now it's 219.
+
+00:00:06.541 --> 00:00:08.722
+The row only keeps the new price.
+
+00:00:08.722 --> 00:00:10.572
+Next time, how does she know
+
+00:00:10.572 --> 00:00:12.621
+who changed the price and when?
+
+00:00:14.177 --> 00:00:17.094
+BifrostQL serves this SQL database as a GraphQL
+
+00:00:17.094 --> 00:00:19.701
+API. We add a history table and two rules.
+
+00:00:19.701 --> 00:00:21.625
+One says where the history goes
+
+00:00:21.625 --> 00:00:24.107
+and that the signed-in user is recorded.
+
+00:00:24.107 --> 00:00:26.093
+The other tracks name and price.
+
+00:00:27.539 --> 00:00:30.849
+The price was set back to 249 before the history
+
+00:00:30.849 --> 00:00:33.953
+starts. Now Dana and Sam each change it once:
+
+00:00:33.953 --> 00:00:37.263
+Dana lowers it to 199, and Sam raises it to 219.
+
+00:00:37.263 --> 00:00:39.746
+Their names come from their sign-in.
+
+00:00:40.790 --> 00:00:43.058
+We query productsHistory for product 1.
+
+00:00:43.358 --> 00:00:47.859
+There are two rows, each with a timestamp:
+
+00:00:47.859 --> 00:00:52.895
+Dana from 249 to 199, then Sam from 199 to 219.
+
+00:00:54.682 --> 00:00:56.402
+Nobody wants a row per sale.
+
+00:00:56.402 --> 00:00:58.369
+A stock change saves either way.
+
+00:00:58.369 --> 00:01:01.011
+Only the history has no row for it, because
+
+00:01:01.011 --> 00:01:02.916
+the rule tracks name and price.
+
+00:01:02.916 --> 00:01:04.636
+Sending 219 again saves too,
+
+00:01:04.936 --> 00:01:06.543
+so we still have two rows.
+
+00:01:07.839 --> 00:01:09.695
+Can someone fake the name?
+
+00:01:09.695 --> 00:01:12.337
+Sam sends 218 with actor set to Dana.
+
+00:01:12.637 --> 00:01:14.738
+The API rejects it with "In field
+
+00:01:14.738 --> 00:01:16.266
+'actor': Unknown field."
+
+00:01:16.266 --> 00:01:19.131
+A request can't put another name on a change.
+
+00:01:20.154 --> 00:01:21.118
+Here's the limit.
+
+00:01:21.118 --> 00:01:22.309
+Someone sets the tent
+
+00:01:22.309 --> 00:01:23.386
+to 1 in SQL Server.
+
+00:01:23.736 --> 00:01:25.449
+Direct SQL leaves no row,
+
+00:01:25.449 --> 00:01:27.711
+so productsHistory still has two.
+
+00:01:28.249 --> 00:01:31.792
+Dana sets it back to 249 through the API,
+
+00:01:31.792 --> 00:01:34.558
+so row three goes from 1 to 249.
+
+00:01:34.858 --> 00:01:36.386
+Row two ended at 219.
+
+00:01:36.386 --> 00:01:40.026
+The gap only shows once the next API change comes,
+
+00:01:40.026 --> 00:01:41.991
+and direct SQL has no name.
+
+00:01:42.683 --> 00:01:45.443
+Tracked API changes record who and when.
+
+00:01:45.443 --> 00:01:47.030
+Direct SQL has no name.
+

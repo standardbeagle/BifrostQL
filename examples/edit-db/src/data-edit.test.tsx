@@ -1458,6 +1458,58 @@ describe('DataEditDialog sends only what changed', () => {
     expect(detail).toEqual({ id: 5, tag: 'new' });
     expect(detail).not.toHaveProperty('meta');
   });
+
+  // A WordPress draft: post_excerpt is an empty NOT NULL text and
+  // post_date_gmt a zero date read as NULL. Save refused every edit of the row
+  // with "is required" on fields nobody had touched.
+  describe('on a row whose NOT NULL columns read blank', () => {
+    const required = { isNullable: false, required: true };
+    const posts = {
+      name: 'posts', graphQlName: 'posts', dbName: 'wp_posts', label: 'Posts', labelColumn: 'title',
+      primaryKeys: ['id'], singleJoins: [], multiJoins: [],
+      columns: [
+        column('id', { isPrimaryKey: true, isIdentity: true, isReadOnly: true, isNullable: false, paramType: 'Int!', dbType: 'bigint' }),
+        column('title', { ...required, dbType: 'varchar(200)' }),
+        column('excerpt', { ...required, dbType: 'varchar(200)' }),
+        column('date_gmt', { ...required, paramType: 'DateTime!', dbType: 'datetime' }),
+      ],
+    };
+    const openDraft = async () => {
+      schemaMock.schema.data = [posts];
+      schemaMock.schema.findTable.mockReturnValue(posts);
+      fetcherQuery.mockReset();
+      fetcherQuery.mockImplementation((query: string) =>
+        query.trimStart().startsWith('mutation')
+          ? Promise.resolve({ posts: 1 })
+          : Promise.resolve({ value: { data: [{ id: 7, title: 'Autumn route', excerpt: '', date_gmt: null }] } }));
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+      render(
+        <QueryClientProvider client={client}><FetcherProvider value={{ query: fetcherQuery } as unknown as GraphQLFetcher}>
+          <DataEditDialog table="posts" editId="7" onClose={() => {}} />
+        </FetcherProvider></QueryClientProvider>,
+      );
+      await waitFor(() => expect(document.getElementById('title')).toHaveValue('Autumn route'));
+      return document.getElementById('title')!;
+    };
+    const update = () => fetcherQuery.mock.calls.find(([q]) => String(q).includes('updateSingle'));
+
+    it('saves another field and leaves the blank ones alone', async () => {
+      const title = await openDraft();
+      fireEvent.blur(document.getElementById('excerpt')!);
+      fireEvent.change(title, { target: { value: 'Autumn route, 9 km' } });
+      fireEvent.click(screen.getByRole('button', { name: /Save/ }));
+      await waitFor(() => expect(update()).toBeDefined());
+      expect((update()![1] as { detail: unknown }).detail).toEqual({ id: 7, title: 'Autumn route, 9 km' });
+    });
+
+    it('still refuses a required field the user empties', async () => {
+      const title = await openDraft();
+      fireEvent.change(title, { target: { value: '' } });
+      fireEvent.click(screen.getByRole('button', { name: /Save/ }));
+      await waitFor(() => expect(title).toHaveAttribute('aria-invalid', 'true'));
+      expect(update()).toBeUndefined();
+    });
+  });
 });
 
 // H-33: Create on an empty required field said "Label is required."; typing

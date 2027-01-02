@@ -165,6 +165,9 @@ public sealed class MySqlZeroDateTests : IAsyncLifetime
     [InlineData("{ _lt: \"2026-02-01T00:00:00\" }", "2")]
     [InlineData("{ _neq: \"2026-07-01T00:00:00\" }", "2,3")]
     [InlineData("{ _gt: \"2026-02-01T00:00:00\" }", "3")]
+    [InlineData("{ _nin: [] }", "1,2,3")]
+    [InlineData("{ _in: [] }", "")]
+    [InlineData("{ _nin: [\"2026-07-01T00:00:00\"] }", "2,3")]
     public async Task A_filter_agrees_with_what_the_row_reads(string filter, string expected)
     {
         Assert.SkipWhen(_host is null, SkipReason);

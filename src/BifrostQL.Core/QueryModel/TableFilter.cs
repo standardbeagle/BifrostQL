@@ -355,6 +355,9 @@ namespace BifrostQL.Core.QueryModel
             }
 
             var comparison = CompareWithValue(dialect, parameters, column, columnRef, op, value);
+            // `_nin: []` names no value to differ from, so every row meets it, one with no date too.
+            if (op == FilterOperators.NIn && comparison.Parameters.Count == 0)
+                return comparison;
             return new ParameterizedSql(NoDate.Compared(dialect, column.Column, columnRef, comparison.Sql), comparison.Parameters);
         }
 

@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
+using System.Text;
 using System.Text.Json;
 using System.Threading.Tasks;
 using BifrostQL.Core.Model;
@@ -114,6 +116,111 @@ namespace BifrostQL.Core.Modules.History
             // 2. Record the payload-free tombstones.
             await MutationCommandExecutor.InsertOwnRows(
                 context.Connection!, context.Transaction, context.Dialect, historyTable, tombstones, TombstoneParameters, context.CancellationToken);
+        }
+
+        /// <summary>
+        /// Takes the cleared columns out of every image in the row's trail and adds one entry
+        /// (<c>op='clear'</c>, no images) that names them. The rest of each entry stays as it was.
+        /// Direct SQL on the clear's own transaction, like <see cref="EraseAsync"/>.
+        /// </summary>
+        public async ValueTask ClearAsync(HistoryRecord record, MutationObserverContext context)
+        {
+            var (connection, transaction, dialect) = (context.Connection!, context.Transaction, context.Dialect!);
+            var historyTable = ResolveHistoryTable(context.Model!, record.Table);
+            var entry = RowOf(record);
+            entry[MetadataKeys.History.Column.Op] = HistoryErasure.ClearOp;
+
+            // entity_id is the row's serialized primary key, so this reaches one row's trail only,
+            // as an erasure does.
+            string[] images = { MetadataKeys.History.Column.Before, MetadataKeys.History.Column.After };
+            var tableRef = dialect.TableReference(historyTable.TableSchema, historyTable.DbName);
+            var id = dialect.EscapeIdentifier(MetadataKeys.History.Column.Id);
+            var trail = new List<(object Id, string?[] Images)>();
+            await using (var select = connection.CreateCommand())
+            {
+                select.Transaction = transaction;
+                // Locking, so that it reads what is committed now and not the transaction's snapshot:
+                // whoever wrote an entry of this row held the row until its own commit.
+                select.CommandText =
+                    $"SELECT {id}, {string.Join(", ", images.Select(dialect.EscapeIdentifier))} FROM {tableRef}{dialect.UpdateLockTableHint} " +
+                    $"WHERE {HistoryErasure.TrailTest(dialect, historyTable, record.Entity, new[] { (string)entry[MetadataKeys.History.Column.EntityId]! })}" +
+                    $"{dialect.UpdateLockClause};";
+                DbParameterBinder.AddParameters(select, new Dictionary<string, object?>
+                {
+                    [MetadataKeys.History.Column.Entity] = record.Entity,
+                    [MetadataKeys.History.Column.EntityId] = entry[MetadataKeys.History.Column.EntityId],
+                });
+                await using var reader = await select.ExecuteReaderAsync(context.CancellationToken);
+                while (await reader.ReadAsync(context.CancellationToken))
+                    trail.Add((reader.GetValue(0), new[] { 1, 2 }.Select(i => reader.IsDBNull(i) ? null : Convert.ToString(reader.GetValue(i))).ToArray()));
+            }
+
+            var cleared = Retention.FieldClear.ValuesOf(record.Table, record.ChangedColumns).Keys.ToHashSet(StringComparer.OrdinalIgnoreCase);
+            foreach (var (entryId, stored) in trail)
+            {
+                var rewritten = new Dictionary<string, object?>();
+                for (var i = 0; i < images.Length; i++)
+                    if (stored[i] is { } image && WithoutColumns(image, cleared, record.Entity) is { } rest)
+                        rewritten[images[i]] = rest;
+                if (rewritten.Count == 0)
+                    continue;
+                var sql = $"UPDATE {tableRef} SET {string.Join(", ", rewritten.Keys.Select(c => DbParameterBinder.SetAssignment(dialect, historyTable, c)))} " +
+                          $"WHERE {DbParameterBinder.KeyComparison(dialect, historyTable, MetadataKeys.History.Column.Id, entryId)};";
+                rewritten[MetadataKeys.History.Column.Id] = entryId;
+                if (await MutationCommandExecutor.ExecuteCountedWrite(
+                        connection, transaction, dialect, sql, rewritten, cancellationToken: context.CancellationToken) != 1)
+                    throw new BifrostExecutionError("The change history moved while a row's columns were cleared from it.")
+                    {
+                        ErrorCode = BifrostExecutionError.ConflictCode,
+                    };
+            }
+
+            await MutationCommandExecutor.ExecuteNonQuery(
+                connection, transaction,
+                MutationCommandExecutor.BuildInsertInto(dialect, historyTable, tableRef, entry.Keys) + ";",
+                entry, cancellationToken: context.CancellationToken);
+        }
+
+        /// <summary>
+        /// <paramref name="image"/> without <paramref name="columns"/>, or null when it holds none of
+        /// them. An image that is no JSON object could hold a value unseen, so it refuses the clear.
+        /// </summary>
+        private static string? WithoutColumns(string image, IReadOnlySet<string> columns, string entity)
+        {
+            JsonDocument document;
+            try
+            {
+                document = JsonDocument.Parse(image);
+            }
+            catch (JsonException)
+            {
+                throw Unreadable();
+            }
+            using (document)
+            {
+                // The writer stores a null image as SQL NULL; a JSON null holds nothing either.
+                if (document.RootElement.ValueKind == JsonValueKind.Null)
+                    return null;
+                if (document.RootElement.ValueKind != JsonValueKind.Object)
+                    throw Unreadable();
+                if (!document.RootElement.EnumerateObject().Any(p => columns.Contains(p.Name)))
+                    return null;
+                using var buffer = new MemoryStream();
+                using (var json = new Utf8JsonWriter(buffer))
+                {
+                    json.WriteStartObject();
+                    foreach (var property in document.RootElement.EnumerateObject())
+                        if (!columns.Contains(property.Name))
+                            property.WriteTo(json);
+                    json.WriteEndObject();
+                }
+                return Encoding.UTF8.GetString(buffer.ToArray());
+            }
+
+            BifrostExecutionError Unreadable() => BifrostErrorSink.ServerFault(
+                "The row's change history could not be read, so the clear was refused.",
+                $"An entry in the change history of '{entity}' holds a 'before' or 'after' that is not a JSON object.",
+                nameof(HistoryTableWriter));
         }
 
         // An erasure's record holds no values, so its row is a tombstone once it says so.

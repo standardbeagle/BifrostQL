@@ -17,6 +17,9 @@ namespace BifrostQL.Core.Modules.Deferred;
 /// What the undo store keeps of a row an erasure removed (<see cref="HistoryErasure"/>): that the row was
 /// written, never its values. Each of its deltas stays as a tombstone, with its table, key and operation,
 /// <see cref="Erased"/> in place of the inverse and no images, and <see cref="DeferredUndoEngine"/> passes it over.
+/// <para>The same happens to what it keeps from before a row's <c>clear-columns</c> were cleared
+/// (<see cref="Retention.FieldClear"/>). An image short of those columns could not restore a deleted row, and
+/// the other columns alone would be a state the row never had.</para>
 /// </summary>
 public static class DeferredErasedRows
 {
@@ -37,7 +40,7 @@ public static class DeferredErasedRows
 
     /// <summary>
     /// Clears the images that the undo store holds of rows already erased, for every <c>erase</c> entry in the
-    /// model's history tables, and returns the number of deltas cleared. An erasure clears its row's deltas
+    /// model's history tables, and those older than a row's last <c>clear</c> entry, and returns the number of deltas cleared. An erasure clears its row's deltas
     /// itself; this brings a whole store in line with the history, after an upgrade or a restored backup. It can be
     /// run again at any time.
     /// <para>A row that went with an erased one through <c>ON DELETE CASCADE</c> is cleared too
@@ -53,8 +56,9 @@ public static class DeferredErasedRows
         var deltaTable = RequireDeltaTable(model);
         await using var connection = await WriteConnection.OpenAsync(connections, cancellationToken);
 
-        var erasures = await LoadErasuresAsync(model, connection, dialect, cancellationToken);
-        if (erasures.Count == 0)
+        var erasures = await LoadEntriesAsync(model, connection, dialect, HistoryErasure.EraseOp, cancellationToken);
+        var clears = await LoadEntriesAsync(model, connection, dialect, HistoryErasure.ClearOp, cancellationToken);
+        if (erasures.Count == 0 && clears.Count == 0)
             return 0;
 
         var tables = TablesByName(model);
@@ -70,6 +74,12 @@ public static class DeferredErasedRows
         var passed = new HashSet<string>(StringComparer.Ordinal);
         foreach (var delta in deltas)
         {
+            // A cleared row stays, and a clear leaves no delta of its own: what is newer is a later write's.
+            if (clears.TryGetValue(delta.Row, out var clearedAt) && delta.CreatedAt <= clearedAt)
+            {
+                ids.Add(delta.Id);
+                continue;
+            }
             if (!erasures.TryGetValue(delta.Row, out var erasedAt))
                 continue;
             // The delete that comes right after the entry is the erasure's own; any other delta there is a new row's.
@@ -83,7 +93,7 @@ public static class DeferredErasedRows
 
     /// <summary>
     /// Clears every delta of the rows of <paramref name="table"/> that <paramref name="keys"/> name, in one read of
-    /// the store, on the transaction that erases them. The rows' deltas are all committed by then: whoever wrote one
+    /// the store, on the transaction that erases them or clears their <c>clear-columns</c>. The rows' deltas are all committed by then: whoever wrote one
     /// held its row until its own commit.
     /// </summary>
     internal static async Task ClearRowsAsync(
@@ -140,7 +150,7 @@ public static class DeferredErasedRows
             new[] { ChangeSetDelta.Column.InverseOp }, new() { [ChangeSetDelta.Column.Id] = replayed.Id },
             forUpdate: true, context.CancellationToken);
         if (delta?[ChangeSetDelta.Column.InverseOp] is Erased)
-            throw new BifrostExecutionError("The row was erased and cannot be restored.")
+            throw new BifrostExecutionError("The row's earlier values were erased, so the change cannot be undone.")
             {
                 ErrorCode = BifrostExecutionError.ErasedCode,
             };
@@ -364,9 +374,9 @@ public static class DeferredErasedRows
         => RowKey.Of(model, tables.GetValueOrDefault(delta.Table), delta.Table,
             delta.BeforeImage ?? delta.AfterImage ?? delta.Pk).Exact;
 
-    /// <summary>When each erased row was last erased.</summary>
-    private static async Task<Dictionary<string, DateTimeOffset>> LoadErasuresAsync(
-        IDbModel model, DbConnection connection, ISqlDialect dialect, CancellationToken cancellationToken)
+    /// <summary>When the history last recorded <paramref name="op"/> for each row.</summary>
+    private static async Task<Dictionary<string, DateTimeOffset>> LoadEntriesAsync(
+        IDbModel model, DbConnection connection, ISqlDialect dialect, string op, CancellationToken cancellationToken)
     {
         var tables = TablesByName(model);
         var historyTables = tables.Values
@@ -377,7 +387,7 @@ public static class DeferredErasedRows
             .Select(name => ModelTableReference.Find(model, name))
             .OfType<IDbTable>()
             .Distinct();
-        var erasures = new Dictionary<string, DateTimeOffset>(StringComparer.Ordinal);
+        var entries = new Dictionary<string, DateTimeOffset>(StringComparer.Ordinal);
         foreach (var table in historyTables)
         {
             await using var command = connection.CreateCommand();
@@ -385,17 +395,17 @@ public static class DeferredErasedRows
                 $"SELECT {dialect.EscapeIdentifier(MetadataKeys.History.Column.Entity)}, {dialect.EscapeIdentifier(MetadataKeys.History.Column.EntityId)}, " +
                 $"{dialect.EscapeIdentifier(MetadataKeys.History.Column.ChangedAt)} FROM {dialect.TableReference(table.TableSchema, table.DbName)} " +
                 $"WHERE {dialect.EscapeIdentifier(MetadataKeys.History.Column.Op)}=@op";
-            Add(command, "@op", HistoryErasure.EraseOp);
+            Add(command, "@op", op);
             await using var reader = await command.ExecuteReaderAsync(cancellationToken);
             while (await reader.ReadAsync(cancellationToken))
             {
                 var row = RowOf(model, tables, new StoredDelta(reader.GetString(0), reader.GetString(1), BeforeImage: null, AfterImage: null));
                 var at = DeferredTimestamp.ReadUtc(reader.GetValue(2));
-                if (!erasures.TryGetValue(row, out var last) || last < at)
-                    erasures[row] = at;
+                if (!entries.TryGetValue(row, out var last) || last < at)
+                    entries[row] = at;
             }
         }
-        return erasures;
+        return entries;
     }
 
     /// <summary>

@@ -159,6 +159,11 @@ public sealed class MutationIntent
     internal Modules.Approval.ApprovedReplay? ApprovedReplay { get; init; }
 
     /// <summary>
+    /// Set on the update that clears a row's <c>clear-columns</c>, see <see cref="Modules.Retention.FieldClear"/>.
+    /// </summary>
+    internal Modules.Retention.FieldClear? Clear { get; init; }
+
+    /// <summary>
     /// The caller's operation id for this write, as the adapter's wire carried it (gRPC
     /// <c>idempotency-key</c> metadata, an MCP write tool's <c>operation_id</c> argument), or null.
     /// On a table that declares <c>operation-id</c> the write runs as a GraphQL write with an id
@@ -376,7 +381,7 @@ public sealed class MutationIntentExecutor : IMutationIntentExecutor
             RestoreHardDeleted = restore is { IsSoftDeleted: false },
             // Only BifrostQL's own engines hold these capabilities (see the refusal above).
             EnginePredicate = intent.HiddenColumnWrite is not null || intent.HiddenTableAccess is not null,
-            InitialMutationState = intent.ApprovedReplay?.ToMutationState(),
+            InitialMutationState = intent.ApprovedReplay?.ToMutationState() ?? intent.Clear?.ToMutationState(),
             WriteScope = writeScope,
             RecordsOperationId = writeScope is not null && !ReferenceEquals(writeScope, ambient),
             CancellationToken = cancellationToken,

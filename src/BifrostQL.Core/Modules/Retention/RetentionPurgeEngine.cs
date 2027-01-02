@@ -20,8 +20,9 @@ namespace BifrostQL.Core.Modules.Retention
 {
     /// <summary>
     /// Metadata-driven data-retention purge ENGINE. Runs the <c>retain</c> (hard-purge of
-    /// already-soft-deleted rows) and <c>ttl</c> (expire live rows) windows parsed by
-    /// <see cref="RetentionConfig"/> on a cadence, deleting expired rows STRICTLY through the
+    /// already-soft-deleted rows), <c>ttl</c> (expire live rows) and <c>clear-after</c> (empty the
+    /// <c>clear-columns</c> of rows that stay) windows parsed by
+    /// <see cref="RetentionConfig"/> on a cadence, deleting or clearing expired rows STRICTLY through the
     /// mutation pipeline so the purge can neither bypass a transformer nor cross a tenant
     /// boundary.
     ///
@@ -51,10 +52,15 @@ namespace BifrostQL.Core.Modules.Retention
     /// UPDATE could never touch — is physically removed. Because <c>retain</c> is anchored on the
     /// soft-delete column, it can never select a live row.</para>
     ///
+    /// <para><b>Clear routing.</b> <c>clear-after</c> routes an Update intent that carries a
+    /// <see cref="FieldClear"/>. It reads live and soft-deleted rows whose anchor is past the window and
+    /// that still hold a value in one of the columns, so no state is stored about what was cleared:
+    /// a cleared row is not read again, and one that got a new value is.</para>
+    ///
     /// <para><b>Bounded, throttled, resumable.</b> Each pass reads at most
-    /// <see cref="DefaultBatchSize"/> expired keys per (table, tenant, mode); each delete commits
+    /// <see cref="DefaultBatchSize"/> expired keys per (table, tenant, mode); each delete or clear commits
     /// in its OWN pipeline transaction, so there is no long-running transaction and no partial
-    /// batch. A crash mid-sweep leaves every already-committed delete in place; the next pass
+    /// batch. A crash mid-sweep leaves every already-committed write in place; the next pass
     /// re-reads the shrunken expired set and continues — progress is monotonic and never
     /// re-scans from zero.</para>
     ///
@@ -65,9 +71,9 @@ namespace BifrostQL.Core.Modules.Retention
     /// exposed (<see cref="IDbModel.Tables"/>) and hidden (<see cref="IDbModel.HiddenTables"/>)
     /// alike — and groups the views by physical table (the database the connection reports, plus
     /// schema and table name). Each physical table is swept at most ONCE per pass. The rule when
-    /// endpoints disagree: an endpoint that declares neither key has no opinion; every endpoint
-    /// that does declare one must declare the SAME purge — the same <c>retain</c>/<c>ttl</c>
-    /// windows and anchors, tenant column, soft-delete column and hard-delete role. When they
+    /// endpoints disagree: an endpoint that declares none of the keys has no opinion; every endpoint
+    /// that does declare one must declare the SAME retention — the same <c>retain</c>/<c>ttl</c>/<c>clear-after</c>
+    /// windows and anchors, cleared columns, tenant column, soft-delete column and hard-delete role. When they
     /// differ, or any endpoint's config for the table is invalid, the table is skipped this pass
     /// and an error logged (fail-closed): neither the shorter nor the longer window wins, because
     /// either choice purges against what one endpoint declared. An agreed table is swept through
@@ -148,7 +154,7 @@ namespace BifrostQL.Core.Modules.Retention
         /// <summary>
         /// The polling loop. Resolves every endpoint's model/connection lazily each pass, idles
         /// (without database access) while no endpoint opts any table into retention, so a reload
-        /// that adds <c>retain</c>/<c>ttl</c> is picked up on the next pass, and runs one bounded
+        /// that adds a retention key is picked up on the next pass, and runs one bounded
         /// purge pass per interval. Runs until <paramref name="cancellationToken"/> is signalled;
         /// never throws to the caller.
         /// </summary>
@@ -163,12 +169,12 @@ namespace BifrostQL.Core.Modules.Retention
                         var plan = PlanPhysicalTables(await LoadEndpointsAsync(_pathCache));
                         if (!plan.Any(p => p.DeclaresRetention))
                         {
-                            // No endpoint opts any table into retain/ttl on the CURRENT models: idle
+                            // No endpoint opts any table into retention on the CURRENT models: idle
                             // this pass without touching the database, but keep the loop alive. A
                             // schema or metadata reload can add retention later, and the next pass
                             // must see it; a non-retention host pays one cached model lookup per
                             // poll interval.
-                            _logger?.LogDebug("Retention purge idle: no table declares 'retain' or 'ttl'.");
+                            _logger?.LogDebug("Retention purge idle: no table declares 'retain', 'ttl' or 'clear-after'.");
                         }
                         else
                         {
@@ -212,25 +218,25 @@ namespace BifrostQL.Core.Modules.Retention
             var level = outcome.RowsFailed > 0 || outcome.SweepsFailed > 0 ? LogLevel.Warning : LogLevel.Information;
             _logger.Log(level,
                 "Retention purge pass finished: {TablesSwept} tables swept, {RowsPurged} rows purged, " +
-                "{TablesSkipped} tables skipped, {RowsFailed} rows failed, {SweepsFailed} sweeps failed.",
-                outcome.TablesSwept, outcome.RowsPurged, outcome.TablesSkipped, outcome.RowsFailed, outcome.SweepsFailed);
+                "{TablesSkipped} tables skipped, {RowsFailed} rows failed, {SweepsFailed} sweeps failed, {RowsCleared} rows cleared.",
+                outcome.TablesSwept, outcome.RowsPurged, outcome.TablesSkipped, outcome.RowsFailed, outcome.SweepsFailed, outcome.RowsCleared);
         }
 
         /// <summary>
         /// One purge pass over every retention-tracked table of ONE endpoint's model, hidden tables
         /// included. Per table the config read is fail-closed (an invalid config skips ONLY that
         /// table — never aborts the sweep, never widens a purge), tenants are enumerated for scoped
-        /// fan-out, and each (table, tenant) is swept for both <c>retain</c> and <c>ttl</c>. A host
+        /// fan-out, and each (table, tenant) is swept for each of <c>retain</c>, <c>ttl</c> and <c>clear-after</c> it declares. A host
         /// with several endpoints uses <see cref="PurgeEndpointsOnceAsync"/>, which sweeps each
         /// physical table once across all of them.
         /// </summary>
         /// <param name="dryRun">
-        /// When true, ENUMERATES the rows the pass would purge — via the SAME scoped
+        /// When true, ENUMERATES the rows the pass would purge or clear — via the SAME scoped
         /// selection read a live pass uses (<see cref="ReadExpiredKeysAsync"/>) — and reports
         /// them in <see cref="RetentionPurgeOutcome.Candidates"/> WITHOUT routing a single
-        /// Delete intent, so no row changes. Because the candidate set is produced by the
-        /// identical read a live pass then deletes, an operator can trust the dry-run report
-        /// as the exact set the next live pass will remove.
+        /// write intent, so no row changes. Because the candidate set is produced by the
+        /// identical read a live pass then writes from, an operator can trust the dry-run report
+        /// as the exact set the next live pass will take.
         /// </param>
         public Task<RetentionPurgeOutcome> PurgeOnceAsync(
             IDbModel model, IDbConnFactory connFactory, string? endpoint, CancellationToken cancellationToken,
@@ -266,7 +272,7 @@ namespace BifrostQL.Core.Modules.Retention
             var now = _clock();
             int tablesSwept = 0, rowsPurged = 0, tablesSkipped = 0;
             var candidates = dryRun ? new List<RetentionCandidate>() : null;
-            var failures = new PurgeFailures();
+            var tally = new PassTally();
 
             foreach (var physical in plan)
             {
@@ -294,7 +300,7 @@ namespace BifrostQL.Core.Modules.Retention
                     // One table that cannot be read must not stop the tables after it.
                     _logger?.LogError(ex, "Retention purge could not enumerate the tenants of '{Schema}.{Table}'; skipping it this pass.",
                         table.TableSchema, table.DbName);
-                    failures.Sweeps++;
+                    tally.SweepsFailed++;
                     continue;
                 }
 
@@ -309,7 +315,7 @@ namespace BifrostQL.Core.Modules.Retention
                     // Without them the pass would queue the same deletes again.
                     _logger?.LogError(ex, "Retention purge could not read which deletes of '{Schema}.{Table}' wait for approval; skipping it this pass.",
                         table.TableSchema, table.DbName);
-                    failures.Sweeps++;
+                    tally.SweepsFailed++;
                     continue;
                 }
 
@@ -320,15 +326,15 @@ namespace BifrostQL.Core.Modules.Retention
                     {
                         rowsPurged += await SweepTableForTenantAsync(
                             target.Model, table, target.Config, tenantColumn, tenant, target.Endpoint, now, cancellationToken,
-                            dryRun, candidates, failures, waiting);
+                            dryRun, candidates, tally, waiting);
                     }
                     catch (Exception ex) when (ex is not OperationCanceledException)
                     {
                         // A failed expired-row read skips this (table, tenant) only: later tenants and
-                        // tables still purge. Row-level delete failures never reach here.
+                        // tables still purge. Row-level failures never reach here.
                         _logger?.LogError(ex, "Retention purge of '{Schema}.{Table}' failed for one tenant; continuing with the rest.",
                             table.TableSchema, table.DbName);
-                        failures.Sweeps++;
+                        tally.SweepsFailed++;
                     }
                 }
             }
@@ -337,8 +343,9 @@ namespace BifrostQL.Core.Modules.Retention
                 tablesSwept, rowsPurged, tablesSkipped,
                 (IReadOnlyList<RetentionCandidate>?)candidates ?? Array.Empty<RetentionCandidate>())
             {
-                RowsFailed = failures.Rows,
-                SweepsFailed = failures.Sweeps,
+                RowsFailed = tally.RowsFailed,
+                SweepsFailed = tally.SweepsFailed,
+                RowsCleared = tally.RowsCleared,
             };
         }
 
@@ -374,7 +381,7 @@ namespace BifrostQL.Core.Modules.Retention
                         config = null;
                     }
 
-                    // An endpoint that declares neither key has no opinion about this table.
+                    // An endpoint that declares no retention has no opinion about this table.
                     if (config is { HasRetention: false })
                         continue;
 
@@ -396,7 +403,7 @@ namespace BifrostQL.Core.Modules.Retention
         }
 
         // The agreement rule (see the class remarks): every declaring view must be valid and
-        // describe the same purge, or the physical table is skipped this pass.
+        // describe the same retention, or the physical table is skipped this pass.
         private PhysicalTablePlan Decide(List<EndpointTableView> views)
         {
             var declares = views.Any(v => v.Config is not null);
@@ -410,7 +417,7 @@ namespace BifrostQL.Core.Modules.Retention
             {
                 _logger?.LogError(
                     "Endpoints '{Endpoint}' and '{OtherEndpoint}' declare different retention for '{Schema}.{Table}'; " +
-                    "skipping it until every endpoint that declares retention for the table declares the same purge.",
+                    "skipping it until every endpoint that declares retention for the table declares the same.",
                     first.Endpoint.Path, disagreeing.Endpoint.Path, first.Table.TableSchema, first.Table.DbName);
                 return new PhysicalTablePlan(null, declares);
             }
@@ -450,25 +457,30 @@ namespace BifrostQL.Core.Modules.Retention
         /// Sweeps one (table, tenant) for every retention mode it declares under a synthesized per-tenant system
         /// context. Internal so a test can prove tenant isolation is STRUCTURAL: running this under
         /// tenant A's synthesized context leaves tenant B's expired rows untouched because the
-        /// pipeline narrows every delete to tenant A — not because the engine filtered.
+        /// pipeline narrows every write to tenant A — not because the engine filtered. Returns the
+        /// purged rows; cleared and failed ones go into <paramref name="tally"/>.
         /// Rows in <paramref name="waiting"/> are passed over: their purge already waits for approval.
         /// </summary>
         internal async Task<int> SweepTableForTenantAsync(
             IDbModel model, IDbTable table, RetentionConfig config, string? tenantColumn,
             object? tenantValue, string? endpoint, DateTime now, CancellationToken cancellationToken,
-            bool dryRun = false, List<RetentionCandidate>? candidates = null, PurgeFailures? failures = null,
+            bool dryRun = false, List<RetentionCandidate>? candidates = null, PassTally? tally = null,
             IReadOnlySet<string>? waiting = null)
         {
             var purged = 0;
-            failures ??= new PurgeFailures();
+            tally ??= new PassTally();
 
             var sweep = new TableSweep(model, table, config, tenantColumn, tenantValue, endpoint, now);
 
             if (config.PurgesSoftDeleted)
-                purged += await SweepExpiredAsync(sweep, RetainMode(sweep), dryRun, candidates, failures, cancellationToken);
+                purged += await SweepExpiredAsync(sweep, RetainMode(sweep), dryRun, candidates, tally, cancellationToken);
 
             if (config.ExpiresLiveRows)
-                purged += await SweepExpiredAsync(sweep, TtlMode(sweep, waiting), dryRun, candidates, failures, cancellationToken);
+                purged += await SweepExpiredAsync(sweep, TtlMode(sweep, waiting), dryRun, candidates, tally, cancellationToken);
+
+            // After the purges, which take the row with its values where they apply.
+            if (config.ClearsFields)
+                tally.RowsCleared += await SweepExpiredAsync(sweep, ClearMode(sweep), dryRun, candidates, tally, cancellationToken);
 
             return purged;
         }
@@ -544,9 +556,65 @@ namespace BifrostQL.Core.Modules.Retention
             },
             waiting);
 
+        // clear-after: empty the clear-columns of live and soft-deleted rows alike.
+        private static ModeSweep ClearMode(TableSweep sweep)
+        {
+            var (table, config) = (sweep.Table, sweep.Config);
+            var readContext = sweep.TenantContext();
+            readContext[SoftDeleteModuleApi.IncludeDeletedKey] = true;
+            // The update sends the version it read, as any writer of the table has to.
+            var token = table.GetMetadataValue(MetadataKeys.Concurrency.Token)?.Trim() is { Length: > 0 } name
+                ? table.ColumnLookup[name].ColumnName
+                : null;
+
+            return new ModeSweep(
+                RetentionMode.Clear,
+                new ExpiredRowRead(config.ClearAnchorColumn!, sweep.Now - config.ClearWindow!.Value, readContext)
+                {
+                    Due = HoldsAValue(table, FieldClear.ValuesOf(table, config.ClearColumns)),
+                    AlsoRead = token,
+                },
+                row =>
+                {
+                    var clear = new FieldClear(
+                        table, config.ClearColumns,
+                        TableFilterFactory.Equals(table, config.ClearAnchorColumn!, row.StillExpired[config.ClearAnchorColumn!]));
+                    var data = new Dictionary<string, object?>(clear.Values, StringComparer.OrdinalIgnoreCase);
+                    if (token is not null)
+                        data[token] = row.AlsoRead;
+
+                    return new MutationIntent
+                    {
+                        Table = QualifiedName(table),
+                        Action = MutationIntentAction.Update,
+                        Data = data,
+                        PrimaryKey = row.PrimaryKey,
+                        UserContext = sweep.TenantContext(),
+                        Endpoint = sweep.Endpoint,
+                        HiddenTableAccess = HiddenTableAccess.Granted,
+                        Clear = clear,
+                    };
+                });
+        }
+
+        // Some column does not hold its cleared value yet. The engine names the columns, not a
+        // caller, so the guards on what a caller may filter by (an encrypted column) pass it over.
+        private static TableFilter HoldsAValue(IDbTable table, IReadOnlyDictionary<string, object?> cleared) => new()
+        {
+            FilterType = FilterType.Or,
+            Or = cleared.Select(column => new TableFilter
+            {
+                Table = table,
+                ColumnName = column.Key,
+                FilterType = FilterType.Join,
+                ServerDerived = true,
+                Next = new TableFilter { RelationName = FilterOperators.Neq, Value = column.Value, FilterType = FilterType.Relation },
+            }).ToList(),
+        };
+
         // The one read-then-write loop every mode shares. Reads expired rows in key order, a batch
         // at a time, each read starting after the last key the previous one returned, until a read
-        // comes back short or the pass has visited _maxRowsPerPass rows. Each delete commits on its
+        // comes back short or the pass has visited _maxRowsPerPass rows. Each write commits on its
         // own; one that throws (a row an FK or trigger refuses to let go) is logged, counted and
         // passed over, and the key cursor moves past it, so one poison row neither stops the pass
         // nor pins every later batch behind it. A pass that used up its rows leaves its last key in
@@ -554,10 +622,10 @@ namespace BifrostQL.Core.Modules.Retention
         // Dry-run walks the identical reads and reports them, and leaves _resumeAfter as it is.
         private async Task<int> SweepExpiredAsync(
             TableSweep target, ModeSweep mode, bool dryRun, List<RetentionCandidate>? candidates,
-            PurgeFailures failures, CancellationToken cancellationToken)
+            PassTally tally, CancellationToken cancellationToken)
         {
             var (table, waiting) = (target.Table, mode.Waiting);
-            var purged = 0;
+            var written = 0;
             var visited = 0;
             var sweep = new SweepKey(target.Endpoint, table.TableSchema, table.DbName, mode.Mode, target.TenantValue?.ToString());
             var after = _resumeAfter.GetValueOrDefault(sweep);
@@ -576,24 +644,24 @@ namespace BifrostQL.Core.Modules.Retention
                     : read;
                 visited += rows.Count;
 
-                // Dry-run reports the SAME candidate set the reads produce and routes NO delete —
+                // Dry-run reports the SAME candidate set the reads produce and routes NO write —
                 // see PurgeOnceAsync(dryRun).
                 if (dryRun)
-                    purged += ReportCandidates(candidates!, table, mode.Mode, target.TenantValue, rows);
+                    written += ReportCandidates(candidates!, table, mode.Mode, target.TenantValue, rows);
                 else
                     foreach (var row in rows)
                     {
                         cancellationToken.ThrowIfCancellationRequested();
                         try
                         {
-                            purged += (await _writer.ExecuteAsync(mode.Write(row), cancellationToken)).AffectedRows ?? 0;
+                            written += (await _writer.ExecuteAsync(mode.Write(row), cancellationToken)).AffectedRows ?? 0;
                         }
                         catch (Exception ex) when (ex is not OperationCanceledException)
                         {
                             // The key stays out of the log: it can be a personal identifier.
-                            _logger?.LogWarning(ex, "Retention {Mode} purge could not delete a row of '{Schema}.{Table}'; skipping it this pass.",
-                                mode.Mode, table.TableSchema, table.DbName);
-                            failures.Rows++;
+                            _logger?.LogWarning(ex, "Retention {Mode} purge could not {Write} a row of '{Schema}.{Table}'; skipping it this pass.",
+                                mode.Mode, mode.Mode == RetentionMode.Clear ? "clear" : "delete", table.TableSchema, table.DbName);
+                            tally.RowsFailed++;
                         }
                     }
 
@@ -617,7 +685,7 @@ namespace BifrostQL.Core.Modules.Retention
                 }
                 after = read[^1].PrimaryKey;
             }
-            return purged;
+            return written;
         }
 
         // One sweep's identity across passes: what _resumeAfter keeps a key for.
@@ -625,7 +693,7 @@ namespace BifrostQL.Core.Modules.Retention
 
         // Records the read's candidate keys into the dry-run report and returns their count.
         // The keys come straight from ReadExpiredKeysAsync — the SAME selection a live pass
-        // deletes — so the reported set equals what the next live pass removes.
+        // writes from — so the reported set equals what the next live pass takes.
         private static int ReportCandidates(
             List<RetentionCandidate> candidates, IDbTable table, RetentionMode mode,
             object? tenantValue, IReadOnlyList<ExpiredRow> rows)
@@ -700,7 +768,9 @@ namespace BifrostQL.Core.Modules.Retention
                 GraphQlName = table.GraphQlName,
                 Path = table.GraphQlName,
                 Limit = limit,
-                Filter = TableFilter.FromObject(filter, table),
+                Filter = read.Due is null
+                    ? TableFilter.FromObject(filter, table)
+                    : TableFilter.CombineAnd(TableFilter.FromObject(filter, table), read.Due),
             };
             // Select and order by the key columns so the bounded batch is deterministic and the
             // key cursor (KeysAfter) continues where the previous read stopped.
@@ -709,8 +779,9 @@ namespace BifrostQL.Core.Modules.Retention
                 query.ScalarColumns.Add(new GqlObjectColumn(keyColumn.ColumnName));
                 query.Sort.Add($"{keyColumn.ColumnName}_asc");
             }
-            if (!keyColumns.Any(c => string.Equals(c.ColumnName, anchorColumn, StringComparison.OrdinalIgnoreCase)))
-                query.ScalarColumns.Add(new GqlObjectColumn(anchorColumn));
+            foreach (var column in new[] { anchorColumn, read.AlsoRead }.OfType<string>())
+                if (!query.ScalarColumns.Any(c => string.Equals(c.DbDbName, column, StringComparison.OrdinalIgnoreCase)))
+                    query.ScalarColumns.Add(new GqlObjectColumn(column));
 
             var result = await reader.ExecuteAsync(new QueryIntent
             {
@@ -735,7 +806,11 @@ namespace BifrostQL.Core.Modules.Retention
                 if (!lookup.TryGetValue(anchorColumn, out var anchor))
                     throw new BifrostExecutionError(
                         $"Retention read for '{table.TableSchema}.{table.DbName}' did not return anchor column '{anchorColumn}'.");
-                keys.Add(new ExpiredRow(pk, new Dictionary<string, object?> { [anchorColumn] = anchor }));
+                object? also = null;
+                if (read.AlsoRead is { } alsoRead && !lookup.TryGetValue(alsoRead, out also))
+                    throw new BifrostExecutionError(
+                        $"Retention read for '{table.TableSchema}.{table.DbName}' did not return column '{alsoRead}'.");
+                keys.Add(new ExpiredRow(pk, new Dictionary<string, object?> { [anchorColumn] = anchor }, also));
             }
             return keys;
         }
@@ -822,8 +897,10 @@ namespace BifrostQL.Core.Modules.Retention
         // a delete's client columns into WHERE terms (TableMutationPipeline.SelectPredicateColumns),
         // so the delete matches only while the anchor still holds the value the read judged
         // expired. A session touched after the read, or a soft-deleted row restored after it,
-        // no longer matches and is left alone; the next pass re-reads it.
-        private sealed record ExpiredRow(IReadOnlyList<object?> PrimaryKey, IReadOnlyDictionary<string, object?> StillExpired);
+        // no longer matches and is left alone; the next pass re-reads it. A clear sets the same
+        // condition as its FieldClear.StillExpired.
+        private sealed record ExpiredRow(
+            IReadOnlyList<object?> PrimaryKey, IReadOnlyDictionary<string, object?> StillExpired, object? AlsoRead);
 
         // One (table, tenant) of one pass: what every mode's sweep of it shares.
         private sealed record TableSweep(
@@ -834,7 +911,12 @@ namespace BifrostQL.Core.Modules.Retention
         }
 
         // Which rows one mode finds expired, and the system context it reads them under.
-        private sealed record ExpiredRowRead(string AnchorColumn, DateTime Cutoff, IDictionary<string, object?> Context);
+        // Due narrows them further; AlsoRead is a column each row brings along for its write.
+        private sealed record ExpiredRowRead(string AnchorColumn, DateTime Cutoff, IDictionary<string, object?> Context)
+        {
+            public TableFilter? Due { get; init; }
+            public string? AlsoRead { get; init; }
+        }
 
         // What sets one mode apart in SweepExpiredAsync: its read, the write one expired row gets, and
         // the rows (PendingChangeStore.RowKey) it passes over because that write waits for approval.
@@ -843,12 +925,13 @@ namespace BifrostQL.Core.Modules.Retention
 
         private sealed record EndpointModel(string? Path, IDbModel Model, IDbConnFactory ConnFactory);
 
-        // Failures one pass contained instead of aborting on: rows whose delete threw, and
-        // (table, tenant) sweeps whose read threw.
-        internal sealed class PurgeFailures
+        // What one pass counts besides the purged rows: cleared rows, and the failures it contained
+        // instead of aborting on (rows whose write threw, (table, tenant) sweeps whose read threw).
+        internal sealed class PassTally
         {
-            public int Rows;
-            public int Sweeps;
+            public int RowsCleared;
+            public int RowsFailed;
+            public int SweepsFailed;
         }
 
         // One endpoint's view of one table. Config is null when that endpoint's config is invalid.
@@ -863,15 +946,18 @@ namespace BifrostQL.Core.Modules.Retention
         private sealed record SweepTarget(
             string? Endpoint, IDbModel Model, IDbConnFactory ConnFactory, IDbTable Table, RetentionConfig Config);
 
-        // Everything that decides what a purge of a table does. Two endpoints agree on a physical
+        // Everything that decides what retention does to a table. Two endpoints agree on a physical
         // table only when these are equal.
         private readonly record struct RetentionShape(
             TimeSpan? RetainWindow, string RetainAnchor, TimeSpan? TtlWindow, string TtlAnchor,
+            TimeSpan? ClearWindow, string ClearAnchor, string ClearColumns,
             string TenantColumn, string SoftDeleteColumn, string HardDeleteRole)
         {
             public static RetentionShape Of(IDbTable table, RetentionConfig config) => new(
                 config.RetainWindow, StringNormalizer.Normalize(config.RetainAnchorColumn),
                 config.TtlWindow, StringNormalizer.Normalize(config.TtlAnchorColumn),
+                config.ClearWindow, StringNormalizer.Normalize(config.ClearAnchorColumn),
+                string.Join(",", config.ClearColumns.Select(c => StringNormalizer.Normalize(c)).Order(StringComparer.Ordinal)),
                 StringNormalizer.Normalize(NormalizeTenantColumn(table)),
                 StringNormalizer.Normalize(table.GetMetadataValue(MetadataKeys.SoftDelete.Column)),
                 table.GetMetadataValue(MetadataKeys.SoftDelete.HardDeleteRole)?.Trim() ?? "");
@@ -883,13 +969,16 @@ namespace BifrostQL.Core.Modules.Retention
     /// <see cref="TablesSwept"/> tables had retention applied, <see cref="RowsPurged"/> rows were
     /// actually deleted (scoped-away no-ops do not count), and <see cref="TablesSkipped"/> tables
     /// were skipped fail-closed on an invalid config. <see cref="Candidates"/> is populated ONLY
-    /// on a dry-run pass — the rows the pass WOULD purge, read via the same selection path a live
-    /// pass deletes — and is empty for a live pass.
+    /// on a dry-run pass — the rows the pass WOULD purge or clear, read via the same selection path a live
+    /// pass writes from — and is empty for a live pass.
     /// </summary>
     public readonly record struct RetentionPurgeOutcome(
         int TablesSwept, int RowsPurged, int TablesSkipped, IReadOnlyList<RetentionCandidate> Candidates)
     {
-        /// <summary>Rows whose delete threw; each was logged and passed over. The next pass retries them.</summary>
+        /// <summary>Rows that stay and had their <c>clear-columns</c> cleared.</summary>
+        public int RowsCleared { get; init; }
+
+        /// <summary>Rows whose delete or clear threw; each was logged and passed over. The next pass retries them.</summary>
         public int RowsFailed { get; init; }
 
         /// <summary>(table, tenant) sweeps whose read threw; each was logged and the pass went on.</summary>
@@ -904,13 +993,16 @@ namespace BifrostQL.Core.Modules.Retention
 
         /// <summary>Hard-purge of an already-soft-deleted row (<c>retain</c>).</summary>
         Retain,
+
+        /// <summary>Clearing the <c>clear-columns</c> of a row that stays (<c>clear-after</c>).</summary>
+        Clear,
     }
 
     /// <summary>
-    /// One row a dry-run pass reports it WOULD purge: the <see cref="Table"/> DB name, the
+    /// One row a dry-run pass reports it WOULD purge or clear: the <see cref="Table"/> DB name, the
     /// <see cref="Mode"/> that selected it, the <see cref="Tenant"/> the sweep scoped to (null
     /// for a non-tenant table), and its positional <see cref="PrimaryKey"/>. Produced by the
-    /// same scoped read a live pass deletes, so a live pass then removes exactly this set.
+    /// same scoped read a live pass writes from, so a live pass then takes exactly this set.
     /// </summary>
     public readonly record struct RetentionCandidate(
         string Table, RetentionMode Mode, object? Tenant, IReadOnlyList<object?> PrimaryKey);

@@ -98,8 +98,8 @@ namespace BifrostQL.Core.Modules.Cdc
             };
 
             var deferred = DeferredConfig.FromTable(context.Table);
-            // An erasure has no change set to wait for: it cannot be undone.
-            if (deferred.HoldEvents && !HistoryErasure.Erases(context))
+            // An erasure or a clear has no change set to wait for: it cannot be undone.
+            if (deferred.HoldEvents && !HistoryErasure.Erases(context) && Retention.FieldClear.Of(context.MutationState) is null)
             {
                 if (!DeferredDeltaMutationHook.TryGetActiveChangeSetId(context.TransactionState, out var changeSetId))
                     throw new BifrostExecutionError("CDC hold requires an active deferred change set in the mutation transaction.");

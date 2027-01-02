@@ -72,6 +72,19 @@ apply each breaking or behaviour-change step on the way.
 
 ## Unreleased
 
+- **Personal columns can be cleared from a row while the row stays.** `retain` and `ttl` delete whole rows, and an
+  update that empties a column leaves the old value in the change history. In versions after NuGet `0.4.1326`,
+  `clear-columns: name, email` with `clear-after: 30d after closed_at` empties those columns once the time has passed,
+  on live and on soft-deleted rows: `null` where the column may be null, empty text where it is `NOT NULL`. In the same
+  transaction the old values leave every `before` and `after` of the row's history and its stored undo records, and the
+  history gets one entry with `op` `clear` that names the columns and holds no value. An undo of a change from before the
+  clear passes that row over with `ERASED`. The retention service does it in its normal pass, with the same dry run,
+  and its log line ends with the number of rows cleared. A value entered later is cleared again by the next pass. An
+  encrypted column is cleared with its blind index. Model load refuses a column that cannot be cleared or that another
+  rule reads, and the combination with `approval: enabled`. A `history-writer` plugin takes part by implementing
+  `IHistoryWriter.ClearAsync`; without it, the clear of a row is refused and rolled back. Out of reach, as for a purge:
+  rows already deleted from the table, other tables, outbox rows and delivered events, pending changes, stored operation
+  results, uploaded files, backups, logs, replicas and encryption keys. `bifrost undo-scrub` follows `clear` entries too.
 - **A MySQL or MariaDB zero date (`0000-00-00`) reads as `null`, and its row can be read.** WordPress stores that value
   in `post_date_gmt` for every draft, and up to NuGet 0.4.1326 one draft made every read of those columns fail. In
   versions after NuGet 0.4.1326 a date with a zero month or day reads as `null` too, and no connection string option is

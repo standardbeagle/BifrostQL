@@ -51,6 +51,9 @@ namespace BifrostQL.Core.Modules.History
         /// <summary>The <c>op</c> value recorded for an erasure tombstone row.</summary>
         public const string EraseOp = "erase";
 
+        /// <summary>The <c>op</c> value of the entry that says which columns of a row were cleared (<c>clear-columns</c>).</summary>
+        public const string ClearOp = "clear";
+
         /// <summary>
         /// Whether this mutation's user context carries the unforgeable erasure marker. True
         /// ONLY when the value under <see cref="ContextKey"/> is reference-equal to
@@ -90,12 +93,18 @@ namespace BifrostQL.Core.Modules.History
         internal static string BuildTrailPurgeSql(
             ISqlDialect dialect, IDbTable historyTable, string historyTableRef, string entity, IReadOnlyList<string> entityIds)
         {
+            return $"DELETE FROM {historyTableRef} WHERE {TrailTest(dialect, historyTable, entity, entityIds)};";
+        }
+
+        /// <summary>The condition that holds for the trail rows of <paramref name="entityIds"/>, as the erasure's DELETE binds it.</summary>
+        internal static string TrailTest(ISqlDialect dialect, IDbTable historyTable, string entity, IReadOnlyList<string> entityIds)
+        {
             var entityTest = Resolvers.DbParameterBinder.KeyComparison(
                 dialect, historyTable, MetadataKeys.History.Column.Entity, entity);
             var entityIdTest = entityIds.Count == 1
                 ? Resolvers.DbParameterBinder.KeyComparison(dialect, historyTable, MetadataKeys.History.Column.EntityId, entityIds[0])
                 : Resolvers.DbParameterBinder.KeyIsAnyOf(dialect, historyTable, MetadataKeys.History.Column.EntityId, entityIds, EntityIdParameter);
-            return $"DELETE FROM {historyTableRef} WHERE {entityTest} AND {entityIdTest};";
+            return $"{entityTest} AND {entityIdTest}";
         }
 
         internal static string EntityIdParameter(int index)

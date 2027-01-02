@@ -6,14 +6,15 @@ using BifrostQL.Core.Resolvers;
 namespace BifrostQL.Tool.Commands;
 
 /// <summary>
-/// Clears from the undo store the values of rows that the change history records as erased
+/// Clears from the undo store the values of rows that the change history records as erased or
+/// cleared
 /// (<see cref="DeferredErasedRows.ClearRecordedErasuresAsync"/>). The model is the one serve builds:
 /// the config file's rules name the history tables.
 /// </summary>
 public sealed class UndoScrubCommand : ICommand
 {
     public string Name => "undo-scrub";
-    public string Description => "Clear erased rows' values from the undo store";
+    public string Description => "Clear the values of erased and cleared rows from the undo store";
 
     public async Task<int> ExecuteAsync(ToolConfig config, OutputFormatter output)
     {
@@ -39,7 +40,7 @@ public sealed class UndoScrubCommand : ICommand
             if (output.IsJsonMode)
                 output.WriteJson(new { success = true, cleared });
             else
-                output.WriteSuccess($"Cleared {cleared} stored change(s) of erased rows.");
+                output.WriteSuccess($"Cleared {cleared} stored change(s) of erased or cleared rows.");
             return 0;
         }
         catch (Exception ex) when (ex is DbException or BifrostExecutionError)

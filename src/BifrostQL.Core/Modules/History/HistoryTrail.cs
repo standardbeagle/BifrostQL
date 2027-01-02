@@ -2,7 +2,6 @@ using System.Data;
 using System.Data.Common;
 using BifrostQL.Core.Auth;
 using BifrostQL.Core.Model;
-using BifrostQL.Core.Modules.Validation;
 using BifrostQL.Core.QueryModel;
 using BifrostQL.Core.Resolvers;
 using static BifrostQL.Core.Model.MetadataKeys.History;
@@ -107,14 +106,28 @@ internal sealed class HistoryTrail
             : (_dialect.UpdateLockTableHint, _dialect.UpdateLockClause);
         var (own, kept) = await JudgeAsync(await LoadAsync(images, _ => true, hint, clause));
         kept.RemoveAll(entry => !matters(entry.Images));
-        if (kept.Count > 0)
-            BifrostErrorSink.Handled(nameof(HistoryTrail),
-                $"{action} of '{_entity}' kept {kept.Count} entries of '{_historyTable.TableSchema}.{_historyTable.DbName}' " +
-                $"under the same key: {kept.Count(entry => entry.Scope == Scope.None)} with no value in '{_scopeColumn}' and " +
-                $"{kept.Count(entry => entry.Scope == Scope.Other)} with another value than the row's. They may belong to an earlier row; {advice}. " +
-                $"Entry ids: {string.Join(", ", kept.Take(ReportedIds).Select(entry => entry.Id))}" +
-                (kept.Count > ReportedIds ? ", ..." : "") + ".");
+        ReportKept(
+            nameof(HistoryTrail), action, _entity, _historyTable, _scopeColumn,
+            kept.Select(entry => (entry.Id, entry.Scope == Scope.None)).ToList(), advice);
         return own;
+    }
+
+    /// <summary>
+    /// Logs the entries of <paramref name="store"/> that a purge or clear left under the key of its row, because their
+    /// tenant is not the row's or is not known.
+    /// </summary>
+    internal static void ReportKept(
+        string site, string action, string entity, IDbTable store, string? scopeColumn, IReadOnlyList<(object Id, bool Unknown)> kept, string advice)
+    {
+        if (kept.Count == 0)
+            return;
+        var unknown = kept.Count(entry => entry.Unknown);
+        BifrostErrorSink.Handled(site,
+            $"{action} of '{entity}' kept {kept.Count} entries of '{store.TableSchema}.{store.DbName}' " +
+            $"under the same key: {unknown} with no value in '{scopeColumn}' and " +
+            $"{kept.Count - unknown} with another value than the row's. They may belong to an earlier row; {advice}. " +
+            $"Entry ids: {string.Join(", ", kept.Take(ReportedIds).Select(entry => entry.Id))}" +
+            (kept.Count > ReportedIds ? ", ..." : "") + ".");
     }
 
     /// <summary>
@@ -267,31 +280,11 @@ internal sealed class HistoryTrail
                 || RowKey.ValuesOf(_trail._model, _trail._table, storedId) is not { } stored)
                 return false;
             foreach (var column in _trail._table.KeyColumns)
-            {
-                var (left, right) = (row[column.ColumnName], stored[column.ColumnName]);
-                if (Equals(left, right))
-                    continue;
-                if (left is string l && right is string r && DeclaredTypeFacts.PadsText(_trail._dialect, column) && l.TrimEnd(' ') == r.TrimEnd(' '))
-                    continue;
-                if (left is not string a || right is not string b || ValidationRules.IsBinaryType(column.DataType) || !await AreOneAsync(column, a, b))
+                if (!await ColumnEquality.HoldsAsync(
+                        _trail._connection, _trail._transaction, _trail._dialect, _trail._table, column,
+                        row[column.ColumnName], stored[column.ColumnName], _trail._cancellationToken))
                     return false;
-            }
             return true;
-        }
-
-        // The column lends its type and collation to the first value through a UNION ALL that reads none of its rows:
-        // a purged row is gone, and only SQL Server's schema read names a column's collation.
-        private async Task<bool> AreOneAsync(ColumnDto column, string row, string stored)
-        {
-            var (dialect, table) = (_trail._dialect, _trail._table);
-            await using var command = _trail._connection.CreateCommand();
-            command.Transaction = _trail._transaction;
-            command.CommandText =
-                $"SELECT COUNT(*) FROM (SELECT {dialect.EscapeIdentifier(column.ColumnName)} FROM {dialect.TableReference(table.TableSchema, table.DbName)} WHERE 1=0 " +
-                $"UNION ALL SELECT {dialect.CastParameterReference("@row_key", column.ParameterDataType)}) {dialect.EscapeIdentifier("row_key")} " +
-                $"WHERE {DbParameterBinder.KeyComparison(dialect, table, column.ColumnName, stored, "stored_key")};";
-            DbParameterBinder.AddParameters(command, new Dictionary<string, object?> { ["row_key"] = row, ["stored_key"] = stored });
-            return Convert.ToInt64(await command.ExecuteScalarAsync(_trail._cancellationToken)) > 0;
         }
     }
 }

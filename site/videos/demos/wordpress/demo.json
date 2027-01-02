@@ -1,0 +1,88 @@
+{
+  "name": "wordpress",
+  "posterAt": 66.5,
+  "setup": {
+    "upstream": "./upstream.mjs",
+    "waitFor": "http://127.0.0.1:5401/",
+    "upstreamReadyMs": 180000
+  },
+  "segments": [
+    {
+      "id": "film",
+      "type": "browser",
+      "raw": true,
+      "contentFrame": "app",
+      "url": "http://127.0.0.1:5401/",
+      "script": "./segments/film.mjs",
+      "keep": [
+        [
+          "mark:open",
+          "end"
+        ]
+      ],
+      "endAt": "mark:tagline-0.7"
+    },
+    {
+      "id": "card-outro",
+      "title": "Try BifrostQL on your WordPress database",
+      "sub": "BifrostQL is a .NET library that reads your WordPress MySQL database and serves it as a GraphQL API."
+    }
+  ],
+  "narration": {
+    "segments": [
+      {
+        "id": "n1",
+        "text": "Tom Okafor writes the Ridge & River hiking blog and wants a trail finder, but the blog's API doesn't show length or difficulty."
+      },
+      {
+        "id": "n2",
+        "text": "The WordPress REST API lists the three posts, but the author is just the number 1 and there's no trail length. WordPress leaves custom fields out by default."
+      },
+      {
+        "id": "n3",
+        "text": "The trail finder settings Tom needs fit in one short file. BifrostQL is a .NET library that reads your schema and serves a GraphQL API. It connects to the same database, with nothing installed in WordPress."
+      },
+      {
+        "id": "n4",
+        "text": "Tom closes everything first, then opens posts, custom fields, and authors, <#0.15#> and only for reading."
+      },
+      {
+        "id": "n5",
+        "text": "BifrostQL knows WordPress tables, so the custom fields come back with the post. <#0.2#> One request returns Alder Ridge at sunrise with its author, difficulty, and length."
+      },
+      {
+        "id": "n6",
+        "text": "The trail finder loads three cards by Tom Okafor, like Alder Ridge at sunrise, 8.5 kilometers, hard. Nobody wrote any PHP.",
+        "minimax": {
+          "emotion": "happy"
+        }
+      },
+      {
+        "id": "n7",
+        "text": "Tom sets Autumn route to Published in WordPress and presses Update. The trail finder shows it on the next load, <#0.2#> with no export or sync job.",
+        "minimax": {
+          "emotion": "happy"
+        }
+      },
+      {
+        "id": "n8",
+        "text": "A request to rename a post through the API is denied. Editing stays in WordPress.",
+        "minimax": {
+          "emotion": "calm"
+        }
+      },
+      {
+        "id": "n9",
+        "text": "The trail finder's request without a sign-in gets a 401. A stranger reads nothing.",
+        "minimax": {
+          "emotion": "calm"
+        }
+      },
+      {
+        "id": "n10",
+        "at": "card-outro+0.35",
+        "text": "Tom publishes in WordPress; the trail finder stays current."
+      }
+    ]
+  }
+}

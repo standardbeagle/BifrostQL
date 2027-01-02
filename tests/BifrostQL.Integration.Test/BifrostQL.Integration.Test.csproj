@@ -57,11 +57,16 @@
 		<ProjectReference Include="..\..\src\data\BifrostQL.Ngsql\BifrostQL.Ngsql.csproj" />
 		<ProjectReference Include="..\..\src\data\BifrostQL.MySql\BifrostQL.MySql.csproj" />
 		<ProjectReference Include="..\..\src\data\BifrostQL.SqlServer\BifrostQL.SqlServer.csproj" />
-		<!-- The CLI commands that read a database, on every engine (Cli/). -->
-		<ProjectReference Include="..\..\src\BifrostQL.Tool\BifrostQL.Tool.csproj" />
+		<!-- The CLI commands that read a database, on every engine (Cli/). The tool is net10.0,
+		     so the release tier's net9.0 build leaves both out. -->
+		<ProjectReference Include="..\..\src\BifrostQL.Tool\BifrostQL.Tool.csproj" Condition="'$(TargetFramework)'!='net9.0'" />
 		<!-- TestDatabases.CreateAsync: every scratch SQL Server/Postgres/MySQL database, plus the
 		     outcome-tracking test framework registered in TestFramework.cs. -->
 		<ProjectReference Include="..\BifrostQL.TestDb\BifrostQL.TestDb.csproj" />
+	</ItemGroup>
+
+	<ItemGroup Condition="'$(TargetFramework)'=='net9.0'">
+		<Compile Remove="Cli\**" />
 	</ItemGroup>
 
 	<ItemGroup>

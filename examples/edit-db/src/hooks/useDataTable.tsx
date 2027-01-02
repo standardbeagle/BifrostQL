@@ -225,7 +225,7 @@ function buildJoinColumn(
                 const keyParts = (anchorJoin.sourceColumnNames ?? [c.name]).map((name) => row.original[name]);
                 // A composite key with a NULL part references no row (MATCH SIMPLE).
                 if (keyParts.some((part) => part === null || part === undefined)) return format(value);
-                return <UnmatchedKey value={composite ? undefined : value} tableLabel={joinSchema?.label ?? anchorJoin.destinationTable}>{format(value)}</UnmatchedKey>;
+                return <UnmatchedKey value={composite ? undefined : value} paramType={c.paramType} tableLabel={joinSchema?.label ?? anchorJoin.destinationTable}>{format(value)}</UnmatchedKey>;
             }
             const joinedPk = getJoinedRowPkValue(joined, joinSchema);
             // The destination table is not in the schema (or the row carries no

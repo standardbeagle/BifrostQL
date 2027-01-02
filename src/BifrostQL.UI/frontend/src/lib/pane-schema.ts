@@ -27,6 +27,8 @@ export interface PaneColumn { dbName: string; graphQlName: string; label: string
 export interface PaneForeignLabel {
   field: string;
   labelColumn: string;
+  /** The GraphQL type of the foreign-key column: says whether a 0 no row has means "none". */
+  keyType?: string;
   /**
    * The linked table and the column the key points at, for surfaces that hold
    * only the key (a pivot row key, a chart category): they look the labels up
@@ -67,7 +69,7 @@ export function toPaneTables(wire: readonly WireTable[], maxQueryRows?: number |
       const labelColumn = ownLabel ?? linkedKey;
       if (!labelColumn) continue;
       const lookup = linkedKey ? { table: target.graphQlName, keyColumn: linkedKey, tableLabel: labelOf(target) } : undefined;
-      if (column && !foreignLabels[column.graphQlName]) foreignLabels[column.graphQlName] = { field: join.fieldName, labelColumn, ...(lookup ? { lookup } : {}) };
+      if (column && !foreignLabels[column.graphQlName]) foreignLabels[column.graphQlName] = { field: join.fieldName, labelColumn, ...(column.paramType ? { keyType: column.paramType } : {}), ...(lookup ? { lookup } : {}) };
     }
     return {
       ...(maxQueryRows ? { maxQueryRows } : {}),
@@ -171,7 +173,7 @@ export function paneCellValue(row: Record<string, unknown>, column: string, fore
   const linkedRow = link ? row[link.field] as Record<string, unknown> | null | undefined : undefined;
   const value = row[column];
   if (link && linkedRow === null && value !== null && value !== undefined && value !== '') {
-    return unmatchedKeyText(value, link.lookup?.tableLabel ?? humanizeTableName(link.lookup?.table ?? link.field));
+    return unmatchedKeyText(value, link.lookup?.tableLabel ?? humanizeTableName(link.lookup?.table ?? link.field), link.keyType);
   }
   const linked = link ? linkedRow?.[link.labelColumn] : undefined;
   return linked === null || linked === undefined || linked === '' ? value : linked;
@@ -190,7 +192,7 @@ export type ForeignLabelMaps = Readonly<Record<string, ForeignLabelMap>>;
 export async function fetchForeignLabels(fetcher: GraphQLFetcher, link: PaneForeignLabel, keys: readonly unknown[], signal?: AbortSignal): Promise<Map<string, string>> {
   const lookup = link.lookup;
   if (!lookup || !GRAPHQL_NAME.test(lookup.table)) return new Map();
-  return fetchEditorForeignLabels(fetcher, { field: lookup.table, filterType: tableFilterTypeName(lookup.table), keyColumn: lookup.keyColumn, labelColumn: link.labelColumn, tableLabel: lookup.tableLabel }, keys, signal);
+  return fetchEditorForeignLabels(fetcher, { field: lookup.table, filterType: tableFilterTypeName(lookup.table), keyColumn: lookup.keyColumn, labelColumn: link.labelColumn, tableLabel: lookup.tableLabel, keyType: link.keyType }, keys, signal);
 }
 
 /**

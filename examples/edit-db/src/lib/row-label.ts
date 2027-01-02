@@ -14,6 +14,7 @@
  */
 import type { Table } from '../types/schema';
 import { pkColumnsOf } from './row-id';
+import { isNumericScalar } from './scalar-types';
 
 type LabelTable = Pick<Table, 'labelColumn' | 'primaryKeys' | 'columns'>;
 
@@ -74,23 +75,27 @@ export function ownRowLabel(row: Record<string, unknown> | undefined, table: Lab
  * table (an orphan: a legacy table with no constraint, a link inferred from
  * column names, a constraint created NOCHECK): the stored key, then that
  * nothing matched, so it never reads as NULL or as a linked row's label.
- * `tableLabel` is the linked table's display label. Every surface that names
+ * `tableLabel` is the linked table's display label, `keyType` the GraphQL type
+ * of the column that holds the key (isNoLinkKey). Every surface that names
  * a linked row (grid cell, record dialog, form runner, subform, filter chip,
  * grouped-grid bucket, the desktop UI's pivot, charts and reports) says it
  * through here.
  */
-export function unmatchedKeyText(key: unknown, tableLabel: string): string {
-    return `${text(key)} (${isNoLinkKey(key) ? 'none' : unmatchedRowPhrase(tableLabel)})`;
+export function unmatchedKeyText(key: unknown, tableLabel: string, keyType?: string): string {
+    return `${text(key)} (${isNoLinkKey(key, keyType) ? 'none' : unmatchedRowPhrase(tableLabel)})`;
 }
 
 /**
  * Whether a foreign key that names no row says "none" rather than points at a
  * lost row: a database without constraints often stores 0 for no link, as
- * WordPress does for a post with no parent and a comment with no user. Ask
- * only for a key already known to match nothing: a row may have the key 0.
+ * WordPress does for a post with no parent and a comment with no user. Only a
+ * numeric column says so (a BigInt or Decimal value arrives as a string); the
+ * text '0' in a varchar column is a key like any other. `keyType` is the
+ * column's GraphQL type; unknown, the key keeps its mark. Ask only for a key
+ * already known to match nothing: a row may have the key 0.
  */
-export function isNoLinkKey(key: unknown): boolean {
-    return key === 0 || key === '0';
+export function isNoLinkKey(key: unknown, keyType: string | undefined): boolean {
+    return (key === 0 || key === '0') && isNumericScalar(keyType);
 }
 
 /** "no matching Products row": the marker {@link unmatchedKeyText} appends. */

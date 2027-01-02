@@ -29,8 +29,8 @@ export function EmptyValue({ kind, title }: { kind: 'null' | 'empty'; title?: st
  * A 0 that stands for "no link" (isNoLinkKey) is no data issue: it shows muted,
  * without the badge. Text-only surfaces use row-label.ts's unmatchedKeyText.
  */
-export function UnmatchedKey({ value, children, tableLabel }: { value: unknown; children: ReactNode; tableLabel: string }) {
-    if (isNoLinkKey(value)) {
+export function UnmatchedKey({ value, paramType, children, tableLabel }: { value: unknown; paramType: string | undefined; children: ReactNode; tableLabel: string }) {
+    if (isNoLinkKey(value, paramType)) {
         return (
             <span className="text-muted-foreground" data-no-link="" title={`links to no ${tableLabel} row`}>
                 {children}

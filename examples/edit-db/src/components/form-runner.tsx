@@ -768,7 +768,7 @@ function FkSelectControl({ common, fk, schema, value, required, onChange }: {
   const selected = empty
     ? null
     // A key no row has (T-07) reads as the key marked as matching nothing.
-    : options.data.find((r) => String(r.key) === current) ?? lookup.value ?? { key: current, label: storedRefText(current, lookup, schema.findTable(table)?.label ?? table) };
+    : options.data.find((r) => String(r.key) === current) ?? lookup.value ?? { key: current, label: storedRefText(current, lookup, schema.findTable(table)?.label ?? table, schema.findTable(table)?.columns.find((c) => c.name === fk.destinationColumn)?.paramType) };
   return (
     <select
       {...common}

@@ -1184,7 +1184,7 @@ function ParentField({ column, join, form, schema, isRequired }: ParentFieldProp
         ? null
         : parentData.data.find((r: TableRefValue) => String(r.key) === String(currentValue))
             ?? lookup.value
-            ?? { key: String(currentValue), label: storedRefText(currentValue, lookup, schema.findTable(join.destinationTable)?.label ?? join.destinationTable) };
+            ?? { key: String(currentValue), label: storedRefText(currentValue, lookup, schema.findTable(join.destinationTable)?.label ?? join.destinationTable, column.paramType) };
 
     return (
         <form.Field

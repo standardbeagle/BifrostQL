@@ -89,11 +89,7 @@ public sealed class HistoryTrailPurgeTests : IAsyncLifetime
                 (24, 1, 'main.parts', '{"code":"m1"}', 'insert', 'delete', '{"code":"m1","tenant_id":2}', '2026-01-01')
             """);
         var factory = new SqliteDbConnFactory(ConnString);
-        var model = await new DbModelLoader(factory, new MetadataLoader(new[]
-        {
-            "main.parts { tenant-filter: tenant_id; history: enabled; deferrable: enabled; undo-window: 90d; concurrency-token: version }",
-            ":root { history-table: main.trail }",
-        })).LoadAsync();
+        var model = await DeferrableModelAsync(factory);
 
         using var log = new ErrorSinkCapture();
         if (byTheScrub)
@@ -125,6 +121,59 @@ public sealed class HistoryTrailPurgeTests : IAsyncLifetime
             .And.NotContain("M1", "a key may name a person");
     }
 
+    private const string PurgesOwnDelete = "(33, 1, 'main.parts', '{\"code\":\"M1\"}', 'delete', 'insert', '{\"code\":\"M1\",\"tenant_id\":1}', NULL, '2026-01-02 00:00:01')";
+
+    /// <summary>
+    /// An old <c>erase</c> entry that names no tenant clears nothing. The purge wrote its own delete just after the
+    /// entry, so that record is the erased row's too; what follows it under the key is a new row's.
+    /// </summary>
+    [Theory]
+    [InlineData("the purge's own delete", "31, 32, 33", PurgesOwnDelete)]
+    [InlineData("a new row after the purge's own delete", "31, 32, 33", PurgesOwnDelete,
+        "(34, 1, 'main.parts', '{\"code\":\"M1\"}', 'insert', 'delete', NULL, '{\"code\":\"M1\",\"tenant_id\":1}', '2026-01-02 00:00:10')",
+        "(35, 1, 'main.parts', '{\"code\":\"M1\"}', 'delete', 'insert', '{\"code\":\"M1\",\"tenant_id\":1}', NULL, '2026-01-02 00:00:20')")]
+    [InlineData("a new row whose insert names no tenant, after a purge that recorded no delete", "31, 32",
+        "(34, 1, 'main.parts', '{\"code\":\"M1\"}', 'insert', 'delete', NULL, '{\"code\":\"M1\"}', '2026-01-02 00:00:10')",
+        "(35, 1, 'main.parts', '{\"code\":\"M1\"}', 'delete', 'insert', '{\"code\":\"M1\",\"tenant_id\":1}', NULL, '2026-01-02 00:00:20')")]
+    [InlineData("a delete too late to be the purge's", "31, 32",
+        "(35, 1, 'main.parts', '{\"code\":\"M1\"}', 'delete', 'insert', '{\"code\":\"M1\",\"tenant_id\":1}', NULL, '2026-01-02 00:01:01')")]
+    public async Task AScrub_NamesEveryRecordItKeptOfAnErasureWithoutATenant(string because, string named, params string[] later)
+    {
+        await ExecAsync(
+            $$"""
+            INSERT INTO trail(entity, entity_id, op, changed_at, tenant_id) VALUES ('main.parts', '{"code":"M1"}', 'erase', '2026-01-02 00:00:00', NULL);
+            INSERT INTO change_set_deltas(id, change_set_id, "table", pk, op, inverse_op, before_image, after_image, created_at) VALUES
+                (31, 1, 'main.parts', '{"code":"M1"}', 'insert', 'delete', NULL, '{"code":"M1","tenant_id":1}', '2026-01-01'),
+                (32, 1, 'main.parts', '{"code":"M1"}', 'update', 'update', '{"code":"M1","tenant_id":1}', '{"code":"M1","tenant_id":1}', '2026-01-01'),
+                {{string.Join(",\n", later)}}
+            """);
+
+        using var log = new ErrorSinkCapture();
+        (await ScrubAsync()).Should().Be(0);
+
+        log.Warnings.Should().ContainSingle().Which.Should().Contain($"Entry ids: {named}.", because);
+    }
+
+    /// <summary>The key was erased twice, and only the first entry names the tenant.</summary>
+    [Fact]
+    public async Task AScrub_NamesTheRecordsOfALaterErasureWithoutATenant_WhenAnEarlierOneNamesIt()
+    {
+        await ExecAsync(
+            """
+            INSERT INTO trail(entity, entity_id, op, changed_at, tenant_id) VALUES
+                ('main.parts', '{"code":"M1"}', 'erase', '2026-01-02', 1), ('main.parts', '{"code":"M1"}', 'erase', '2026-01-04', NULL);
+            INSERT INTO change_set_deltas(id, change_set_id, "table", pk, op, inverse_op, before_image, after_image, created_at) VALUES
+                (41, 1, 'main.parts', '{"code":"M1"}', 'insert', 'delete', NULL, '{"code":"M1","tenant_id":1}', '2026-01-01'),
+                (42, 1, 'main.parts', '{"code":"M1"}', 'insert', 'delete', NULL, '{"code":"M1","tenant_id":1}', '2026-01-03'),
+                (43, 1, 'main.parts', '{"code":"M1"}', 'delete', 'insert', '{"code":"M1","tenant_id":1}', NULL, '2026-01-04 00:00:01')
+            """);
+
+        using var log = new ErrorSinkCapture();
+        (await ScrubAsync()).Should().Be(1);
+
+        log.Warnings.Should().ContainSingle().Which.Should().Contain("Entry ids: 42, 43.");
+    }
+
     [Fact]
     public async Task AnErasureOfMoreEntriesThanOneStatementNames_ErasesThemAll()
     {
@@ -139,6 +188,19 @@ public sealed class HistoryTrailPurgeTests : IAsyncLifetime
 
         (await IdsAsync()).Should().BeEmpty();
     }
+
+    private static async Task<int> ScrubAsync()
+    {
+        var factory = new SqliteDbConnFactory(ConnString);
+        return await DeferredErasedRows.ClearRecordedErasuresAsync(await DeferrableModelAsync(factory), factory);
+    }
+
+    private static Task<IDbModel> DeferrableModelAsync(SqliteDbConnFactory factory)
+        => new DbModelLoader(factory, new MetadataLoader(new[]
+        {
+            "main.parts { tenant-filter: tenant_id; history: enabled; deferrable: enabled; undo-window: 90d; concurrency-token: version }",
+            ":root { history-table: main.trail }",
+        })).LoadAsync();
 
     private async Task EraseAsync(string code, object tenant)
     {

@@ -36,7 +36,8 @@ public static class DeferredErasedRows
     /// <para>A row that went with an erased one through <c>ON DELETE CASCADE</c> is cleared too
     /// (<see cref="AddCascadedAsync"/>). A key used again after the erasure keeps the deltas of its new row. A row erased
     /// under a custom history writer that left no <c>erase</c> entry is not found. In a table with a tenant column a
-    /// delta is the erased row's only when its image stored the tenant that the entry names.</para>
+    /// delta is the erased row's only when its image stored the tenant that the entry names. The others under the key, up
+    /// to the erasure's own delete, are kept and reported in the log.</para>
     /// </summary>
     public static async Task<int> ClearRecordedErasuresAsync(
         IDbModel model, IDbConnFactory connections, CancellationToken cancellationToken = default)
@@ -69,23 +70,22 @@ public static class DeferredErasedRows
         }
         await AddCascadedAsync(model, connection, dialect, tables, deltas, erasures, cancellationToken);
         var ids = new List<long>();
-        // Rows whose first delta after the erasure has been read.
+        // Rows, and keys whatever the tenant, whose first delta after the erasure has been read.
         var passed = new HashSet<RowName>();
+        var passedKeys = new HashSet<string>(StringComparer.Ordinal);
         var erasedKeys = erasures.GroupBy(erasure => erasure.Key.Key, StringComparer.Ordinal)
             .ToDictionary(key => key.Key, key => key.Max(erasure => erasure.Value), StringComparer.Ordinal);
         var kept = new List<DeltaOfRow>();
         foreach (var delta in deltas)
         {
-            if (!erasures.TryGetValue(delta.Name, out var erasedAt))
-            {
-                if (erasedKeys.TryGetValue(delta.Row, out var latest) && delta.CreatedAt <= latest)
-                    kept.Add(delta);
+            if (!erasedKeys.TryGetValue(delta.Row, out var latest))
                 continue;
-            }
-            // The delete that comes right after the entry is the erasure's own; any other delta there is a new row's.
-            if (delta.CreatedAt <= erasedAt
-                || (passed.Add(delta.Name) && delta.Op == "delete" && delta.CreatedAt - erasedAt <= OwnDeltaDelay))
+            // Asked for every delta under the key, cleared or not: each may be the first after the entry.
+            var ofAnErasure = IsOfErasure(delta, latest, passedKeys, delta.Row);
+            if (erasures.TryGetValue(delta.Name, out var erasedAt) && IsOfErasure(delta, erasedAt, passed, delta.Name))
                 ids.Add(delta.Id);
+            else if (ofAnErasure)
+                kept.Add(delta);
         }
         await ClearAsync(connection, null, dialect, deltaTable, ids, cancellationToken);
         foreach (var ofTable in kept.GroupBy(delta => delta.Table, StringComparer.Ordinal))
@@ -93,6 +93,11 @@ public static class DeferredErasedRows
                 nameof(DeferredErasedRows), "A scrub for the erased rows", ofTable.Key, deltaTable,
                 HistoryConfig.ResolveTenantScopeColumn(tables[ofTable.Key]), ofTable.Select(delta => ((object)delta.Id, delta.Tenant is null)).ToList());
         return ids.Count;
+
+        // The delete that comes right after the entry is the erasure's own; any other delta there is a new row's.
+        static bool IsOfErasure<T>(DeltaOfRow delta, DateTimeOffset erasedAt, HashSet<T> passed, T row)
+            => delta.CreatedAt <= erasedAt
+               || (passed.Add(row) && delta.Op == "delete" && delta.CreatedAt - erasedAt <= OwnDeltaDelay);
     }
 
     /// <summary>

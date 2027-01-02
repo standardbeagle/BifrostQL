@@ -345,6 +345,8 @@ A successful login sets `AppIdentity.Provider` to `local`, sets `Email` to the s
 
 BifrostQL normalizes OpenID Connect (OIDC) sign-ins into the same `AppIdentity` contract that local auth produces. Each provider ships a claim mapper that maps provider-specific claim types for subject, email, name, tenant, and groups.
 
+The provider's `sub` claim becomes the user's ID in BifrostQL (`user_id`), so use a provider that assigns `sub` itself and never changes it or gives it to another person. A login name or email address that users can choose or change isn't suited as `sub`.
+
 ### 1. Configure OIDC and register claim mappers
 
 `AddBifrostQL` registers cookie authentication and an `AddOpenIdConnect("oauth2", ...)` browser sign-in handler automatically only when both `BifrostQL:DisableAuth` is `false` and `JwtSettings:ClientId` is set. A `JwtSettings` section without `ClientId` (such as one containing only `Bearer`) registers no OIDC login.

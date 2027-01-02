@@ -71,8 +71,9 @@ namespace BifrostQL.Core.Modules.History
 
         /// <summary>
         /// The DELETE that purges an entity's existing trail rows during erasure, scoped by
-        /// the trail's <c>entity</c> + <c>entity_id</c> columns (the serialized primary key,
-        /// which is row-unique). Emitted entirely through <see cref="ISqlDialect"/> — no
+        /// the trail's <c>entity</c> + <c>entity_id</c> columns (the serialized primary key). The
+        /// trail column's own collation decides, which may ignore letter case where the tracked
+        /// table does not: <see cref="HistoryTrailPurge"/> says when that is exact enough. Emitted entirely through <see cref="ISqlDialect"/> — no
         /// dialect literal — so it renders valid on every supported dialect; the two
         /// placeholders bind to the <c>entity</c>/<c>entity_id</c> parameters the writer adds.
         /// Each placeholder compares in the trail column's own type, the rule every key
@@ -90,12 +91,18 @@ namespace BifrostQL.Core.Modules.History
         internal static string BuildTrailPurgeSql(
             ISqlDialect dialect, IDbTable historyTable, string historyTableRef, string entity, IReadOnlyList<string> entityIds)
         {
+            return $"DELETE FROM {historyTableRef} WHERE {TrailTest(dialect, historyTable, entity, entityIds)};";
+        }
+
+        /// <summary>The condition that holds for the trail rows of <paramref name="entityIds"/>, as the erasure's DELETE binds it.</summary>
+        internal static string TrailTest(ISqlDialect dialect, IDbTable historyTable, string entity, IReadOnlyList<string> entityIds)
+        {
             var entityTest = Resolvers.DbParameterBinder.KeyComparison(
                 dialect, historyTable, MetadataKeys.History.Column.Entity, entity);
             var entityIdTest = entityIds.Count == 1
                 ? Resolvers.DbParameterBinder.KeyComparison(dialect, historyTable, MetadataKeys.History.Column.EntityId, entityIds[0])
                 : Resolvers.DbParameterBinder.KeyIsAnyOf(dialect, historyTable, MetadataKeys.History.Column.EntityId, entityIds, EntityIdParameter);
-            return $"DELETE FROM {historyTableRef} WHERE {entityTest} AND {entityIdTest};";
+            return $"{entityTest} AND {entityIdTest}";
         }
 
         internal static string EntityIdParameter(int index)

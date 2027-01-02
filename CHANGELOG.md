@@ -83,6 +83,8 @@ apply each breaking or behaviour-change step on the way.
   to the `NOT NULL` column is refused. Where an `undo` would have to store a value the column refuses, such as a zero
   date in MySQL's strict mode with the binary log off, it lists the row as a conflict with `INVALID_VALUE` and goes on with the other rows.
   Remove `ConvertZeroDateTime=True` from the connection string if you set it, because it reads these dates as `0001-01-01`.
+- **A feed leaves out a row without a date.** One row whose `feed-timestamp` was `NULL` made the whole feed answer `404`,
+  on every database. The query now skips such rows, so they do not count toward the item limit.
 - **An enum field reads a value stored in another spelling.** Where the column's collation ignores case (or the
   engine ignores trailing spaces), the foreign key accepts `OPEN` for the lookup value `open`, and the field read
   nothing; it now reads `OPEN`'s member. An enum member in a relationship filter or in a filtered update's `where`

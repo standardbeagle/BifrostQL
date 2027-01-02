@@ -73,8 +73,9 @@ apply each breaking or behaviour-change step on the way.
 ## Unreleased
 
 - **A foreign key of 0 that names no row reads as no link in the editor.** A database without constraints often stores 0
-  for "none": WordPress does for every post with no parent, and the grid marked each one "no match" in red. It now
-  shows a muted 0, and text (a filter chip, a form field, a chart) says `0 (none)`. Other keys with no row keep the mark.
+  for "none": WordPress does for every post with no parent, and the grid marked each one "no match" in red. In a
+  numeric column it now shows a muted 0 on screen, and text (a form field, an export, a chart) and screen readers
+  say `(none)`. The text `0` in a text column, and other keys with no row, keep the mark.
 - **An enum field reads a value stored in another spelling.** Where the column's collation ignores case (or the
   engine ignores trailing spaces), the foreign key accepts `OPEN` for the lookup value `open`, and the field read
   nothing; it now reads `OPEN`'s member. An enum member in a relationship filter or in a filtered update's `where`

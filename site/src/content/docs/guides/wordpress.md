@@ -63,7 +63,7 @@ Run a query that uses a synthetic foreign key and `_meta` flattening:
 }
 ```
 
-You can also inspect `_dbSchema(graphQlName: "wp_posts")` to confirm the injected `singleJoins` and `multiJoins` report `relationshipKind: "foreign-key"` (admin callers also see the `title` pair in `metadata`; the `eav-*` pairs are on `wp_postmeta`). In host code, `model.GetMetadataValue("detected-app")` returns `"wordpress"` and `model.GetMetadataValue("detection-confidence")` returns a score between `0.6` and `1.0`.
+You can also inspect `_dbSchema(graphQlName: "wp_posts")` to confirm the injected `singleJoins` and `multiJoins` report `relationshipKind: "foreign-key"` (every caller who may read the table sees the `title` pair in `metadata`; the `eav-*` pairs are on `wp_postmeta`). In host code, `model.GetMetadataValue("detected-app")` returns `"wordpress"` and `model.GetMetadataValue("detection-confidence")` returns a score between `0.6` and `1.0`.
 
 ## What auto-detection does
 

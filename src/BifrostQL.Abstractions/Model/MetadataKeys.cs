@@ -268,8 +268,9 @@ namespace BifrostQL.Core.Model
             /// Recognized values: <c>date</c>, <c>datetime</c>, <c>time</c>,
             /// <c>relative</c> (humanized "4 hours ago", hover reveals the exact value),
             /// <c>number</c>, <c>percent</c>, <c>image</c> (the column holds the web address of a
-            /// picture; the editor loads the picture when the reader opens the cell),
-            /// <c>raw</c>. When unset the client infers
+            /// picture: an absolute http(s) address whose path ends in an image file extension;
+            /// other values stay text, and the editor loads the picture when the reader opens
+            /// the cell), <c>raw</c>. When unset the client infers
             /// date/datetime from the column type, and shows <c>money</c>/<c>decimal</c>
             /// values grouped without the scale's trailing zeros (<c>5000.0000</c> reads
             /// <c>5,000.00</c>); <c>raw</c> shows the stored text.

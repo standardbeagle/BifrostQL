@@ -134,7 +134,7 @@ If `detected-app` is missing, check for one of these causes:
 - A [signature table](#supported-applications) is missing or renamed (WordPress: the three must share a prefix, except the `users` table a network shares).
 - A database schema has the same name as the prefix group.
 
-Over GraphQL, `_dbSchema` (see [_dbSchema Reference](/BifrostQL/reference/db-schema/)) doesn't show `detected-app` itself, but it shows its effect: the added joins appear with `relationshipKind: "foreign-key"`, and callers who hold the role named by `policy-admin-role` can also read the `metadata` pairs (`title`, `eav-parent`, `eav-fk`, `eav-key`, `eav-value`, `type`, `format`).
+Over GraphQL, `_dbSchema` (see [_dbSchema Reference](/BifrostQL/reference/db-schema/)) doesn't show `detected-app` itself, but it shows its effect: the added joins appear with `relationshipKind: "foreign-key"`, every caller who may read a table can read its `title` pair, and callers who hold the role named by `policy-admin-role` can also read the `metadata` pairs (`eav-parent`, `eav-fk`, `eav-key`, `eav-value`, `type`, `format`).
 
 ### Turn detection off
 

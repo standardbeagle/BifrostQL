@@ -101,7 +101,7 @@ public sealed class WordPressNetworkTests : IAsyncLifetime
 
         ParentsOf(model, "wp_2_posts").Should().Equal("wp_users");
         model.EavConfigs.Should().Contain(c => c.MetaTableDbName == "wp_2_postmeta" && c.ParentTableDbName == "wp_2_posts");
-        model.GetTableFromDbName("main", "wp_2_posts").GetMetadataValue(MetadataKeys.Ui.Label).Should().Be("Posts");
+        model.GetTableFromDbName("main", "wp_2_posts").GetMetadataValue(MetadataKeys.DataType.Title).Should().Be("Posts");
     }
 
     [Theory]

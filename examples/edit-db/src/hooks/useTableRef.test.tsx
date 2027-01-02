@@ -147,7 +147,8 @@ describe('useTableRefValue: a key no row has', () => {
         const schema = schemaOf(table('users', { label: 'Users' }));
         const { result } = renderHook(() => useTableRefValue(schema, 'users', 'pk', '17'), { wrapper: createWrapper() });
         await waitFor(() => expect(result.current.unmatched).toBe(true));
-        expect(storedRefText('17', result.current, 'Users')).toBe('17 (no matching Users row)');
+        expect(storedRefText('17', result.current, 'Users', 'Int')).toBe('17 (no matching Users row)');
+        expect(storedRefText(0, result.current, 'Users', 'Int')).toBe('0 (none)');
     });
 
     it('control: a found row is not unmatched and reads as its label; an idle or pending lookup is not unmatched', async () => {
@@ -157,7 +158,7 @@ describe('useTableRefValue: a key no row has', () => {
         expect(result.current.unmatched).toBe(false);
         await waitFor(() => expect(result.current.value).not.toBeNull());
         expect(result.current.unmatched).toBe(false);
-        expect(storedRefText('7', result.current, 'Users')).toBe('Grace');
-        expect(storedRefText('9', { value: null, unmatched: false }, 'Users')).toBe('9');
+        expect(storedRefText('7', result.current, 'Users', 'Int')).toBe('Grace');
+        expect(storedRefText('9', { value: null, unmatched: false }, 'Users', 'Int')).toBe('9');
     });
 });

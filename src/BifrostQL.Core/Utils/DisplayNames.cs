@@ -59,9 +59,11 @@ namespace BifrostQL.Core.Utils
             return char.ToUpperInvariant(word[0]) + word[1..].ToLowerInvariant();
         }
 
-        /// <summary><see cref="Humanize"/> for a table, also dropping a legacy <c>tbl</c>/<c>vw</c>/<c>v</c> prefix: <c>dbo.tblOrderHdr</c> reads "Order Hdr", <c>vOpenOrders</c> "Open Orders".</summary>
+        /// <summary>A table's <c>title</c> metadata when it has one, else <see cref="Humanize"/> of its name, also dropping a legacy <c>tbl</c>/<c>vw</c>/<c>v</c> prefix: <c>dbo.tblOrderHdr</c> reads "Order Hdr", <c>vOpenOrders</c> "Open Orders".</summary>
         public static string Table(IDbTable table)
         {
+            if (table.GetMetadataValue(MetadataKeys.DataType.Title)?.Trim() is { Length: > 0 } title)
+                return title;
             var bare = StripSchema(table.DbName);
             var stripped = LegacyTablePrefix().Replace(bare, string.Empty, 1);
             return Humanize(stripped.Length > 0 ? stripped : bare);

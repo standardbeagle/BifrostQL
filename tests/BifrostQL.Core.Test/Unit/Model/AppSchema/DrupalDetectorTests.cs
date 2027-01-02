@@ -205,7 +205,7 @@ public class DrupalDetectorTests
     #region Metadata: Labels
 
     [Fact]
-    public void Detect_InjectsLabels()
+    public void Detect_GivesTablesTheirTitles()
     {
         var tables = MakeTables(SignatureTables.Concat(new[] { "node_access", "users" }).ToArray());
 
@@ -215,16 +215,16 @@ public class DrupalDetectorTests
         var meta = result!.SchemaResult.AdditionalMetadata;
 
         meta.Should().ContainKey("public.node");
-        meta["public.node"]["label"].Should().Be("Nodes");
+        meta["public.node"]["title"].Should().Be("Nodes");
 
         meta.Should().ContainKey("public.node_field_data");
-        meta["public.node_field_data"]["label"].Should().Be("Node Data");
+        meta["public.node_field_data"]["title"].Should().Be("Node Data");
 
         meta.Should().ContainKey("public.users_field_data");
-        meta["public.users_field_data"]["label"].Should().Be("User Data");
+        meta["public.users_field_data"]["title"].Should().Be("User Data");
 
         meta.Should().ContainKey("public.users");
-        meta["public.users"]["label"].Should().Be("Users");
+        meta["public.users"]["title"].Should().Be("Users");
     }
 
     #endregion
@@ -307,8 +307,8 @@ public class DrupalDetectorTests
         var meta = result!.SchemaResult.AdditionalMetadata;
         meta["site_a.cache_config"]["visibility"].Should().Be("hidden");
         meta["site_b.cache_config"]["visibility"].Should().Be("hidden");
-        meta["site_a.node"]["label"].Should().Be("Nodes");
-        meta["site_b.node"]["label"].Should().Be("Nodes");
+        meta["site_a.node"]["title"].Should().Be("Nodes");
+        meta["site_b.node"]["title"].Should().Be("Nodes");
     }
 
     #endregion

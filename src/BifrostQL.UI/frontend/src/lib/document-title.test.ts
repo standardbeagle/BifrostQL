@@ -18,6 +18,14 @@ describe('documentTitle', () => {
       .toBe('Customers · Shopfront · BifrostQL');
   });
 
+  it("names the open table as the editor does, by its label", () => {
+    const tableLabels = new Map([['wp_posts', 'Posts']]);
+    expect(documentTitle({ screen: 'editor', connectionName: 'Blog', editorPath: '/wp_posts/7', tableLabels }))
+      .toBe('Posts · Blog · BifrostQL');
+    expect(documentTitle({ screen: 'editor', connectionName: 'Blog', editorPath: '/order_lines', tableLabels }))
+      .toBe('Order Lines · Blog · BifrostQL');
+  });
+
   it('names the connection alone before a table is open', () => {
     expect(documentTitle({ screen: 'editor', connectionName: 'Shopfront', editorPath: '/' })).toBe('Shopfront · BifrostQL');
   });

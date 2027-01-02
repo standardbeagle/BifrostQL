@@ -73,7 +73,7 @@ const rawGraphqlUrl = () => `${window.location.origin}/graphql`;
  * Installs a fetch stub that answers the profile list and any GraphQL POST,
  * and returns the list of GraphQL URLs requested, in order.
  */
-function installFetch(): string[] {
+function installFetch(data: unknown = {}): string[] {
   const graphqlUrls: string[] = [];
   vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL) => {
     const url = String(input);
@@ -82,7 +82,7 @@ function installFetch(): string[] {
     }
     if (url.includes('/graphql')) {
       graphqlUrls.push(url);
-      return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ data: {} }) } as Response);
+      return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ data }) } as Response);
     }
     return Promise.resolve({ ok: false, status: 404, json: () => Promise.resolve({}) } as Response);
   }));
@@ -263,6 +263,15 @@ describe('App window title', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Reports' }));
     await waitFor(() => expect(document.title).toBe('Reports · Test connection · BifrostQL'));
+  });
+
+  it("names the table by its title", async () => {
+    window.history.replaceState(null, '', '/wp_posts');
+    session.loadSession.mockReturnValue(CONNECTED);
+    installFetch({ _dbSchema: [{ schema: 'blog', dbName: 'wp_posts', graphQlName: 'wp_posts', metadata: [{ key: 'title', value: 'Posts' }] }] });
+
+    render(<App />);
+    await waitFor(() => expect(document.title).toBe('Posts · Test connection · BifrostQL'));
   });
 
   it('is the base title on the start page', () => {

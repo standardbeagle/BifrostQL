@@ -10,6 +10,7 @@ export interface ErdSchemaTable {
   schema?: string;
   graphQlName: string;
   dbName: string;
+  metadata?: { key: string; value: string }[] | null;
   labelColumn: string;
   primaryKeys: string[];
   columns: Array<Omit<ErdColumn, 'name'> & { graphQlName: string; dbName: string }>;

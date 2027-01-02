@@ -14,6 +14,7 @@ the call-site update it requires.
 
 ### Added
 
+- `tableTitle(table)` reads a table's `title` metadata, and `tableLabels` and `tableLabel` take it as `title`: a table that has one is shown by it.
 - `uploadFile(client, table, column, file, { recordId, onProgress, signal })` sends the file of a column that declares `upload` and resolves with its upload token; `fileContentFromToken(token)` is the file column's value for `insertWithFiles`. A refusal of the bytes rejects with `BifrostUploadError` (`status`). `useBifrostClient()` now also carries the provider's `endpoint`, and its `mutate` takes a `signal`. Needs a BifrostQL server from this release.
 
 ### Fixed

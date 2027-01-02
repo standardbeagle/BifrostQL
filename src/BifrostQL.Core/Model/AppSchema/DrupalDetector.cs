@@ -56,8 +56,8 @@ public sealed class DrupalDetector : IAppSchemaDetector
         "watchdog"
     };
 
-    /// <summary>Base table names mapped to friendly labels.</summary>
-    private static readonly (string BaseName, string Label)[] TableLabels =
+    /// <summary>Base table names mapped to the titles people see.</summary>
+    private static readonly (string BaseName, string Title)[] TableTitles =
     {
         ("node", "Nodes"),
         ("node_field_data", "Node Data"),
@@ -143,17 +143,17 @@ public sealed class DrupalDetector : IAppSchemaDetector
             }
         }
 
-        // Inject metadata: labels
-        foreach (var (baseName, label) in TableLabels)
+        // Inject metadata: table titles
+        foreach (var (baseName, title) in TableTitles)
         {
             if (tableDbNames.Contains(baseName))
             {
                 foreach (var key in WordPressDetector.TableMetadataKeys(schemasByDbName, baseName))
                 {
                     if (additionalMetadata.TryGetValue(key, out var existing))
-                        existing[MetadataKeys.Ui.Label] = label;
+                        existing[MetadataKeys.DataType.Title] = title;
                     else
-                        additionalMetadata[key] = new Dictionary<string, object?> { [MetadataKeys.Ui.Label] = label };
+                        additionalMetadata[key] = new Dictionary<string, object?> { [MetadataKeys.DataType.Title] = title };
                 }
             }
         }

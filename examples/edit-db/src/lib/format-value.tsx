@@ -20,6 +20,7 @@ import type { Column } from '../types/schema';
  *   relative  — humanized relative time  (e.g. "4 hours ago"), hover shows exact
  *   number    — grouped locale number    (e.g. "1,234,567")
  *   percent   — locale percent           (0.42 -> "42%")
+ *   image     — the address of a picture, shown when the cell is opened (see image-address.ts)
  *   raw       — no formatting (escape hatch)
  *
  * Any formatted cell keeps the exact value in a `title` so hovering reveals the
@@ -34,9 +35,9 @@ export const DISPLAY_FORMAT_KEY = 'display-format';
  */
 export const DISPLAY_FORMAT_PREVIEW_KEY = 'display-format-preview';
 
-export type DisplayFormat = 'date' | 'datetime' | 'time' | 'relative' | 'number' | 'percent' | 'raw';
+export type DisplayFormat = 'date' | 'datetime' | 'time' | 'relative' | 'number' | 'percent' | 'image' | 'raw';
 
-const KNOWN: ReadonlySet<string> = new Set(['date', 'datetime', 'time', 'relative', 'number', 'percent', 'raw']);
+const KNOWN: ReadonlySet<string> = new Set(['date', 'datetime', 'time', 'relative', 'number', 'percent', 'image', 'raw']);
 
 /** Options for {@link formatColumnValue}. */
 export interface FormatOptions {

@@ -25,6 +25,9 @@ their fixes are in the full changelog.
 
 ### Changed
 
+- **WordPress and Drupal tables have their names under `title`.** Detection set them under `label`, which names a column
+  on a table, so in versions up to NuGet `0.4.1326` they had no effect. A client that read the table's `label` pair from
+  `_dbSchema` reads `title`.
 - **A MySQL or MariaDB zero date (`0000-00-00`) reads as `null`, and its row can be read.** WordPress stores that value
   in `post_date_gmt` for every draft, and up to NuGet 0.4.1326 one draft made every read of those columns fail. In
   versions after NuGet 0.4.1326 a date with a zero month or day reads as `null` too, and no connection string option is

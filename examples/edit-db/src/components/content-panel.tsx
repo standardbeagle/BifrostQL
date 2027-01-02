@@ -6,6 +6,8 @@ import { isStaleRowError, type ReadRow } from '../lib/concurrency-token';
 import { binaryDataUrl, detectContentKind, formatBinaryPreview, isJsonDbType, sniffBinaryContent, type ContentKind } from '@/lib/content-detect';
 import { BinaryViewer } from './binary/BinaryViewer';
 import { base64Source } from './binary/binary-source';
+import { AddressImage } from './address-image';
+import { imageHost } from '../lib/image-address';
 import { useSaveFile } from '../hooks/useSaveFile';
 import { contentDownloadName } from '../lib/content-download';
 import { jsonTextProblem, reformatJsonText } from '../lib/json-text';
@@ -88,6 +90,8 @@ export interface ContentPanelTarget {
     fileName?: unknown;
     /** The row `value` was read with. */
     read?: ReadRow;
+    /** The value is a picture's address: the panel shows the picture above it. */
+    imageAddress?: string | null;
 }
 
 interface ContentPanelProps {
@@ -175,6 +179,21 @@ export function ContentPanel({
         // A closed panel reopens at its normal size.
         if (!target) setFullScreen(false);
     }
+
+    // An address names any server, so only a picture the reader asked for loads:
+    // the one the panel was opened on, then each one its button loads. Moving to
+    // another row asks for nothing. `awaiting` is the opened row while its value
+    // is still on the way.
+    const [pictures, setPictures] = useState<{ awaiting: string | null; asked: readonly string[] } | null>(null);
+    if (!target) {
+        if (pictures) setPictures(null);
+    } else if (!pictures) {
+        setPictures({ awaiting: target.rowKey, asked: [] });
+    } else if (pictures.awaiting !== null && (pictures.awaiting !== target.rowKey || !target.loading)) {
+        const opened = pictures.awaiting === target.rowKey ? target.imageAddress : null;
+        setPictures({ awaiting: null, asked: opened ? [...pictures.asked, opened] : pictures.asked });
+    }
+    const imageAddress = target?.imageAddress;
 
     // Keyboard navigation
     useEffect(() => {
@@ -463,9 +482,22 @@ export function ContentPanel({
                     {isNull ? 'NULL' : 'Empty (0 bytes)'}
                 </p>
             ) : (
-                <pre className="text-xs font-mono leading-relaxed whitespace-pre-wrap break-all">
-                    {formatted}
-                </pre>
+                <div className="flex flex-col gap-3">
+                    {imageAddress && (pictures?.asked.includes(imageAddress) ? <AddressImage address={imageAddress} /> : (
+                        <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            className="self-start"
+                            onClick={() => setPictures({ awaiting: null, asked: [...(pictures?.asked ?? []), imageAddress] })}
+                        >
+                            Show picture from {imageHost(imageAddress)}
+                        </Button>
+                    ))}
+                    <pre className="text-xs font-mono leading-relaxed whitespace-pre-wrap break-all">
+                        {formatted}
+                    </pre>
+                </div>
             )}
         </div>
     );

@@ -130,6 +130,8 @@ export function ContentViewer({ value, dbType, onExpand, deferred, jsonNull }: C
             <HoverCardContent
                 side="bottom"
                 align="start"
+                // A portal, but its clicks still bubble to the grid row in React.
+                onClick={(e) => e.stopPropagation()}
                 className="w-[420px] max-h-[320px] p-0"
             >
                 <div className="flex items-center gap-1.5 px-3 py-1.5 border-b border-border bg-muted/30">

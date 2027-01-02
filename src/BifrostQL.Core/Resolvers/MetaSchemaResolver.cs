@@ -27,7 +27,7 @@ namespace BifrostQL.Core.Resolvers
     /// column carries <c>readable</c>/<c>writable</c> via
     /// <see cref="PolicyEvaluator.IsColumnAllowed"/>. The raw metadata bag (which contains
     /// the <c>policy-*</c> rules) is served to admin callers only; another caller gets the
-    /// display formats and, when it may read the column, the <c>concurrency-token</c> pair an
+    /// display formats, a table's <c>title</c> and, when it may read the column, the <c>concurrency-token</c> pair an
     /// update must follow. <c>isEditable</c> is
     /// retained for compatibility and means exactly "the table has a key" — it is NOT an
     /// authorization answer; clients must read <c>allowedActions</c> for that.
@@ -123,7 +123,7 @@ namespace BifrostQL.Core.Resolvers
                              metadata = isAdmin
                                  ? t.Metadata
                                  : t.Metadata
-                                     .Where(kv => IsPublicTableDisplayKey(kv.Key)
+                                     .Where(kv => IsPublicTableKey(kv.Key)
                                          || (readsToken && Equal(kv.Key, MetadataKeys.Concurrency.Token)))
                                      .ToDictionary(kv => kv.Key, kv => kv.Value),
                             columns = listed
@@ -338,10 +338,6 @@ namespace BifrostQL.Core.Resolvers
 
         static bool Equal(string? a, string? b) => string.Equals(a, b, StringComparison.InvariantCultureIgnoreCase);
 
-        // The presentation pairs a non-admin caller gets in table _dbSchema metadata: the
-        // display formats the client renders with. Every other pair is admin-only. A table's
-        // `label` is not public: it names the label column, which may be one the caller cannot
-        // read; `labelColumn` already publishes the resolved, visibility-checked choice.
         /// <summary>
         /// The type <c>isLargeValue</c> is judged on. A binary MAX column (<c>varbinary(max)</c>)
         /// is judged on its declared type, so it is large: a grid leaves it out of its page read
@@ -352,7 +348,17 @@ namespace BifrostQL.Core.Resolvers
         private static string LargeValueTypeOf(ColumnDto column)
             => DeclaredTypeFacts.BaseTypeName(column.DataType) == "varbinary" ? column.DeclaredDataType : column.DataType;
 
-        private static bool IsPublicTableDisplayKey(string key) =>
+        // The presentation pairs a non-admin caller gets in table _dbSchema metadata: the
+        // display formats the client renders with and the table's title. The caller above adds
+        // `concurrency-token` for a caller who may read the column it names. Every other pair is
+        // admin-only. A table's `label` is not public: it names the label column, which may be
+        // one the caller cannot read; `labelColumn` already publishes the resolved,
+        // visibility-checked choice.
+        private static bool IsPublicTableKey(string key) =>
+            IsDisplayFormatKey(key)
+            || string.Equals(key, MetadataKeys.DataType.Title, StringComparison.OrdinalIgnoreCase);
+
+        private static bool IsDisplayFormatKey(string key) =>
             string.Equals(key, MetadataKeys.Ui.DisplayFormat, StringComparison.OrdinalIgnoreCase)
             || string.Equals(key, MetadataKeys.Ui.DisplayFormatPreview, StringComparison.OrdinalIgnoreCase);
 
@@ -361,7 +367,7 @@ namespace BifrostQL.Core.Resolvers
         // export headers show every caller the same heading. The column itself is already
         // listed to this caller, so its label discloses nothing new.
         private static bool IsPublicColumnDisplayKey(string key) =>
-            IsPublicTableDisplayKey(key)
+            IsDisplayFormatKey(key)
             || string.Equals(key, MetadataKeys.Ui.Label, StringComparison.OrdinalIgnoreCase);
 
         private static string RelationshipKindValue(TableLinkRelationshipKind kind) => kind switch

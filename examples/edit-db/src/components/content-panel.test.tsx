@@ -228,3 +228,30 @@ describe('ContentPanel full screen focus', () => {
         expect(await screen.findByRole('dialog', { description: 'Content viewer panel' })).toBeInTheDocument();
     });
 });
+
+describe('ContentPanel picture address', () => {
+    const address = 'https://ridge.example/wp-content/uploads/alder%20ridge.jpg';
+    const show = (imageAddress: string | null) => render(
+        <ContentPanel target={{ ...target(address), dbType: 'varchar', imageAddress }} onClose={() => {}} onNavigate={() => {}} canNavigatePrev={false} canNavigateNext={false} />,
+    );
+
+    it('shows the picture, without telling its server which page asked', () => {
+        show(address);
+        const image = screen.getByRole('img', { name: 'alder ridge.jpg' });
+        expect(image).toHaveAttribute('src', address);
+        expect(image).toHaveAttribute('referrerpolicy', 'no-referrer');
+        expect(document.querySelector('pre')).toHaveTextContent(address);
+    });
+
+    it('says so when the picture does not load, and keeps the address', () => {
+        show(address);
+        fireEvent.error(screen.getByRole('img', { name: 'alder ridge.jpg' }));
+        expect(screen.getByRole('status')).toHaveTextContent('could not be loaded');
+        expect(document.querySelector('pre')).toHaveTextContent(address);
+    });
+
+    it('loads nothing for an address the column does not mark as a picture', () => {
+        show(null);
+        expect(document.querySelector('img')).toBeNull();
+    });
+});

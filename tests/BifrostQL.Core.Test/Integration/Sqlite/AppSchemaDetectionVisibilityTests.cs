@@ -72,7 +72,7 @@ public sealed class AppSchemaDetectionVisibilityTests : IAsyncLifetime
 
         Hidden(model).Should().Contain("wp_options", "control: the user's hide is honoured");
         model.GetMetadataValue(MetadataKeys.AppSchema.Detected).Should().Be("wordpress");
-        model.GetTableFromDbName("main", "wp_posts").GetMetadataValue(MetadataKeys.Ui.Label).Should().Be("Posts",
+        model.GetTableFromDbName("main", "wp_posts").GetMetadataValue(MetadataKeys.DataType.Title).Should().Be("Posts",
             "the detector's labels still reach the visible tables");
     }
 

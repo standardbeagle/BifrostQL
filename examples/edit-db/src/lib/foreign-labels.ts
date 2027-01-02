@@ -24,6 +24,8 @@ export interface ForeignLabelLookup {
     labelColumn: string;
     /** The linked table's display label, for a key no row has (unmatchedKeyText). Defaults to `field`. */
     tableLabel?: string;
+    /** The GraphQL type of the column that holds the keys: says whether a 0 no row has means "none". */
+    keyType?: string;
 }
 
 /** Labels by the key's text (`String(value)`). */
@@ -51,7 +53,7 @@ export function gridForeignLabelLookup(table: Table | null | undefined, schema: 
     // showing keys, and a key no row has reads marked (T-07).
     const labelColumn = hasOwnLabel(destination) ? labelColumnOf(destination) : keyColumn;
     if (!keyColumn || !labelColumn) return null;
-    return { field: destination.name, filterType: tableFilterTypeName(destination), keyColumn, labelColumn, tableLabel: destination.label };
+    return { field: destination.name, filterType: tableFilterTypeName(destination), keyColumn, labelColumn, tableLabel: destination.label, keyType: table?.columns?.find((c) => c.name === columnName)?.paramType };
 }
 
 /**
@@ -96,7 +98,7 @@ export async function fetchForeignLabels(fetcher: GraphQLFetcher, lookup: Foreig
     for (const label of found.values()) uses.set(label, (uses.get(label) ?? 0) + 1);
     for (const [key, label] of found) if ((uses.get(label) ?? 0) > 1) found.set(key, `${label} (#${key})`);
     for (const [text, key] of distinct.map((key) => [String(key), key] as const)) {
-        if (asked.has(text) && !matched.has(text.toLowerCase())) found.set(text, unmatchedKeyText(key, lookup.tableLabel ?? field));
+        if (asked.has(text) && !matched.has(text.toLowerCase())) found.set(text, unmatchedKeyText(key, lookup.tableLabel ?? field, lookup.keyType));
     }
     return found;
 }

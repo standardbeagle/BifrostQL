@@ -224,6 +224,7 @@ The `|has(<column-pattern>)` filter attaches to the table segment of a table or 
 | `populate` | `created-on`, `created-by`, `updated-on`, `updated-by`, `deleted-on`, `deleted-by`, `host` | column | Auto-populate on writes (see [Populate values](#populate-values)); unknown values fail model load |
 | `visibility` | `hidden` | table/column | Hide from the published GraphQL schema (absent: visible). Hidden tables leave the exposed model; hidden columns stay in the model for joins and internal modules |
 | `label` | column name (table) / text (column) | table/column | On a table, the column whose value labels each row; on a column, the heading shown for it |
+| `title` | text | table/column | On a table, the name shown for it in the desktop app and the editor; on a column, the sentence a `pattern` refusal falls back to |
 | `description` | free text | table/column | What the table or column holds; the LLM chat tools and MCP's `bifrost_describe_table` show it to the model ([chat connectors](/BifrostQL/guides/chat-connectors/#describing-tables-and-columns)). Present but blank fails model load |
 | `join` | join declaration | table/column | Accepted by model load (values accumulate across rules) but has no effect: no relationship is built from it. Relationships come from foreign keys, name matching, `many-to-many`, and `polymorphic-*` keys |
 | `many-to-many` | `TargetTable:JunctionTable` | table | Declare a many-to-many relationship (accumulates across rules) |

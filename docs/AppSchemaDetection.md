@@ -8,7 +8,7 @@ When BifrostQL connects to a database, it scans table names for patterns that id
 
 1. **Injects foreign keys** — Adds relationships the application relies on but doesn't declare in DDL
 2. **Hides internal tables** — Conceals infrastructure tables not useful through the API
-3. **Applies friendly labels** — Adds human-readable names to tables and columns
+3. **Applies table titles** — Adds human-readable names to tables (`title` metadata)
 4. **Configures EAV flattening** — Registers meta tables for automatic key-value flattening
 5. **Handles serialized data** — Detects and deserializes application-specific data formats
 
@@ -98,7 +98,7 @@ return Math.Min(baseConfidence + additionalConfidence + multisiteBonus, 1.0);
 - Hides Action Scheduler tables
 - Configures EAV flattening for meta tables
 - Marks PHP serialized columns
-- Adds friendly table labels
+- Adds table titles
 - Supports multisite (multiple prefixes)
 
 ### Drupal Detector
@@ -117,7 +117,7 @@ return Math.Min(baseConfidence + additionalConfidence + multisiteBonus, 1.0);
 **Features Applied**:
 - Injects 11 foreign key relationships
 - Hides cache and internal tables
-- Adds friendly table labels
+- Adds table titles
 
 ## Configuration
 

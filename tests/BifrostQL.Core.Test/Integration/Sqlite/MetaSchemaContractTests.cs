@@ -246,4 +246,15 @@ public sealed class MetaSchemaContractTests : IAsyncLifetime
         if (named) pairs.Should().Contain(("concurrency-token", "author_id"));
         else pairs.Select(p => p.Key).Should().NotContain("concurrency-token");
     }
+
+    [Fact]
+    public async Task TableTitle_ReachesANonAdminCaller_WithItsValue()
+    {
+        var env = await LoadAsync(":root { policy-admin-role: admin }", "main.posts { title: Articles; label: title }");
+
+        var member = Table(await ExecuteAsync(env, LabelDocument, "member"), "posts");
+
+        Pairs(member).Should().Contain(("title", "Articles"));
+        Pairs(member).Select(p => p.Key).Should().NotContain("label", "control: other table pairs stay admin-only");
+    }
 }

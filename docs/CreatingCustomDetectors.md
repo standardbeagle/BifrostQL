@@ -8,7 +8,7 @@ Custom detectors allow BifrostQL to recognize your application's database schema
 
 - Inject foreign key relationships
 - Hide internal/infrastructure tables
-- Apply friendly labels
+- Give tables the title people see
 - Configure EAV flattening for meta tables
 - Handle application-specific data formats
 
@@ -210,7 +210,7 @@ private void InjectTableMetadata(
         }
     }
 
-    // Add friendly labels
+    // Add table titles
     var labels = new Dictionary<string, string>
     {
         ["users"] = "Users",
@@ -225,9 +225,9 @@ private void InjectTableMetadata(
         if (groupTableNames.Contains(fullName))
         {
             if (metadata.TryGetValue(fullName, out var existing))
-                existing["label"] = label;
+                existing["title"] = label;
             else
-                metadata[fullName] = new Dictionary<string, object?> { ["label"] = label };
+                metadata[fullName] = new Dictionary<string, object?> { ["title"] = label };
         }
     }
 }

@@ -120,6 +120,7 @@ export { randomUuid } from './random-uuid';
 export {
   humanizeName,
   humanizeTableName,
+  tableTitle,
   columnLabel,
   tableLabels,
   tableLabel,

@@ -295,7 +295,7 @@ export interface DbSchemaTable extends DbSchemaProjection {
   primaryKeys: string[] | null;
   /** The table has a key. Not an authorization answer: read `allowedActions`. */
   isEditable: boolean;
-  /** Admin callers get every pair; others the public display pairs, and `concurrency-token` when they may read its column. */
+  /** Admin callers get every pair; others the public display pairs (`title` is one), and `concurrency-token` when they may read its column. */
   metadata: DbSchemaMetadataEntry[];
   columns: DbSchemaColumn[];
   singleJoins: DbSchemaJoin[];

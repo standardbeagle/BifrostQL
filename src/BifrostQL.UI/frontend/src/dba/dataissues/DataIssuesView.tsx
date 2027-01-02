@@ -1,6 +1,6 @@
 import { useEffect, useId, useState } from 'react';
 import { humanizeTableName, tableLabel } from '@bifrostql/react';
-import { unmatchedKeyText } from '@standardbeagle/edit-db';
+import { unmatchedRowPhrase } from '@standardbeagle/edit-db';
 import type { BuilderSchema } from '../../lib/builder-bridge';
 import { dbaFindDuplicates, dbaFindOrphans, dbaProfileColumns } from '../dba-bridge';
 import { useDbaNavigation, type DbaGridFilter, type DbaTableFocus } from '../dba-navigation';
@@ -34,11 +34,12 @@ function graphQlColumnOf(schema: BuilderSchema | null, qualified: string | undef
 }
 
 /**
- * The orphan line the grid's own FK marker would show for the same value
- * ("17 (no matching Products row)"): composite values joined with " · ", as the grid joins them.
+ * The orphan line, in the words of the grid's own FK marker ("17 (no matching Products row)"):
+ * composite values joined with " · ", as the grid joins them. Unlike the grid, a 0 is not muted
+ * to "(none)": this view reports broken links.
  */
 export function orphanText(values: DbaValue[], parentLabel: string): string {
-  return unmatchedKeyText(values.map(dbaValueString).join(' · '), parentLabel);
+  return `${values.map(dbaValueString).join(' · ')} (${unmatchedRowPhrase(parentLabel)})`;
 }
 
 /**

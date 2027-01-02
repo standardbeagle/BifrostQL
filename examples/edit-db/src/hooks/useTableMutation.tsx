@@ -4,13 +4,19 @@ import { toEditorError } from "../common/fetcher";
 import { Table, Column } from "../types/schema";
 import { parsePkRoute } from "../lib/row-id";
 import { useToast } from "./useToast";
+import { useNewVersions } from "./useNewVersions";
+import { tokenInput, type ReadRow } from "../lib/concurrency-token";
 import { assertGraphQlName } from "../lib/query-builder";
 import { validateRowValues } from "../lib/field-validation";
 import { coerceDetail, type ColumnJoin } from "../lib/mutation-payload";
 
 
 export interface UseTableMutationResult {
-    update: (detail: Record<string, unknown>) => Promise<unknown>;
+    /**
+     * Saves the changed fields. `read` is the row as the user was shown it: on a table with a
+     * version column its version goes with the update, so a change made since is refused.
+     */
+    update: (detail: Record<string, unknown>, read?: ReadRow) => Promise<unknown>;
     insert: (detail: Record<string, unknown>) => Promise<unknown>;
     isPending: boolean;
     error: Error | null;
@@ -74,11 +80,16 @@ export function useTableMutation(
     }, []);
 
     // mutateAsync is stable across renders; the mutation result objects are not.
+    const { isWaiting, waitForNewVersions } = useNewVersions(table);
     const updateSend = updateMutation.mutateAsync;
     const insertSend = insertMutation.mutateAsync;
     const updateAsync = useCallback(
-        (detail: Record<string, unknown>) => updateSend({ detail }).catch((e: unknown) => { throw toEditorError(e); }),
-        [updateSend],
+        async (detail: Record<string, unknown>) => {
+            const data = await updateSend({ detail }).catch((e: unknown) => { throw toEditorError(e); });
+            await waitForNewVersions();
+            return data;
+        },
+        [updateSend, waitForNewVersions],
     );
     const insertAsync = useCallback(
         (detail: Record<string, unknown>) => insertSend({ detail }).catch((e: unknown) => { throw toEditorError(e); }),
@@ -87,7 +98,7 @@ export function useTableMutation(
 
     // Stable for unchanged inputs, so memoized consumers of a save handler built
     // on these do not re-render on every parent render.
-    const update = useCallback((detail: Record<string, unknown>) => {
+    const update = useCallback((detail: Record<string, unknown>, read?: ReadRow) => {
         setPreflightError(null);
         // An UPDATE with no primary-key columns has no WHERE clause — it would rewrite
         // every row. A null pkFilter (malformed/stale editId) or a table with no PK
@@ -106,7 +117,7 @@ export function useTableMutation(
         }
         let coerced: Record<string, unknown>;
         try {
-            coerced = coerceDetail(detail, editColumns, idColumns, pkFilter, false);
+            coerced = { ...coerceDetail(detail, editColumns, idColumns, pkFilter, false), ...tokenInput(table, read) };
         } catch (e) {
             return rejectPreflight(e);
         }
@@ -135,7 +146,7 @@ export function useTableMutation(
     return {
         update,
         insert,
-        isPending: updateMutation.isPending || insertMutation.isPending,
+        isPending: updateMutation.isPending || insertMutation.isPending || isWaiting,
         error: error as Error | null,
     };
 }

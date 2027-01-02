@@ -18,6 +18,7 @@
 
 import type { QueryClient } from '@tanstack/react-query';
 import { invalidateBifrostQueries } from '@bifrostql/react';
+import type { EditorQueryFamily } from './query-keys';
 
 /**
  * Invalidate every cached entry in `scope` that can serve rows affected by a
@@ -38,4 +39,19 @@ export function invalidateAfterTableWrite(queryClient: QueryClient, scope: strin
  */
 export function refreshTableData(queryClient: QueryClient, scope: string, tableName: string): void {
     invalidateBifrostQueries(queryClient, scope, [tableName]);
+}
+
+/** The views a user edits a row from, so the reads an update takes the row's version from. */
+const EDITED_VIEWS: ReadonlySet<unknown> = new Set<EditorQueryFamily>(['tableData', 'contentPanelValue', 'formRunner']);
+
+/**
+ * Reads the rows on screen again and resolves once they are here. `joinRunning` waits for a read
+ * already under way (the one a write has just started) and never rejects; without it a new read
+ * is made and its failure rejects.
+ */
+export function rereadShownRows(queryClient: QueryClient, scope: string, { joinRunning = false } = {}): Promise<void> {
+    return queryClient.refetchQueries(
+        { type: 'active', predicate: ({ queryKey: key }) => key[0] === 'bifrost' && key[1] === scope && EDITED_VIEWS.has(key.at(4)) },
+        { cancelRefetch: !joinRunning, throwOnError: !joinRunning },
+    );
 }

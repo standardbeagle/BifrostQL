@@ -3,6 +3,7 @@ import { useBifrostDelta } from "@bifrostql/react";
 import { toEditorError } from "../common/fetcher";
 import { Table } from "../types/schema";
 import { useToast } from "./useToast";
+import { useNewVersions } from "./useNewVersions";
 import { assertGraphQlName } from "../lib/query-builder";
 
 /**
@@ -39,17 +40,20 @@ export function useDeltaMutation(table: Table): UseDeltaMutationResult {
     // entry in the editor's cache scope.
     const deltaMutation = useBifrostDelta(table.name, { primaryKeys });
 
+    const { isWaiting, waitForNewVersions } = useNewVersions(table);
+
     return {
         saveDelta: (delta: DeltaDocument) =>
             deltaMutation.mutateAsync(delta).then(
-                (data) => {
+                async (data) => {
+                    await waitForNewVersions();
                     const n = deltaChangeCount(delta);
                     toast(`${n} ${n === 1 ? 'change' : 'changes'} saved`);
                     return data;
                 },
                 (e: unknown) => { throw toEditorError(e); },
             ),
-        isPending: deltaMutation.isPending,
+        isPending: deltaMutation.isPending || isWaiting,
         error: toEditorError(deltaMutation.error) as Error | null,
     };
 }

@@ -72,6 +72,16 @@ apply each breaking or behaviour-change step on the way.
 
 ## Unreleased
 
+- **Behaviour change: `retain` and `ttl` also purge tables where only some callers may delete.** In versions after NuGet
+  `0.4.1326` the purge, which has no caller, is not judged by the rules about who the caller is: `policy-actions` (such
+  as `delete[manager]`, or no `delete` at all), the rules on single columns, `policy-row-scope`, `policy-write-scope`,
+  `auto-filter` and `link-read`. Until now each of them refused it, and the rows stayed. **Rows on such a table that
+  expired long ago are deleted for good by the first pass after the upgrade, which a host starts at once, so
+  run a dry run first** (`PurgeEndpointsOnceAsync(dryRun: true)`). Only a `ttl` on a table with `soft-delete` marks them
+  deleted instead. To keep today's effect, remove `retain` or `ttl` from
+  that table before you upgrade. On a table with `approval: enabled` a `ttl` purge now queues those rows for approval
+  instead. A caller without the role is refused as before, `_hardDelete` included. The tenant filter, foreign keys,
+  triggers, `policy-write-when` and the required `soft-delete-hard-role` still apply.
 - **Personal columns can be cleared from a row while the row stays.** `retain` and `ttl` delete whole rows, and an
   update that empties a column leaves the old value in the change history. In versions after NuGet `0.4.1326`,
   `clear-columns: name, email` with `clear-after: 30d after closed_at` empties those columns once the time has passed,
@@ -85,8 +95,7 @@ apply each breaking or behaviour-change step on the way.
   encrypted column is cleared with its blind index. Model load refuses a column that cannot be cleared or that another
   rule reads, and the combination with `approval: enabled`. Rules about who the caller is do not stop a clear, which has
   no caller: with `policy-actions: read, update[manager]` and `email { read-requires: manager }` the rows are cleared,
-  and a caller without the role is refused as before. The tenant filter and `policy-write-when` do apply. Such a policy
-  still refuses the deletes of `retain` and `ttl`. A `history-writer` plugin takes part by implementing
+  and a caller without the role is refused as before. The tenant filter and `policy-write-when` do apply. A `history-writer` plugin takes part by implementing
   `IHistoryWriter.ClearAsync`; without it, the clear of a row is refused and rolled back. A plugin cannot be asked what
   it still holds, so the history of a row emptied by hand stays with it. Out of reach, as for a purge:
   rows already deleted from the table, other tables, outbox rows and delivered events, pending changes, stored operation

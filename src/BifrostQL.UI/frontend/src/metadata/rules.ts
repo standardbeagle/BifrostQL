@@ -15,6 +15,7 @@
 /** The keys this form writes, exactly as `MetadataKeys` spells them. */
 export const KEYS = {
   visibility: 'visibility',
+  title: 'title',
   label: 'label',
   description: 'description',
   softDelete: 'soft-delete',
@@ -36,6 +37,9 @@ export interface TableForm {
   schema: string;
   name: string;
   hidden: boolean;
+  /** The name people see for the table. */
+  title: string;
+  /** The column that labels a row (`label` on a table). */
   label: string;
   description: string;
   /** The soft-delete column, or '' for none. */
@@ -53,7 +57,7 @@ export interface ProfileForm {
 
 export const emptyForm = (): ProfileForm => ({ tables: [], extraRules: [] });
 
-const TABLE_KEYS = new Set<string>([KEYS.visibility, KEYS.label, KEYS.description, KEYS.softDelete, KEYS.chatConnector]);
+const TABLE_KEYS = new Set<string>([KEYS.visibility, KEYS.title, KEYS.label, KEYS.description, KEYS.softDelete, KEYS.chatConnector]);
 const COLUMN_KEYS = new Set<string>([KEYS.visibility, KEYS.label, KEYS.description]);
 
 /** Characters a name cannot carry in a selector: the grammar's own punctuation. */
@@ -140,7 +144,7 @@ export function findColumn(table: TableForm | undefined, name: string): ColumnFo
 }
 
 const blankTable = (schema: string, name: string): TableForm =>
-  ({ schema, name, hidden: false, label: '', description: '', softDelete: '', chatConnector: '', columns: [] });
+  ({ schema, name, hidden: false, title: '', label: '', description: '', softDelete: '', chatConnector: '', columns: [] });
 const blankColumn = (name: string): ColumnForm => ({ name, hidden: false, label: '', description: '' });
 
 /** Rules -> form. Later rules override earlier ones key by key, as the runtime applies them. */
@@ -155,6 +159,7 @@ export function rulesToForm(rules: readonly string[]): ProfileForm {
     const props = parsed.properties;
     if (columnName === undefined) {
       if (props.has(KEYS.visibility)) table.hidden = true;
+      if (props.has(KEYS.title)) table.title = props.get(KEYS.title)!;
       if (props.has(KEYS.label)) table.label = props.get(KEYS.label)!;
       if (props.has(KEYS.description)) table.description = props.get(KEYS.description)!;
       if (props.has(KEYS.softDelete)) table.softDelete = props.get(KEYS.softDelete)!;
@@ -181,6 +186,7 @@ export function formToRules(form: ProfileForm): string[] {
     const selector = `${table.schema}.${table.name}`;
     const pairs: [string, string][] = [];
     if (table.hidden) pairs.push([KEYS.visibility, 'hidden']);
+    if (table.title.trim()) pairs.push([KEYS.title, table.title.trim()]);
     if (table.label.trim()) pairs.push([KEYS.label, table.label.trim()]);
     if (table.description.trim()) pairs.push([KEYS.description, table.description.trim()]);
     if (table.softDelete) pairs.push([KEYS.softDelete, table.softDelete]);

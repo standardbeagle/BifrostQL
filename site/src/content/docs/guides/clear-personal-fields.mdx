@@ -251,6 +251,12 @@ A nullable column becomes `null`, and a `NOT NULL` text column becomes `""`. An 
 
 Clearing the row, its history, its undo records, and the change event runs in one transaction per row. If any step fails, that row rolls back, the log counts it under `rows failed`, and the next pass retries it. In history, `changed_columns` keeps column names and `actor` keeps earlier editors.
 
+On a table with a tenant rule (`tenant-filter`), a clear only reaches history entries that hold the row's tenant in the history table's tenant column. Same-key entries with `NULL` or another tenant keep their old values, because another tenant's row may have used that key earlier and nothing in the entry says whose it is.
+
+- When such an entry still holds a cleared column's value, the server logs a warning with the counts and first entry ids.
+- Fill in the tenant on older entries before the first clear ([Tenant-scoped tables](/BifrostQL/guides/change-history/#tenant-scoped-tables)); once filled in, the next pass clears them too.
+- A hand-emptied row whose only remaining entries have no tenant isn't picked up and logs nothing, so filling those in matters most there.
+
 A clear can't be undone, and undoing an older change on a cleared row skips that row with `ERASED`. For [CDC events](/BifrostQL/guides/cdc-events/), a clear emits an ordinary `update` event carrying the emptied values, while events already written or delivered keep the old ones.
 
 ### Permissions, schedule, and limits

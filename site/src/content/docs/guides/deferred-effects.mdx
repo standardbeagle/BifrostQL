@@ -406,11 +406,15 @@ For encrypted columns, undo puts stored ciphertext back unchanged, encrypts any 
 
 On SQL Server, only an undo or rejection that restores deleted rows into an `IDENTITY` table needs `ALTER` permission on that table, because BifrostQL runs `SET IDENTITY_INSERT` to put the row back under its original ID. Without `ALTER`, the undo stops with `PERMISSION_DENIED`: that deleted row isn't written, rows the same undo already reversed stay reversed, and the change set stays `undoing`. Grant `ALTER` on the table and resume the undo once its claim lease lapses (see [Failures that stop an undo and the five-minute lease](#failures-that-stop-an-undo-and-the-five-minute-lease)).
 
+In versions after NuGet `0.4.1326`, each inverse also records that it ran. In the same transaction as the row's write, its delta's `inverse_op` changes to `applied`. The server's database login therefore needs `UPDATE` on `change_set_deltas`, as well as `SELECT` and `INSERT`.
+
 Matching inserts and updates only on primary key and token means `NULL` columns in the captured row never stop an undo. Because drift is detected only through the token, direct SQL writers must advance the token as noted in [step 1](#1-add-a-concurrency-token-column).
 
 ### Multiple writes to the same row
 
-If the same row is edited twice, undoing the older change set first produces a `CONFLICT` on that row because its concurrency token has already moved. Undoing the newer change set first succeeds. Because that undo is itself a write, it advances the version, so the older change set conflicts afterward too. In effect, across several writes to one row, only the newest write can be undone directly.
+One change set can write a row more than once, for example when a server operation edits it twice or a batch inserts it and then edits it. In versions after NuGet `0.4.1326`, `undo` steps back through those writes, newest first, and the row ends as it was before the change set. Each step is itself a write and advances the concurrency token, so it also stores the new token in the `after_image` of the row's next older delta. If someone else writes the row after the change set or between two steps, the token no longer matches: their write stays, and every step not yet done is listed in `conflicts`. Up to `0.4.1326`, older writes of such a row can end as a `CONFLICT` although nobody else wrote it.
+
+Separate change sets behave differently. If the same row is edited in two change sets, undoing the older change set first produces a `CONFLICT` on that row because its concurrency token has already moved. Undoing the newer change set first succeeds. Because that undo is itself a write, it advances the version, so the older change set conflicts afterward too. In effect, across several change sets that write one row, only the newest can be undone directly.
 
 ### How the undo window behaves
 
@@ -478,7 +482,7 @@ Don't confuse `ACCESS_DENIED` with `PERMISSION_DENIED`. Upfront `ACCESS_DENIED` 
 
 To start an undo, the runner takes a **claim** (a short-lived lock that moves the set to `undoing` and stamps `reversed_at`), renewing that timestamp before each delta and before writing the final state. Only one request can hold a live claim: a second request fails with `CONFLICT` (`"The deferred change set undo is already in progress."`). If a stalled runner wakes up after another caller took over its claim, it stops with that same error instead of writing the final state.
 
-Once the claim timestamp is older than five minutes, the lease has lapsed. Calling `undo` again then resumes the set. On resume, the engine probes each delta, skips rows that are already reversed, reports refused rows again, and finishes the rest. Once the undo settles, `reversed_at` records the finish time.
+Once the claim timestamp is older than five minutes, the lease has lapsed. Calling `undo` again then resumes the set. On resume, the engine skips the deltas marked `applied`, counts them in `undoneRows`, reports refused rows again, and finishes the rest. An undo that an earlier version started left no such marks: for a row with one delta in the set, the engine compares the row with its `before_image` instead. Where it can't tell, it reports a `CONFLICT` and leaves the row alone. Once the undo settles, `reversed_at` records the finish time.
 
 ## Rows a purge erased
 

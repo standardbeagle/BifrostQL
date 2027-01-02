@@ -120,7 +120,8 @@ namespace BifrostQL.Core.Modules.OperationId
         /// caller never learns whether the record matches). With the same
         /// <paramref name="fingerprint"/> the recorded result is returned: no write, transformer
         /// or hook runs. A record with a different fingerprint is refused with
-        /// <see cref="ReusedCode"/>.</para>
+        /// <see cref="ReusedCode"/>, and so is one whose tenant, caller, operation id or field is
+        /// this request's only under the store's collation.</para>
         ///
         /// <para>An attempt claims before it reads: a claim that succeeds proves no committed
         /// record exists, so a new write reads nothing. A claim that fails on the store's unique
@@ -192,7 +193,10 @@ namespace BifrostQL.Core.Modules.OperationId
                     // for this request, never OPERATION_ID_REUSED, so a refused caller cannot
                     // learn which of its own ids hold a record for another write.
                     authorizeReplay();
-                    if (recorded.Fingerprint != fingerprint)
+                    // A record answers only its exact key. Where the key differs only in what the
+                    // store's collation ignores, this write cannot have a record of its own, so it is
+                    // refused rather than run without one.
+                    if (!recorded.IsForKey || recorded.Fingerprint != fingerprint)
                         throw new BifrostExecutionError("This operation id was already used for a different write.")
                         {
                             ErrorCode = ReusedCode,

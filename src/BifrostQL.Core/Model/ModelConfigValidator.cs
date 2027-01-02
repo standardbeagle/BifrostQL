@@ -1593,6 +1593,30 @@ namespace BifrostQL.Core.Model
         }
 
         /// <summary>
+        /// A store whose key columns ignore case or accents: a write whose key differs from a
+        /// recorded one only so is refused as a reused id
+        /// (<see cref="Modules.OperationId.OperationIdExecution.ReusedCode"/>). Only a collation whose
+        /// name says so (<c>_CI</c> or <c>_AI</c>) is known here.
+        /// </summary>
+        internal static IReadOnlyList<string> OperationIdStoreAdvisories(IDbModel model)
+        {
+            if (OperationIdConfig.FindStore(model) is not { } store)
+                return [];
+            var loose = store.Columns
+                .Where(c => OwnerKeyColumns.Contains(c.DbName, StringComparer.OrdinalIgnoreCase)
+                    && c.Collation?.Split('_').Any(part =>
+                        part.Equals("ci", StringComparison.OrdinalIgnoreCase) || part.Equals("ai", StringComparison.OrdinalIgnoreCase)) == true)
+                .Select(c => $"{c.DbName} ({c.Collation})")
+                .ToArray();
+            return loose.Length == 0 ? [] :
+            [
+                $":root [{MetadataKeys.OperationId.Store}]: the key columns {string.Join(", ", loose)} of " +
+                $"'{store.TableSchema}.{store.DbName}' ignore case or accents, so a write whose key differs from a " +
+                "recorded one only so is refused as a reused operation id. Give the columns a binary collation.",
+            ];
+        }
+
+        /// <summary>
         /// Fail-fast validation for uploads by token. Once a column's <c>file</c> value sets
         /// <c>upload</c>, the store naming <see cref="MetadataKeys.FileStorage.UploadStore"/>
         /// must exist, be hidden, carry every contract column and have the token hash as its whole

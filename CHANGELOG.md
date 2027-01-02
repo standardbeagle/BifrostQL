@@ -79,7 +79,9 @@ apply each breaking or behaviour-change step on the way.
   nullable field in the GraphQL schema and in the schemas of the other protocols, so generate typed clients again. Other
   date columns keep their type; a zero date in a `NOT NULL` one of those costs that row, with an error naming the field,
   and not the page. In a column with the zero default, filters, groups, pivots and `ttl` treat the zero date as no date:
-  `_eq: null` finds it and `_lt` does not. An update that leaves the column out keeps the stored value, and writing `null`
+  `_eq: null` finds it and `_lt` does not. Filters still compare a date with only a zero month or day, such as
+  `2026-00-00`, as the value that is stored, so `_eq: null` does not find it: MySQL could not use an index to look for
+  those dates. An update that leaves the column out keeps the stored value, and writing `null`
   to the `NOT NULL` column is refused. Where an `undo` would have to store a value the column refuses, such as a zero
   date in MySQL's strict mode with the binary log off, it lists the row as a conflict with `INVALID_VALUE` and goes on with the other rows.
   Remove `ConvertZeroDateTime=True` from the connection string if you set it, because it reads these dates as `0001-01-01`.

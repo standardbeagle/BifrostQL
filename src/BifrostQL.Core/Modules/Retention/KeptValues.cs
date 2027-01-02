@@ -24,11 +24,13 @@ namespace BifrostQL.Core.Modules.Retention
         private readonly bool _inHistory;
         private readonly bool _inUndoStore;
         // The undo store has no index on the row's key, so it is read once per table and not once per page.
-        private HashSet<string>? _undoRows;
+        private HashSet<DeferredErasedRows.RowName>? _undoRows;
+        private readonly TenantNames _tenants;
 
         private KeptValues(IDbModel model, IDbTable table, RetentionConfig config, IDbConnFactory connections, bool inHistory, bool inUndoStore)
         {
             (_model, _table, _connections, _inHistory, _inUndoStore) = (model, table, connections, inHistory, inUndoStore);
+            _tenants = new TenantNames(model, connections.Dialect);
             _columns = FieldClear.ValuesOf(table, config.ClearColumns).Keys.ToHashSet(StringComparer.OrdinalIgnoreCase);
         }
 
@@ -64,16 +66,21 @@ namespace BifrostQL.Core.Modules.Retention
             if (_inUndoStore)
             {
                 _undoRows ??= await DeferredErasedRows.RowsHoldingAsync(
-                    connection, _connections.Dialect, _model, _table, image => RowImage.HoldsAny(image, _columns), cancellationToken);
+                    connection, _connections.Dialect, _model, _table, _tenants, image => RowImage.HoldsAny(image, _columns), cancellationToken);
                 for (var i = 0; i < rows.Count; i++)
-                    held[i] |= _undoRows.Contains(DeferredErasedRows.RowKey.Of(_model, _table, rows[i].Key).Exact);
+                    held[i] |= _undoRows.Contains(new DeferredErasedRows.RowName(
+                        DeferredErasedRows.RowKey.Of(_model, _table, rows[i].Key).Exact,
+                        await _tenants.OfAsync(connection, null, _tenants.Of(_table, rows[i].Tenant), cancellationToken)));
             }
             return held;
         }
 
         /// <summary>The row is about to be cleared, and its undo records with it. What was read of the store before says otherwise.</summary>
         internal void Forget(IReadOnlyList<object?> key)
-            => _undoRows?.Remove(DeferredErasedRows.RowKey.Of(_model, _table, KeyOf(key)).Exact);
+        {
+            var row = DeferredErasedRows.RowKey.Of(_model, _table, KeyOf(key)).Exact;
+            _undoRows?.RemoveWhere(kept => kept.Key == row);
+        }
 
         private Dictionary<string, object?> KeyOf(IReadOnlyList<object?> values)
             => _table.KeyColumns.Select((column, i) => (column.ColumnName, Value: values[i]))

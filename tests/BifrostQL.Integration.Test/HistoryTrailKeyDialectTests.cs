@@ -1,0 +1,418 @@
+using BifrostQL.Core.Model;
+using BifrostQL.Core.Modules;
+using BifrostQL.Core.Modules.History;
+using BifrostQL.Core.Modules.Retention;
+using BifrostQL.Core.Resolvers;
+using BifrostQL.Core.Schema;
+using BifrostQL.Model;
+using BifrostQL.Sqlite;
+using FluentAssertions;
+using GraphQL;
+using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace BifrostQL.Integration.Test;
+
+/// <summary>
+/// A purge replaces the history entries of the row it removed and of no other: an entry belongs to the row when
+/// the tracked table takes its key for the row's, whatever collation or JSON type the history table stores it under.
+/// </summary>
+public abstract class HistoryTrailKeyDialectTestBase : IAsyncLifetime
+{
+    private const string EndpointPath = "/graphql";
+    private static readonly DateTime Now = new(2050, 6, 1, 0, 0, 0, DateTimeKind.Utc);
+    private static readonly DateTime LongAgo = new(2000, 1, 1);
+    private static readonly DateTime Later = new(2100, 1, 1);
+
+    private readonly PathCache<Inputs> _endpoints = new();
+    private bool _created;
+    private ServiceProvider? _services;
+    private IDbConnFactory _connections = null!;
+    private IDbModel _model = null!;
+    private IMutationIntentExecutor _mutations = null!;
+
+    protected abstract bool Available { get; }
+    protected abstract string Schema { get; }
+    protected abstract string Text { get; }
+    protected abstract string ShortText { get; }
+    protected abstract string Time { get; }
+    protected abstract string Identity { get; }
+    protected abstract string Binary { get; }
+    /// <summary>A key type that tells letter cases apart.</summary>
+    protected abstract string ExactKey { get; }
+    /// <summary>Key types that do not.</summary>
+    protected abstract string[] LooseKeys { get; }
+    /// <summary>The <c>entity_id</c> type of the documented history table.</summary>
+    protected abstract string DocumentedEntityId { get; }
+    /// <summary>An <c>entity_id</c> type that does not tell letter cases apart.</summary>
+    protected abstract string LooseEntityId { get; }
+    /// <summary>The engine's JSON type, which stores its own spelling of the text.</summary>
+    protected virtual string? JsonEntityId => null;
+    protected virtual string Quoted(string name) => $"\"{name}\"";
+
+    protected abstract Task<IDbConnFactory> CreateDatabaseAsync();
+    protected abstract Task DropDatabaseAsync();
+
+    public async ValueTask InitializeAsync()
+    {
+        if (!Available) return;
+        _created = true;
+        _connections = await CreateDatabaseAsync();
+        string History(string name, string entityId)
+            => $"CREATE TABLE {name} (id {Identity}, entity {ShortText} NOT NULL, entity_id {entityId} NOT NULL, op {ShortText} NOT NULL, actor {ShortText} NULL, changed_at {Time} NOT NULL, {Quoted("before")} {Text} NULL, {Quoted("after")} {Text} NULL, changed_columns {Text} NULL, tenant_id {ShortText} NULL)";
+        string Keyed(string name, string key)
+            => $"CREATE TABLE {name} (code {key} NOT NULL PRIMARY KEY, tenant_id {ShortText} NULL, name {ShortText} NOT NULL, expires_at {Time} NOT NULL)";
+
+        var ddl = new List<string>
+        {
+            History("trail", DocumentedEntityId), History("loose_trail", LooseEntityId), History("json_trail", JsonEntityId ?? DocumentedEntityId),
+            Keyed("parts", ExactKey), Keyed("codes", ExactKey), Keyed("loosely_kept", ExactKey), Keyed("json_kept", ExactKey),
+            $"CREATE TABLE items (id INT NOT NULL PRIMARY KEY, tenant_id {ShortText} NULL, name {ShortText} NOT NULL, expires_at {Time} NOT NULL)",
+            $"CREATE TABLE digests (code {Binary} NOT NULL PRIMARY KEY, name {ShortText} NOT NULL, expires_at {Time} NOT NULL)",
+            $"CREATE TABLE families (id INT NOT NULL PRIMARY KEY, expires_at {Time} NOT NULL)",
+            $"CREATE TABLE kin (code {ExactKey} NOT NULL PRIMARY KEY, family_id INT NOT NULL, tenant_id {ShortText} NULL, name {ShortText} NOT NULL, FOREIGN KEY (family_id) REFERENCES families(id) ON DELETE CASCADE)",
+        };
+        ddl.AddRange(LooseKeys.Select((key, i) => Keyed($"loose{i}", key)));
+        foreach (var statement in ddl)
+            await ExecAsync(statement);
+
+        const string tracked = "ttl: 1d after expires_at; history: enabled";
+        _model = await new DbModelLoader(_connections, new MetadataLoader(new[]
+        {
+            $"{Schema}.parts {{ {tracked}; tenant-filter: tenant_id }}",
+            $"{Schema}.codes {{ {tracked} }}",
+            $"{Schema}.loosely_kept {{ {tracked}; history-table: {Schema}.loose_trail }}",
+            $"{Schema}.json_kept {{ {tracked}; history-table: {Schema}.json_trail }}",
+            $"{Schema}.items {{ {tracked}; tenant-filter: tenant_id }}",
+            $"{Schema}.digests {{ {tracked}; history-table: {Schema}.loose_trail }}",
+            $"{Schema}.families {{ ttl: 1d after expires_at }}",
+            $"{Schema}.kin {{ history: enabled; tenant-filter: tenant_id; history-table: {Schema}.loose_trail }}",
+            $":root {{ history-table: {Schema}.trail }}",
+        }.Concat(LooseKeys.Select((_, i) => $"{Schema}.loose{i} {{ {tracked}; history-table: {Schema}.loose_trail }}")).ToArray())).LoadAsync();
+        _endpoints.AddLoader(EndpointPath, () => Task.FromResult(new Inputs(new Dictionary<string, object?>
+        {
+            ["model"] = _model, ["dbSchema"] = DbSchema.FromModel(_model), ["connFactory"] = _connections,
+        })));
+
+        var history = new HistoryMutationHook();
+        var cascades = new CascadeErasureHook(history);
+        _services = new ServiceCollection()
+            .AddSingleton(new BeforeCommitMutationHooks(new IBeforeCommitMutationHook[] { history, cascades }))
+            .AddSingleton(new InTransactionMutationHooks(new IInTransactionMutationHook[] { history, cascades }))
+            .BuildServiceProvider();
+        _mutations = new MutationIntentExecutor(_endpoints, new MutationTransformersWrap
+        {
+            Transformers = [new TenantMutationTransformer(), new SoftDeleteMutationTransformer()],
+        }, _services);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_services is not null)
+            await _services.DisposeAsync();
+        if (_created)
+            await DropDatabaseAsync();
+    }
+
+    [Theory]
+    [InlineData("parts", "trail", "M1", "m1")]
+    [InlineData("parts", "trail", "jose", "jos\u00e9")]
+    [InlineData("parts", "trail", "\u00c9va", "\u00e9va")]
+    [InlineData("codes", "trail", "M1", "m1")]
+    [InlineData("codes", "trail", "jose", "jos\u00e9")]
+    [InlineData("codes", "trail", "\u00c9va", "\u00e9va")]
+    [InlineData("loosely_kept", "loose_trail", "M1", "m1")]
+    [InlineData("loosely_kept", "loose_trail", "jose", "jos\u00e9")]
+    [InlineData("json_kept", "json_trail", "M1", "m1")]
+    [InlineData("json_kept", "json_trail", "jose", "jos\u00e9")]
+    public async Task APurge_KeepsTheEntriesOfARowWhoseKeyOnlyLooksAlike(string table, string trail, string purged, string other)
+    {
+        Assert.SkipUnless(Available, "test database environment variable not set");
+        await InsertAsync(table, "zenith", other, "bob", Later);
+        await RenameAsync(table, "zenith", other, "bobby");
+        await InsertAsync(table, "acme", purged, "ann", LongAgo);
+        await RenameAsync(table, "acme", purged, "annie");
+
+        await PurgeAsync(1);
+
+        (await CountAsync(table, "1=1")).Should().Be(1, "control: the other row is still there");
+        (await CountAsync(trail, Holds("ann"))).Should().Be(0, "the purged row's values are gone");
+        (await CountAsync(trail, "op = 'erase'")).Should().Be(1);
+        (await CountAsync(trail, Holds("bob"))).Should().Be(2, "the other row keeps its entries");
+    }
+
+    [Fact]
+    public async Task APurge_KeepsTheEntriesOfAKeyWithATrailingSpace()
+    {
+        Assert.SkipUnless(Available, "test database environment variable not set");
+        // Some engines take the two for one key, so the first row is gone before the second comes.
+        await InsertAsync("parts", "zenith", "M1 ", "bob", Later);
+        await WriteAsync(MutationIntentAction.Delete, "parts", "zenith", new(), "M1 ");
+        await InsertAsync("parts", "acme", "M1", "ann", LongAgo);
+
+        await PurgeAsync(1);
+
+        (await CountAsync("trail", Holds("ann"))).Should().Be(0);
+        (await CountAsync("trail", Holds("bob"))).Should().Be(2);
+    }
+
+    [Fact]
+    public async Task APurge_KeepsTheEntriesOfABinaryKeyWhoseTextDiffersInLetterCaseOnly()
+    {
+        Assert.SkipUnless(Available, "test database environment variable not set");
+        // AAAA and aaaa in base64.
+        await InsertAsync("digests", null, new byte[] { 0x69, 0xA6, 0x9A }, "bob", Later);
+        await InsertAsync("digests", null, new byte[] { 0, 0, 0 }, "ann", LongAgo);
+
+        await PurgeAsync(1);
+
+        (await CountAsync("loose_trail", Holds("ann"))).Should().Be(0);
+        (await CountAsync("loose_trail", Holds("bob"))).Should().Be(1);
+    }
+
+    [Fact]
+    public async Task APurge_ErasesEntriesThatSpellTheRowsKeyOtherwise()
+    {
+        Assert.SkipUnless(Available, "test database environment variable not set");
+        for (var i = 0; i < LooseKeys.Length; i++)
+        {
+            await InsertAsync($"loose{i}", null, "M1", "ann", LongAgo);
+            await RenameAsync($"loose{i}", null, "m1", "annie");
+            await InsertAsync($"loose{i}", null, "M2", "bob", Later);
+        }
+        (await CountAsync("loose_trail", "1=1")).Should().Be(3 * LooseKeys.Length);
+
+        await PurgeAsync(LooseKeys.Length);
+
+        (await CountAsync("loose_trail", Holds("ann"))).Should().Be(0, "the tracked table takes both spellings for one key");
+        (await CountAsync("loose_trail", "op = 'erase'")).Should().Be(LooseKeys.Length);
+        (await CountAsync("loose_trail", Holds("bob"))).Should().Be(LooseKeys.Length);
+    }
+
+    [Theory]
+    [InlineData("parts", "M7")]
+    [InlineData("items", 7)]
+    public async Task APurge_KeepsTheEntriesOfAnEarlierRowUnderTheSameKey(string table, object key)
+    {
+        Assert.SkipUnless(Available, "test database environment variable not set");
+        await InsertAsync(table, "zenith", key, "bob", Later);
+        await WriteAsync(MutationIntentAction.Delete, table, "zenith", new(), key);
+        await InsertAsync(table, "acme", key, "ann", LongAgo);
+        await RenameAsync(table, "acme", key, "annie");
+
+        await PurgeAsync(1);
+
+        (await CountAsync("trail", Holds("ann"))).Should().Be(0);
+        (await CountAsync("trail", "op = 'erase' AND tenant_id = 'acme'")).Should().Be(1);
+        (await CountAsync("trail", $"({Holds("bob")}) AND tenant_id = 'zenith'")).Should().Be(2);
+    }
+
+    [Fact]
+    public async Task APurge_KeepsAnEntryWithoutAScopeValue()
+    {
+        Assert.SkipUnless(Available, "test database environment variable not set");
+        await InsertAsync("items", "acme", 7, "old", LongAgo);
+        await ExecAsync("UPDATE trail SET tenant_id = NULL");
+        await RenameAsync("items", "acme", 7, "ann");
+        await ExecAsync($"UPDATE trail SET {Quoted("before")} = NULL WHERE tenant_id IS NOT NULL");
+
+        await PurgeAsync(1);
+
+        (await CountAsync("trail", Holds("ann"))).Should().Be(0);
+        (await CountAsync("trail", $"({Holds("old")}) AND tenant_id IS NULL")).Should().Be(1);
+    }
+
+    [Fact]
+    public async Task APurge_TellsTheRowsOfACascadeFromThoseThatStay()
+    {
+        Assert.SkipUnless(Available, "test database environment variable not set");
+        await ExecAsync("INSERT INTO families (id, expires_at) VALUES (1, '2000-01-01 00:00:00'), (2, '2100-01-01 00:00:00')");
+        foreach (var (code, family, tenant) in new[]
+                 {
+                     ("m1", 2, "zenith"), ("m2", 2, "acme"), ("m3", 2, "acme"), ("M1", 1, "acme"), ("M2", 1, "acme"), ("M3", 1, "zenith"),
+                 })
+            await WriteAsync(MutationIntentAction.Insert, "kin", tenant,
+                new() { ["code"] = code, ["family_id"] = family, ["tenant_id"] = tenant, ["name"] = family == 1 ? "ann" : "bob" });
+
+        await PurgeAsync(1);
+
+        (await CountAsync("kin", "1=1")).Should().Be(3, "control: three rows went with their family");
+        (await CountAsync("loose_trail", Holds("ann"))).Should().Be(0);
+        (await CountAsync("loose_trail", "op = 'erase' AND tenant_id = 'acme'")).Should().Be(2);
+        (await CountAsync("loose_trail", "op = 'erase' AND tenant_id = 'zenith'")).Should().Be(1);
+        (await CountAsync("loose_trail", Holds("bob"))).Should().Be(3);
+    }
+
+    private string Holds(string name) => $"{Quoted("before")} LIKE '%{name}%' OR {Quoted("after")} LIKE '%{name}%'";
+
+    private Task InsertAsync(string table, string? tenant, object key, string name, DateTime expires)
+    {
+        var row = new Dictionary<string, object?> { [table == "items" ? "id" : "code"] = key, ["name"] = name, ["expires_at"] = expires };
+        if (tenant is not null)
+            row["tenant_id"] = tenant;
+        return WriteAsync(MutationIntentAction.Insert, table, tenant, row);
+    }
+
+    private Task RenameAsync(string table, string? tenant, object key, string name)
+        => WriteAsync(MutationIntentAction.Update, table, tenant, new() { ["name"] = name }, key);
+
+    private async Task WriteAsync(MutationIntentAction action, string table, string? tenant, Dictionary<string, object?> data, object? key = null)
+        => (await _mutations.ExecuteAsync(new MutationIntent
+        {
+            Table = table, Action = action, Data = data, PrimaryKey = key is null ? null : new[] { key },
+            UserContext = new Dictionary<string, object?> { ["tenant_id"] = tenant },
+        })).AffectedRows.Should().Be(1);
+
+    private async Task PurgeAsync(int rows)
+    {
+        var reader = new QueryIntentExecutor(_endpoints, new QueryTransformerService(new FilterTransformersWrap
+        {
+            Transformers = [new TenantFilterTransformer()],
+        }));
+        var engine = new RetentionPurgeEngine(reader, _mutations, _endpoints, clock: () => Now);
+        var outcome = await engine.PurgeOnceAsync(_model, _connections, EndpointPath, CancellationToken.None);
+        outcome.RowsFailed.Should().Be(0);
+        outcome.RowsPurged.Should().Be(rows);
+    }
+
+    private async Task<long> CountAsync(string table, string where)
+        => Convert.ToInt64(await ScalarAsync($"SELECT COUNT(*) FROM {table} WHERE {where}"));
+
+    protected async Task ExecAsync(string sql) => await ScalarAsync(sql);
+
+    private async Task<object?> ScalarAsync(string sql)
+    {
+        await using var connection = _connections.GetConnection();
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        return await command.ExecuteScalarAsync();
+    }
+}
+
+public sealed class SqliteHistoryTrailKeyDialectTests : HistoryTrailKeyDialectTestBase
+{
+    private readonly string _connectionString = $"Data Source=bifrost_trail_key_{Guid.NewGuid():N};Mode=Memory;Cache=Shared";
+    private SqliteConnection? _keepAlive;
+
+    protected override bool Available => true;
+    protected override string Schema => "main";
+    protected override string Text => "TEXT";
+    protected override string ShortText => "TEXT";
+    protected override string Time => "DATETIME";
+    protected override string Identity => "INTEGER PRIMARY KEY";
+    protected override string Binary => "BLOB";
+    protected override string ExactKey => "TEXT";
+    protected override string[] LooseKeys => ["TEXT COLLATE NOCASE"];
+    protected override string DocumentedEntityId => "TEXT";
+    protected override string LooseEntityId => "TEXT COLLATE NOCASE";
+
+    protected override async Task<IDbConnFactory> CreateDatabaseAsync()
+    {
+        _keepAlive = new SqliteConnection(_connectionString);
+        await _keepAlive.OpenAsync();
+        return new SqliteDbConnFactory(_connectionString);
+    }
+
+    protected override async Task DropDatabaseAsync()
+    {
+        if (_keepAlive is not null)
+            await _keepAlive.DisposeAsync();
+    }
+}
+
+public sealed class PostgresHistoryTrailKeyDialectTests : HistoryTrailKeyDialectTestBase
+{
+    private TestDatabase? _db;
+
+    protected override bool Available => TestDatabases.IsConfigured(TestEngine.Postgres);
+    protected override string Schema => "public";
+    protected override string Text => "TEXT";
+    protected override string ShortText => "TEXT";
+    protected override string Time => "TIMESTAMP";
+    protected override string Identity => "INT GENERATED ALWAYS AS IDENTITY PRIMARY KEY";
+    protected override string Binary => "BYTEA";
+    protected override string ExactKey => "TEXT";
+    protected override string[] LooseKeys => ["TEXT COLLATE ignore_case", "CITEXT"];
+    protected override string DocumentedEntityId => "JSONB";
+    protected override string LooseEntityId => "TEXT COLLATE ignore_case";
+    protected override string JsonEntityId => "JSONB";
+
+    protected override async Task<IDbConnFactory> CreateDatabaseAsync()
+    {
+        _db = await TestDatabases.CreateAsync(TestEngine.Postgres, "trail_key");
+        await using var connection = new Npgsql.NpgsqlConnection(_db.ConnectionString);
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = "CREATE EXTENSION citext; CREATE COLLATION ignore_case (provider = icu, locale = 'und-u-ks-level2', deterministic = false)";
+        await command.ExecuteNonQueryAsync();
+        return new BifrostQL.Ngsql.PostgresDbConnFactory(_db.ConnectionString);
+    }
+
+    protected override async Task DropDatabaseAsync()
+    {
+        if (_db is not null)
+            await _db.DisposeAsync();
+    }
+}
+
+public sealed class SqlServerHistoryTrailKeyDialectTests : HistoryTrailKeyDialectTestBase
+{
+    private TestDatabase? _db;
+
+    protected override bool Available => TestDatabases.IsConfigured(TestEngine.SqlServer);
+    protected override string Schema => "dbo";
+    protected override string Text => "NVARCHAR(MAX)";
+    protected override string ShortText => "NVARCHAR(200)";
+    protected override string Time => "DATETIME2";
+    protected override string Identity => "INT IDENTITY(1,1) PRIMARY KEY";
+    protected override string Binary => "VARBINARY(20)";
+    protected override string ExactKey => "NVARCHAR(50) COLLATE Latin1_General_CS_AS";
+    protected override string[] LooseKeys => ["NVARCHAR(50)", "VARCHAR(50) COLLATE Latin1_General_CI_AS"];
+    protected override string DocumentedEntityId => "NVARCHAR(256)";
+    protected override string LooseEntityId => "NVARCHAR(256) COLLATE Latin1_General_CI_AI";
+
+    protected override async Task<IDbConnFactory> CreateDatabaseAsync()
+    {
+        _db = await TestDatabases.CreateAsync(TestEngine.SqlServer, "trail_key");
+        return new BifrostQL.SqlServer.SqlServerDbConnFactory(_db.ConnectionString);
+    }
+
+    protected override async Task DropDatabaseAsync()
+    {
+        if (_db is not null)
+            await _db.DisposeAsync();
+    }
+}
+
+public sealed class MySqlHistoryTrailKeyDialectTests : HistoryTrailKeyDialectTestBase
+{
+    private TestDatabase? _db;
+
+    protected override bool Available => TestDatabases.IsConfigured(TestEngine.MySql);
+    protected override string Schema => _db!.Name;
+    protected override string Text => "LONGTEXT";
+    protected override string ShortText => "VARCHAR(200)";
+    protected override string Time => "DATETIME(6)";
+    protected override string Identity => "INT AUTO_INCREMENT PRIMARY KEY";
+    protected override string Binary => "VARBINARY(20)";
+    protected override string ExactKey => "VARCHAR(50) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin";
+    protected override string[] LooseKeys =>
+        ["VARCHAR(50) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci", "VARCHAR(50) CHARACTER SET latin1 COLLATE latin1_swedish_ci"];
+    protected override string DocumentedEntityId => "VARCHAR(512)";
+    protected override string LooseEntityId => "VARCHAR(512) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci";
+    protected override string JsonEntityId => "JSON";
+    protected override string Quoted(string name) => $"`{name}`";
+
+    protected override async Task<IDbConnFactory> CreateDatabaseAsync()
+    {
+        _db = await TestDatabases.CreateAsync(TestEngine.MySql, "trail_key");
+        return new BifrostQL.MySql.MySqlDbConnFactory(_db.ConnectionString);
+    }
+
+    protected override async Task DropDatabaseAsync()
+    {
+        if (_db is not null)
+            await _db.DisposeAsync();
+    }
+}

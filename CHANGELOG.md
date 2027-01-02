@@ -187,7 +187,8 @@ apply each breaking or behaviour-change step on the way.
   sentences: `dbo.ord_hdr { title: Orders }`. GraphQL names stay as they are. Every caller who may read the table gets
   the title in `_dbSchema`.
 - **`display-format: image` marks a column that holds the web address of a picture.** The editor shows the file name,
-  and loads the picture when you open the cell, not before.
+  and loads the picture when you open the cell, not before. After you move to another row, a button names the
+  server and loads the picture when you press it.
 - **`<table>History` follows the table's `auto-filter`.** Give the history table a nullable column with the name, type
   and size of each column the filter scopes reads on, and every entry records the row's value there (the old value for
   a delete; a filter only a profile sets is recorded by writes through that profile). The trail then applies the

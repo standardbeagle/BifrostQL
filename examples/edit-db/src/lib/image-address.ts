@@ -32,3 +32,8 @@ export function imageFileName(address: string): string {
         return last;
     }
 }
+
+/** The server an image address loads from, with its port when it names one. */
+export function imageHost(address: string): string {
+    return new URL(address).host;
+}

@@ -36,7 +36,7 @@ describe('ImageAddressCell', () => {
         const onOpen = vi.fn();
         render(<ImageAddressCell address="https://ridge.example/sunrise.jpg" onOpen={onOpen} />);
         expect(document.querySelector('img')).toBeNull();
-        fireEvent.click(screen.getByRole('button', { name: 'Show picture sunrise.jpg' }));
+        fireEvent.click(screen.getByRole('button', { name: 'Show picture sunrise.jpg from ridge.example' }));
         expect(onOpen).toHaveBeenCalledTimes(1);
     });
 });

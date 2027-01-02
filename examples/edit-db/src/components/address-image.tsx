@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Image as ImageIcon } from 'lucide-react';
-import { imageFileName } from '../lib/image-address';
+import { imageFileName, imageHost } from '../lib/image-address';
 
 /**
  * A picture loaded from an address stored in the database. Render it only after
@@ -35,7 +35,7 @@ export function ImageAddressCell({ address, onOpen }: { address: string; onOpen:
         <button
             type="button"
             title={address}
-            aria-label={`Show picture ${name}`}
+            aria-label={`Show picture ${name} from ${imageHost(address)}`}
             // The grid row selects on click; opening a picture is not selecting.
             onClick={(e) => { e.stopPropagation(); onOpen(); }}
             className="inline-flex max-w-full items-center gap-1.5 text-left text-primary hover:underline"

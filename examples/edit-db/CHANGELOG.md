@@ -9,7 +9,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ### Added
 - A table shows its `title` metadata as its name, where the server sends one.
 - `display-format: image`: a cell that holds a picture's web address shows the file name and opens the picture.
-  Nothing is loaded before the cell is opened.
+  Nothing is loaded before the cell is opened, and moving to another row in the panel loads nothing until you
+  press its button.
 
 ### Fixed
 - A foreign key of 0 that names no linked row shows a muted 0 (`0 (none)` as text), not "no match".

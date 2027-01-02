@@ -524,7 +524,7 @@ public sealed class ClearColumnsTests : IAsyncLifetime
         var clear = new FieldClear(_model.GetTableFromDbName("clients"), ["name", "email"], TableFilterFactory.Equals(_model.GetTableFromDbName("clients"), "id", 1));
         foreach (var value in new object[] { true, "true", "Granted", CallerRuleExemption.Granted, clear, HistoryErasure.Marker })
         {
-            Dictionary<string, object?> Forged() => names.ToDictionary(name => name, _ => (object?)value);
+            Dictionary<string, object?> Forged() => names.ToDictionary<string, string, object?>(name => name, _ => value);
             (await IsRefusedAsync(() => UpdateAsync(Forged()))).Should().BeTrue($"{value} is an entry like any other");
             (await IsRefusedAsync(() => ReadAsync(Forged()))).Should().BeTrue($"{value} is an entry like any other");
         }

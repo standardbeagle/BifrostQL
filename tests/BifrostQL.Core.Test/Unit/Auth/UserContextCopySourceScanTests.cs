@@ -80,6 +80,8 @@ public sealed class UserContextCopySourceScanTests
         ["BifrostQL.Core/Resolvers/MutationIntentExecutor.cs|intent.Data, StringComparer.Ordinal"] = 1,
         // Workflow step outputs.
         ["BifrostQL.Core/Workflows/IWorkflowRunner.cs|context.NamedOutputs"] = 1,
+        // The entries one engine write's own mutation state starts from.
+        ["BifrostQL.Core/Auth/CallerRuleExemption.cs|state ?? new Dictionary<string, object?>()"] = 1,
         // Mutation row data and SQL parameter bags.
         ["BifrostQL.Core/Modules/TenantMutationTransformer.cs|data"] = 2,
         ["BifrostQL.Core/Modules/ConcurrencyMutationTransformer.cs|data"] = 2,

@@ -448,6 +448,8 @@ apply each breaking or behaviour-change step on the way.
   same key with `NULL` or another tenant stays, and the server logs a warning with the counts and the first entry ids:
   fill in the tenant of older entries before you purge, and delete the entries the log names if they belong to an
   erased row.
+- **A purge finds the history entries in a MySQL history table whose `entity_id` is a `JSON` column.** It compared the
+  key as text, which MySQL never takes for a JSON object, so the entries of a purged row stayed beside its erase marker.
 - **WordPress and Drupal tables have their names.** Detection gives `wp_posts` the title "Posts"; it set the name
   under `label`, which names a column on a table, so in versions up to NuGet `0.4.1326` it had no effect. The address
   of an uploaded WordPress picture opens the picture. A client that read the table's `label` pair from `_dbSchema`

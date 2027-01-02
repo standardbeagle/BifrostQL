@@ -131,6 +131,8 @@ their fixes are in the full changelog.
   same key with `NULL` or another tenant stays, and the server logs a warning with the counts and the first entry ids:
   fill in the tenant of older entries before you purge, and delete the entries the log names if they belong to an
   erased row.
+- **A purge finds the history entries in a MySQL history table whose `entity_id` is a `JSON` column.** It compared the
+  key as text, which MySQL never takes for a JSON object, so the entries of a purged row stayed beside its erase marker.
 
 ## 0.4.63 — 2026-12-31 (one SQL statement per table, edit-db on React 19)
 

@@ -74,8 +74,9 @@ namespace BifrostQL.Core.Modules.History
 
         /// <summary>
         /// The DELETE that purges an entity's existing trail rows during erasure, scoped by
-        /// the trail's <c>entity</c> + <c>entity_id</c> columns (the serialized primary key,
-        /// which is row-unique). Emitted entirely through <see cref="ISqlDialect"/> — no
+        /// the trail's <c>entity</c> + <c>entity_id</c> columns (the serialized primary key). The
+        /// trail column's own collation decides, which may ignore letter case where the tracked
+        /// table does not: <see cref="HistoryTrail"/> says when that is exact enough. Emitted entirely through <see cref="ISqlDialect"/> — no
         /// dialect literal — so it renders valid on every supported dialect; the two
         /// placeholders bind to the <c>entity</c>/<c>entity_id</c> parameters the writer adds.
         /// Each placeholder compares in the trail column's own type, the rule every key
@@ -101,11 +102,23 @@ namespace BifrostQL.Core.Modules.History
         {
             var entityTest = Resolvers.DbParameterBinder.KeyComparison(
                 dialect, historyTable, MetadataKeys.History.Column.Entity, entity);
-            var entityIdTest = entityIds.Count == 1
-                ? Resolvers.DbParameterBinder.KeyComparison(dialect, historyTable, MetadataKeys.History.Column.EntityId, entityIds[0])
-                : Resolvers.DbParameterBinder.KeyIsAnyOf(dialect, historyTable, MetadataKeys.History.Column.EntityId, entityIds, EntityIdParameter);
+            string entityIdTest;
+            if (ComparesJsonOnlyWithJson(dialect, historyTable))
+                entityIdTest = $"({string.Join(" OR ", entityIds.Select((_, i) =>
+                    $"{dialect.EscapeIdentifier(MetadataKeys.History.Column.EntityId)}=CAST({dialect.AssignmentPlaceholder(EntityIdParameter(i), null)} AS JSON)"))})";
+            else
+                entityIdTest = entityIds.Count == 1
+                    ? Resolvers.DbParameterBinder.KeyComparison(dialect, historyTable, MetadataKeys.History.Column.EntityId, entityIds[0])
+                    : Resolvers.DbParameterBinder.KeyIsAnyOf(dialect, historyTable, MetadataKeys.History.Column.EntityId, entityIds, EntityIdParameter);
             return $"{entityTest} AND {entityIdTest}";
         }
+
+        // MySQL takes text beside a JSON column for a JSON string, which no serialized key equals, and has no IN for
+        // JSON. PostgreSQL's dialect casts the parameter itself.
+        private static bool ComparesJsonOnlyWithJson(ISqlDialect dialect, IDbTable historyTable)
+            => historyTable.ColumnLookup.TryGetValue(MetadataKeys.History.Column.EntityId, out var column)
+               && string.Equals(column.DataType, "json", StringComparison.OrdinalIgnoreCase)
+               && dialect.CastParameterReference("@json", column.DataType) == "@json";
 
         internal static string EntityIdParameter(int index)
             => index == 0 ? MetadataKeys.History.Column.EntityId : $"{MetadataKeys.History.Column.EntityId}_{index}";

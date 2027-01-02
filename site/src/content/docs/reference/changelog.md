@@ -40,23 +40,31 @@ their fixes are in the full changelog.
   `clear-columns: name, email` with `clear-after: 30d after closed_at` empties those columns once the time has
   passed, on live and on soft-deleted rows: `null` where the column may be null, empty text where it is `NOT NULL`.
   In the same transaction the old values leave every `before` and `after` of the row's history and its stored undo
-  records, and the history gets an entry with `op` `clear` that names the columns and holds no value. An undo of a
-  change from before the clear passes that row over with `ERASED`. The retention service does it in its normal pass,
-  with the same dry run, and its log line ends with the number of rows cleared. A value entered later is cleared
-  again by the next pass. So is a row that someone emptied by hand, before its time or after a clear, as long as its
-  history or its undo records still hold a value. A pass looks up at most 10,000 such empty rows per table and
-  tenant, and the next one goes on behind them. An encrypted column is cleared with its blind index. Model load
-  refuses a column that its type, a key or a unique index keeps from being cleared in every row, or that another rule
-  reads, and the combination with `approval: enabled`. A unique index over an expression, such as `lower(email)`, is
-  not seen at load: there the clear of a second row fails and is counted. BifrostQL's rules about who the caller is
-  do not stop a clear, which has no caller: with `policy-actions: read, update[manager]` and
-  `email { read-requires: manager }` the rows are cleared, and a caller without the role is refused as before. The
-  tenant filter, `policy-write-when` and a host's own transformers do apply, and a row whose tenant is null is never
-  cleared. A `history-writer` plugin takes part by implementing `IHistoryWriter.ClearAsync`; without it, the clear of
-  a row is refused and rolled back. A plugin cannot be asked what it still holds, so the history of a row emptied by
-  hand stays with it. Out of reach, as for a purge: rows already deleted from the table, other tables, outbox rows
-  and delivered events, pending changes, stored operation results, uploaded files, backups, logs, replicas and
-  encryption keys. `bifrost undo-scrub` follows `clear` entries too.
+  records, and the history gets an entry with `op` `clear` that names the columns and holds no value. On a
+  tenant-filtered table that goes for the entries that hold the row's tenant: one of the same key with `NULL` or
+  another tenant stays, and the clear logs a warning when such an entry holds a value of a cleared column. Once its
+  tenant is filled in, the next pass clears it too. An undo of a change from before the clear passes that row over
+  with `ERASED`. The retention service does it in its normal pass, with the same dry run, and its log line ends with
+  the number of rows cleared. A value entered later is cleared again by the next pass. So is a row that someone
+  emptied by hand, before its time or after a clear, as long as its history or its undo records still hold a value. A
+  pass looks up at most 10,000 such empty rows per table and tenant, and the next one goes on behind them. An
+  encrypted column is cleared with its blind index. Model load refuses a column that its type, a key or a unique
+  index keeps from being cleared in every row, or that another rule reads, and the combination with
+  `approval: enabled`. A unique index over an expression, such as `lower(email)`, is not seen at load: there the
+  clear of a second row fails and is counted. BifrostQL's rules about who the caller is do not stop a clear, which
+  has no caller: with `policy-actions: read, update[manager]` and `email { read-requires: manager }` the rows are
+  cleared, and a caller without the role is refused as before. The tenant filter, `policy-write-when` and a host's
+  own transformers do apply, and a row whose tenant is null is never cleared. A `history-writer` plugin takes part by
+  implementing `IHistoryWriter.ClearAsync`; without it, the clear of a row is refused and rolled back. A plugin
+  cannot be asked what it still holds, so the history of a row emptied by hand stays with it. Out of reach, as for a
+  purge: rows already deleted from the table, other tables, outbox rows and delivered events, pending changes, stored
+  operation results, uploaded files, backups, logs, replicas and encryption keys. `bifrost undo-scrub` follows
+  `clear` entries too.
+- **An operation id record answers only the exact key it was written under:** tenant, caller, operation id and field
+  name, character for character. A write whose key differs from a recorded one only in a way the store's collation
+  ignores is refused with `OPERATION_ID_REUSED` and writes nothing. The server logs a warning then, and at startup
+  when the collation's name shows that it ignores case or accents. Hosts need no change. The [operation id guide](/BifrostQL/guides/mutations/#operation-ids)
+  now creates the SQL Server and MySQL tables with binary collations, and has the statements for an existing table.
 - **A foreign key of 0 that names no row reads as no link in the editor.** A database without constraints often stores 0
   for "none": WordPress does for every post with no parent, and the grid marked each one "no match" in red. In a
   numeric column it now shows a muted 0 on screen, and text (a form field, an export, a chart) and screen readers
@@ -154,6 +162,23 @@ their fixes are in the full changelog.
   encryption, raw SQL, row ceilings, mutation forms, storage and `x-*` keys), a stricter value included, stops
   the endpoint's load. The message names the profile and the key. Remove the change, or set
   `allowWidening: true` on a profile callers cannot pick for themselves.
+
+### Fixed
+
+- **A purge matches the history entries of a purged row by its exact key.** Among the change-history entries the history
+  table finds under the key of a row that a `retain` or `ttl` purge removed, or that a cascade removed with it, the
+  purge deletes those whose `entity_id` is the same key to the tracked table too. On a tenant-filtered table an entry
+  must also hold the row's tenant. An entry of the same key with `NULL` or another tenant stays, and the server logs a
+  warning with the counts and the first entry ids: fill in the tenant of older entries before you purge, and delete the
+  entries the log names if they belong to an erased row.
+- **A purge finds the history entries in a MySQL history table whose `entity_id` is a `JSON` column.** It compared the
+  key as text, which MySQL never takes for a JSON object, so the entries of a purged row stayed beside its erase marker.
+- **An update of a row with a binary primary key is recorded in the change history.** On a table with `history: enabled`,
+  an update that gave the key as base64 text was refused and rolled back.
+- **A purge finds the history entries of a fixed-length key.** With a primary key of type `CHAR(10)`, SQL Server and
+  PostgreSQL give a shorter key back padded with spaces, while an insert or update records it as the caller wrote it.
+  The purge deletes the entries under the padded and the unpadded key, also where such a column is one part of a
+  composite key.
 
 ## 0.4.63 — 2026-12-31 (one SQL statement per table, edit-db on React 19)
 

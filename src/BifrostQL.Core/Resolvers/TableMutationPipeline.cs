@@ -479,6 +479,9 @@ namespace BifrostQL.Core.Resolvers
             GuardNotHistoryTarget(table, ctx.Model, MutationType.Update, IsByEngine(ctx));
 
             var dialect = ctx.ConnFactory.Dialect;
+            // A binary key may come as base64. The chain decodes the data; the reads by key and the hooks need the bytes too.
+            var keyData = new Dictionary<string, object?>(propertyInfo.keyData, StringComparer.OrdinalIgnoreCase);
+            BinaryInputDecoder.Decode(table, keyData, ctx.Model.TypeMapper);
 
             // The state-machine load, mutation transformers, before-commit hooks and
             // the update run inside one transaction so the read the transformer gates
@@ -497,10 +500,10 @@ namespace BifrostQL.Core.Resolvers
                 // No key, a partial key (it would widen the WHERE from one row to every row
                 // sharing the supplied key columns, and the state-machine load reads by the
                 // same predicate) or nothing to SET: the chain answers first, then the shape.
-                if (!IsWritableUpdateShape(table, propertyInfo.keyData, propertyInfo.standardData))
+                if (!IsWritableUpdateShape(table, keyData, propertyInfo.standardData))
                 {
                     await AnswerUnwritableUpdateShapeAsync(
-                        ctx.Transformers, table, propertyInfo.data, propertyInfo.keyData, propertyInfo.standardData,
+                        ctx.Transformers, table, propertyInfo.data, keyData, propertyInfo.standardData,
                         TransformContext(ctx, conn, transaction, dialect, NewWriteState(ctx)));
                     writable = false;
                     return;
@@ -518,7 +521,7 @@ namespace BifrostQL.Core.Resolvers
                     transaction,
                     dialect,
                     table,
-                    propertyInfo.keyData,
+                    keyData,
                     ctx.Transformers,
                     scopeContext,
                     ctx.CancellationToken);
@@ -538,13 +541,13 @@ namespace BifrostQL.Core.Resolvers
                 // and the WHERE share one name space; enum columns are non-key.
                 updatedData = transformResult.Data;
                 var standardData = updatedData
-                    .Where(d => !propertyInfo.keyData.ContainsKey(d.Key))
+                    .Where(d => !keyData.ContainsKey(d.Key))
                     .ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.OrdinalIgnoreCase);
 
                 var tableRef = dialect.TableReference(table.TableSchema, table.DbName);
-                var sql = MutationCommandExecutor.BuildUpdateSql(dialect, table, tableRef, standardData.Keys, propertyInfo.keyData, additionalFilter.WhereSuffix);
+                var sql = MutationCommandExecutor.BuildUpdateSql(dialect, table, tableRef, standardData.Keys, keyData, additionalFilter.WhereSuffix);
                 var hookData = new Dictionary<string, object?>(updatedData, StringComparer.OrdinalIgnoreCase);
-                foreach (var key in propertyInfo.keyData)
+                foreach (var key in keyData)
                     hookData[key.Key] = key.Value;
                 var hookContext = HookContext(table, MutationType.Update, hookData, ctx, conn, transaction, dialect, mutationState);
                 await MutationNotifier.RunBeforeCommitHooksAsync(ctx.Services, hookContext);
@@ -565,7 +568,7 @@ namespace BifrostQL.Core.Resolvers
                 if (result == 0 && dialect.UpdateCountMayOmitUnchangedRows
                     && (clear is not null || ApprovalInterceptMutationHook.IsStampedReplay(hookContext))
                     && await MutationCommandExecutor.UpdateTargetExistsAsync(
-                        conn, transaction, dialect, table, propertyInfo.keyData, additionalFilter.WhereSuffix,
+                        conn, transaction, dialect, table, keyData, additionalFilter.WhereSuffix,
                         additionalFilter.Parameters, ctx.CancellationToken))
                 {
                     result = 1;

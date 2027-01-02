@@ -45,12 +45,16 @@ namespace BifrostQL.Core.Modules.Retention
                 : null;
         }
 
-        /// <summary>For each of <paramref name="keys"/> (primary key values in column order), whether something of the row is still held.</summary>
-        internal async Task<IReadOnlyList<bool>> HeldForAsync(IReadOnlyList<IReadOnlyList<object?>> keys, CancellationToken cancellationToken)
+        /// <summary>
+        /// For each of <paramref name="expired"/> (primary key values in column order, and the row's tenant), whether
+        /// something of the row is still held.
+        /// </summary>
+        internal async Task<IReadOnlyList<bool>> HeldForAsync(
+            IReadOnlyList<(IReadOnlyList<object?> Key, object? Tenant)> expired, CancellationToken cancellationToken)
         {
-            if (keys.Count == 0)
+            if (expired.Count == 0)
                 return Array.Empty<bool>();
-            var rows = keys.Select(KeyOf).ToList();
+            var rows = expired.Select(row => (Key: KeyOf(row.Key), row.Tenant)).ToList();
             await using var connection = _connections.GetConnection();
             await connection.OpenAsync(cancellationToken);
 
@@ -62,7 +66,7 @@ namespace BifrostQL.Core.Modules.Retention
                 _undoRows ??= await DeferredErasedRows.RowsHoldingAsync(
                     connection, _connections.Dialect, _model, _table, image => RowImage.HoldsAny(image, _columns), cancellationToken);
                 for (var i = 0; i < rows.Count; i++)
-                    held[i] |= _undoRows.Contains(DeferredErasedRows.RowKey.Of(_model, _table, rows[i]).Exact);
+                    held[i] |= _undoRows.Contains(DeferredErasedRows.RowKey.Of(_model, _table, rows[i].Key).Exact);
             }
             return held;
         }

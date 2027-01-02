@@ -1,0 +1,91 @@
+{
+  "name": "clear-personal-fields",
+  "posterAt": 91.0,
+  "setup": {
+    "upstream": "./upstream.mjs",
+    "waitFor": "http://127.0.0.1:5591/",
+    "upstreamReadyMs": 180000
+  },
+  "segments": [
+    {
+      "id": "film",
+      "type": "browser",
+      "raw": true,
+      "contentFrame": "app",
+      "url": "http://127.0.0.1:5591/",
+      "script": "./segments/film.mjs",
+      "endAt": "mark:tagline-0.7"
+    },
+    {
+      "id": "card-outro",
+      "title": "Forget the person, keep the order",
+      "sub": "BifrostQL is a .NET library that turns your SQL tables into a GraphQL API, with rules to hide, empty, or delete data."
+    }
+  ],
+  "narration": {
+    "segments": [
+      {
+        "id": "n1",
+        "text": "Ada Park closes her account and wants to be forgotten. <#0.2#> She has two orders, for 313.00 and 64.50, and the accountant has to keep them for years. They're linked, so SQL Server won't let her row go."
+      },
+      {
+        "id": "n2",
+        "text": "The shop's apps reach SQL Server through BifrostQL, a .NET library turning tables into a GraphQL API. First, we hide emails from people who don't need them, like Sam, who packs parcels."
+      },
+      {
+        "id": "n3",
+        "text": "Sam gets four names, <#0.2#> and every email is null because he isn't a manager. Ada's email is still stored, so that isn't forgetting."
+      },
+      {
+        "id": "n4",
+        "text": "Dana, the manager, sets Ada's closing date. That starts a clock, and the row stays where it is."
+      },
+      {
+        "id": "n5",
+        "text": "Finn Moss never ordered, so Dana deletes him. BifrostQL only marks his row deleted for now, with the date, in case it's a mistake."
+      },
+      {
+        "id": "n6",
+        "text": "Here's Ada's history, <#0.2#> the awkward part. Dana fixed a typo, leaving both emails with her name. Changing or emptying the row wouldn't touch the history."
+      },
+      {
+        "id": "n7",
+        "text": "In appsettings.json, 30 days after closing, name and email are emptied in the row and history. <#0.2#> Thirty days after a delete, the row goes for good."
+      },
+      {
+        "id": "n8",
+        "text": "For the film, so we don't have to wait, we move Ada's closing and Finn's delete dates back 31 days and restart. The cleanup runs when the host starts and then every hour. It logs <#0.2#> one row purged and one cleared. Purged is Finn, and cleared is Ada."
+      },
+      {
+        "id": "n9",
+        "text": "In SQL Server itself, customers still has Ada's row 1, but her name and her email are empty. Finn's row is gone."
+      },
+      {
+        "id": "n10",
+        "text": "On the accountant's list, both orders are still there, 313.00 and 64.50, <#0.2#> with no name.",
+        "minimax": {
+          "emotion": "happy"
+        }
+      },
+      {
+        "id": "n11",
+        "text": "In Ada's history, <#0.2#> her name and both emails are gone. One entry says clear, naming the columns without values.",
+        "minimax": {
+          "emotion": "happy"
+        }
+      },
+      {
+        "id": "n12",
+        "text": "Hide columns only some people should see. Empty them when the record stays. Delete rows when nothing does. <#0.25#> The shop decides which columns and how many days. Backups aren't touched. Old ones keep her data until the shop removes them.",
+        "minimax": {
+          "emotion": "calm"
+        }
+      },
+      {
+        "id": "n13",
+        "at": "card-outro+0.35",
+        "text": "Ada's details are emptied, and the books stay intact."
+      }
+    ]
+  }
+}

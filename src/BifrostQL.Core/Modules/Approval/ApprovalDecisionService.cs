@@ -125,6 +125,8 @@ public sealed class ApprovalDecisionService
             UserContext = requesterContext,
             HiddenTableAccess = HiddenTableAccess.Granted,
             ApprovedReplay = new ApprovedReplay(pendingChangeId, approver, erasesRow: purges),
+            // The purge's own requester is no caller, so the sweep that queued it was not judged as one.
+            CallerRuleExemption = purges ? CallerRuleExemption.Granted : null,
             // Replays the queued payload, which holds the columns the pipeline stamped (tenant,
             // audit), hidden or not; the replay re-runs every transformer.
             HiddenColumnWrite = HiddenColumnWrite.Granted,

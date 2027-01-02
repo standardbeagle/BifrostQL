@@ -41,6 +41,8 @@ public sealed class RetentionApprovalTests : IAsyncLifetime
             "CREATE TABLE shares (owner TEXT NOT NULL, slot INTEGER NOT NULL, seen DATETIME NULL, PRIMARY KEY (owner, slot));" +
             "CREATE TABLE drafts (id INTEGER PRIMARY KEY, seen DATETIME NULL, deleted_at DATETIME NULL);" +
             "CREATE TABLE tenant_notes (id INTEGER PRIMARY KEY, tenant_id TEXT NOT NULL, seen DATETIME NULL);" +
+            "CREATE TABLE vaults (id INTEGER PRIMARY KEY, seen DATETIME NULL);" +
+            "CREATE TABLE lockers (id INTEGER PRIMARY KEY, owner TEXT NULL, seen DATETIME NULL);" +
             "CREATE TABLE pending_changes (id INTEGER PRIMARY KEY, \"table\" TEXT NOT NULL, op TEXT NOT NULL, " +
             "intended_payload TEXT NOT NULL, requester TEXT NULL, tenant TEXT NULL, requester_context TEXT NULL, " +
             "\"state\" TEXT NOT NULL, approver TEXT NULL, decided_at TEXT NULL, reason TEXT NULL);");
@@ -54,6 +56,8 @@ public sealed class RetentionApprovalTests : IAsyncLifetime
             ["Bifrost:Metadata:1"] = $"main.shares {{ {rules} }}",
             ["Bifrost:Metadata:2"] = $"main.drafts {{ {rules}; soft-delete: deleted_at }}",
             ["Bifrost:Metadata:3"] = $"main.tenant_notes {{ {rules}; tenant-filter: tenant_id }}",
+            ["Bifrost:Metadata:4"] = $"main.vaults {{ {rules}; policy-actions: read, delete[manager] }}",
+            ["Bifrost:Metadata:5"] = $"main.lockers {{ {rules}; auto-filter: owner:department }}",
         }).Build();
 
         _host = await new HostBuilder().ConfigureWebHost(web =>
@@ -100,6 +104,8 @@ public sealed class RetentionApprovalTests : IAsyncLifetime
     [InlineData("shares", "INSERT INTO shares (owner, slot, seen) VALUES ('Zoë \"z\"', 1, " + Seen + "), ('Zoë \"z\"', 2, " + Seen + ")")]
     [InlineData("drafts", "INSERT INTO drafts (id, seen) VALUES (1, " + Seen + "), (2, " + Seen + ")")]
     [InlineData("tenant_notes", "INSERT INTO tenant_notes (id, tenant_id, seen) VALUES (1, 'a', " + Seen + "), (2, 'b', " + Seen + ")")]
+    [InlineData("vaults", "INSERT INTO vaults (id, seen) VALUES (1, " + Seen + "), (2, " + Seen + ")")]
+    [InlineData("lockers", "INSERT INTO lockers (id, owner, seen) VALUES (1, 'x', " + Seen + "), (2, 'y', " + Seen + ")")]
     public async Task ASecondSweep_DoesNotQueueTheSameRowsAgain(string table, string insert)
     {
         await ExecAsync(insert);
@@ -113,15 +119,19 @@ public sealed class RetentionApprovalTests : IAsyncLifetime
         (await ScalarAsync($"SELECT COUNT(*) FROM {table}")).Should().Be(2);
     }
 
-    [Fact]
-    public async Task AnApprovedPurge_DeletesTheRow()
+    // The replay has no caller either, so the rules about one do not stop it.
+    [Theory]
+    [InlineData("sessions")]
+    [InlineData("vaults")]
+    [InlineData("lockers")]
+    public async Task AnApprovedPurge_DeletesTheRow(string table)
     {
-        await ExecAsync($"INSERT INTO sessions (id, seen) VALUES (1, {Seen})");
+        await ExecAsync($"INSERT INTO {table} (id, seen) VALUES (1, {Seen})");
         await Engine().PurgeEndpointsOnceAsync(CancellationToken.None);
 
         await DecideAsync("approve", "");
 
-        (await ScalarAsync("SELECT COUNT(*) FROM sessions")).Should().Be(0);
+        (await ScalarAsync($"SELECT COUNT(*) FROM {table}")).Should().Be(0);
         await Engine().PurgeEndpointsOnceAsync(CancellationToken.None);
         (await PendingAsync()).Should().Be(0);
     }

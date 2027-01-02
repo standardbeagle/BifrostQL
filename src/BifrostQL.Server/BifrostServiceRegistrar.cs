@@ -499,7 +499,7 @@ namespace BifrostQL.Server
             // The metadata-driven retention purge is a background worker in the same shape as the
             // CDC dispatcher (Core engine + thin IHostedService wrapper), so it is registered here
             // on the same host-common hook. It reuses the shared scoped read/write seams, so every
-            // purge delete is pipeline-routed and per-tenant-scoped; a host with no retain/ttl
+            // purge delete is pipeline-routed and per-tenant-scoped; a host with no retention key
             // metadata idles without touching the database and picks up a reload that adds one.
             RegisterRetentionPurgeServices(services);
             RegisterTransferServices(services);
@@ -634,7 +634,7 @@ namespace BifrostQL.Server
         /// the model/connection from the same <see cref="Core.Schema.PathCache{T}"/> the GraphQL
         /// middleware uses and routes every delete through the shared <see cref="IQueryIntentExecutor"/>
         /// / <see cref="IMutationIntentExecutor"/> seams — so a background purge cannot bypass the
-        /// mutation pipeline or cross a tenant boundary. A host with no <c>retain</c>/<c>ttl</c>
+        /// mutation pipeline or cross a tenant boundary. A host with no retention key
         /// metadata idles without touching the database (one cached model lookup per poll
         /// interval), so a reload that adds retention is picked up. TryAdd so a host
         /// may register its own engine first.

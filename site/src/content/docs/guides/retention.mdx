@@ -7,7 +7,7 @@ import DemoVideo from '../../../components/DemoVideo.astro';
 
 Soft-deleted rows and expired sessions pile up in SQL tables alongside their change history. BifrostQL cleans them up on a schedule driven by table metadata: `retain` hard-deletes rows past a soft-delete window, and `ttl` (time to live) deletes live rows past an aging timestamp column. When a purge physically removes a row, it also replaces that row's built-in change history with an **erase marker**. The marker omits old row snapshots and keeps the row's serialized primary key (`entity_id`), which can itself be an email or another personal identifier. That purge is one building block for answering erasure requests, and it doesn't satisfy a legal erasure workflow on its own.
 
-If you only want rows hidden and recoverable, use [soft delete](/BifrostQL/guides/modules/#soft-delete) on its own. To remove one row immediately while keeping its history intact, pass `_hardDelete` in a [mutation](/BifrostQL/guides/mutations/).
+If you only want rows hidden and recoverable, use [soft delete](/BifrostQL/guides/modules/#soft-delete) on its own. To remove one row immediately while keeping its history intact, pass `_hardDelete` in a [mutation](/BifrostQL/guides/mutations/). In versions after NuGet `0.5.1815`, a row can also stay while `clear-columns` and `clear-after` empty its personal columns ([Clearing Personal Fields](/BifrostQL/guides/clear-personal-fields/)).
 
 <DemoVideo
   scene="delete-history-too"
@@ -131,7 +131,7 @@ You can declare both `ttl` and `retain` on the same table (along with `soft-dele
 
 ### 4. Dry-run the policy before restarting
 
-Always dry-run a new or changed policy before deploying it to a live host. A dry-run runs the same expired-key query with zero deletes, listing the rows that are expired right now. Treat it as a point-in-time snapshot: time passes before the live pass, deletes can still be refused by foreign keys, policies, or approval rules, and a dry-run lists at most `maxRowsPerPass` rows per `(table, tenant, mode)`, where `mode` is `Retain` or `Ttl`.
+Always dry-run a new or changed policy before deploying it to a live host. A dry-run runs the same expired-key query with zero deletes, listing the rows that are expired right now. Treat it as a point-in-time snapshot: time passes before the live pass, deletes can still be refused by foreign keys, policies, or approval rules, and a dry-run lists at most `maxRowsPerPass` rows per `(table, tenant, mode)`, where `mode` is `Retain` or `Ttl`. In versions after NuGet `0.5.1815`, `Clear` is a third mode: that row stays, and only its columns are emptied.
 
 In staging or a one-off program using the same `WebApplicationBuilder` setup (`builder`) as your `Program.cs` (same services and candidate metadata), build the app without calling `app.Run()` and call `PurgeEndpointsOnceAsync`:
 
@@ -186,7 +186,9 @@ Below the warning, SQL Server reports a foreign-key violation (`Error Number:547
 Retention purge pass finished: 2 tables swept, 2 rows purged, 0 tables skipped, 1 rows failed, 0 sweeps failed.
 ```
 
-The current session (`id: 2`) remains in `sessions`, and the Camp stove stays in `products` even though the dry-run listed it, because a dry-run doesn't test foreign keys. If you see `0 rows purged`, verify that `deleted_at` is older than 30 days and that no caller-dependent rule is blocking the sweep (see [Tenant isolation and callerless rules](#tenant-isolation-and-callerless-rules)).
+In versions after NuGet `0.5.1815`, that line ends with `, 0 rows cleared.`
+
+The current session (`id: 2`) remains in `sessions`, and the Camp stove stays in `products` even though the dry-run listed it, because a dry-run doesn't test foreign keys. If you see `0 rows purged`, verify that `deleted_at` is older than 30 days and (up to NuGet `0.5.1815`) that no caller-dependent rule is blocking the sweep (see [Tenant isolation and callerless rules](#tenant-isolation-and-callerless-rules)).
 
 Query the Winter tent's full history by its serialized primary key to verify its earlier entries are gone:
 
@@ -278,7 +280,7 @@ An ordinary delete on a table that [records change history](/BifrostQL/guides/ch
   - **Which entries go:** The purge looks up the purged row's key in the history table and, among the entries the history table finds under that key, deletes those whose `entity_id` is the same key to the tracked table too. So where `entity_id` ignores letter case and the tracked table does not, purging `M1` leaves the entries of `m1`.
   - **Tenant tables:** On a tenant-filtered table, an entry must also hold the purged row's tenant in the tenant column. An entry of the same key that holds `NULL` or another tenant there stays, and the server logs a warning with the counts and the first entry ids.
   - **What to do:** An entry that stays can still hold values of the purged row. [Fill in the tenant of older entries](/BifrostQL/guides/change-history/#tenant-scoped-tables) before the first purge, and delete the entries the log names if they belong to an erased row.
-  - **Another spelling of the key:** In the reverse case (the tracked table ignores letter case, `entity_id` does not), an entry written under another spelling of the key than the row held when it was purged isn't found and stays; an update records the key as its caller spelled it.
+  - **Another spelling of the key:** In versions after NuGet `0.5.1815`, an entry records the key as the row stores it, whatever spelling the caller used, so the purge finds it. An entry that an earlier version recorded under the caller's spelling isn't rewritten: where the tracked table ignores letter case and `entity_id` does not, the purge doesn't find it and it stays. The padding of a `CHAR` key makes no difference.
 - If a [CDC outbox](/BifrostQL/guides/cdc-events/) is enabled on the table, the delete hook writes its delete event in that same transaction, so a rollback leaves no orphan history or outbox row; events already in the outbox or delivered aren't cleared.
 - On a [`deferrable`](/BifrostQL/guides/deferred-effects/#rows-a-purge-erased) table (one that keeps undo records so writes can be reversed), a physical purge clears stored row values from older undo records in the same transaction while keeping the primary key, and records no undo entry for the purge itself. See [Rows a purge erased](/BifrostQL/guides/deferred-effects/#rows-a-purge-erased) for how later undo or rejection handles erased rows, and run `bifrost undo-scrub` (which also covers cascaded rows in versions after NuGet `0.4.1326`) to clear undo records matching existing erase markers after an upgrade or backup restore. Because `undo-scrub` looks up erase markers in `__history`, it won't find rows whose custom history writer left none.
 
@@ -342,10 +344,14 @@ Background purges are callerless, meaning they run without a signed-in user or J
 
 On a [tenant-filtered](/BifrostQL/guides/org-model/) table, the engine runs one `SELECT DISTINCT` for non-null tenant values (never row data), then sweeps each tenant under a per-tenant system context for both the key read and every delete. Rows with a `NULL` tenant column are never enumerated and never purged.
 
-Caller-dependent rules aren't rejected at model load unless noted below, so watch the logs during sweeps:
+Up to NuGet `0.5.1815`, caller-dependent rules aren't rejected at model load unless noted below, so watch the logs during sweeps:
 
 - **`auto-filter`:** The expired-key read fails without the claim, increments `SweepsFailed`, and purges nothing.
 - **`policy-actions` without open `delete`:** Omitting `delete` or restricting it to a role (such as `delete[manager]`) refuses every delete, increments `RowsFailed`, and purges nothing.
+
+In versions after NuGet `0.5.1815`, rules about who the caller is don't stop a purge: `policy-actions` (such as `delete[manager]` or no `delete`), rules on single columns, `policy-row-scope`, `policy-write-scope`, `auto-filter`, and `link-read`. The tenant filter, foreign keys, triggers, `policy-write-when`, and the required `soft-delete-hard-role` still apply. A caller without the role is refused as before.
+
+**On such a table, rows that expired long ago are deleted for good by the first pass after the upgrade, which the host starts at once; run the dry-run first, or remove `retain` or `ttl` before upgrading to keep them.**
 
 In versions after NuGet `0.4.1326`, tables with `approval: enabled` follow three rules:
 
@@ -492,6 +498,7 @@ Accepted anchor types (case-insensitive): `datetime`, `datetime2`, `smalldatetim
 
 ## Related
 
+- [Clearing Personal Fields](/BifrostQL/guides/clear-personal-fields/): empty personal columns while keeping the row (versions after NuGet `0.5.1815`).
 - [Soft delete (Modules Guide)](/BifrostQL/guides/modules/#soft-delete): configure soft-delete columns and hard-delete roles.
 - [Recording Change History](/BifrostQL/guides/change-history/): set up `__history` and query entity trails.
 - [Deferred Effects (Rows a purge erased)](/BifrostQL/guides/deferred-effects/#rows-a-purge-erased): see how undo and rejection handle erased rows and `bifrost undo-scrub`.

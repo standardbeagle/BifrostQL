@@ -94,6 +94,7 @@ namespace BifrostQL.SqlServer
         public string GetGraphQlTypeName(string dataType, bool isNullable = false) { }
         public BifrostQL.Core.Model.NumericValueRange? GetIntegerRange(string dataType) { }
         public BifrostQL.Core.Model.TemporalValueRange? GetTemporalRange(string dataType) { }
+        public bool IsComparableText(string dataType) { }
         public bool IsLargeValue(string dataType) { }
         public bool IsRowVersion(string dataType) { }
         public bool IsSupported(string dataType) { }

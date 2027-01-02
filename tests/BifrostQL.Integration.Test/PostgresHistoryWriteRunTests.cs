@@ -212,6 +212,34 @@ public sealed class PostgresHistoryWriteRunTests : IAsyncLifetime
         tried.Should().BeGreaterThan(0, "the batch tried the shared statement");
     }
 
+    /// <summary>"named" ignores case and its jsonb trail does not: every write goes under the row's own spelling.</summary>
+    [Fact]
+    public async Task A_run_records_each_key_as_its_row_holds_it()
+    {
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
+        // An entry from before, under the caller's spelling.
+        await ExecuteAsync("INSERT INTO change_history (entity, entity_id, op, changed_at) VALUES ('public.named', '{\"code\":\"A\"}', 'update', now())");
+
+        PostgresGraphQlHost.AssertNoErrors(await Batch("named", "update: { code: \"A\", note: \"x\" }", "update: { code: \"B\", note: \"y\" }"));
+        PostgresGraphQlHost.AssertNoErrors(await AsMia("""mutation { named(upsert: { code: "A", note: "z" }) }"""));
+        PostgresGraphQlHost.AssertNoErrors(await Batch("named", "delete: { code: \"A\" }", "delete: { code: \"B\" }"));
+
+        _statements!.Count("WITH applied AS (", "\"named\"").Should().Be(2, "both batches ran as one statement");
+        _statements.Count("SELECT \"", "\"named\"").Should().BeLessThanOrEqualTo(5, "no read is added for the key");
+        (await EntriesAsync("""{ entity_id: { _eq: "{\"code\":\"a\"}" } }""")).Should().Be(3);
+        (await EntriesAsync("""{ entity_id: { _eq: "{\"code\":\"b\"}" } }""")).Should().Be(2);
+        (await EntriesAsync("""{ or: [{ entity_id: { _eq: "{\"code\":\"a\"}" } }, { entity_id: { _eq: "{\"code\":\"A\"}" } }] }"""))
+            .Should().Be(4, "a reader that names both spellings gets the earlier entry too");
+        (await EntriesAsync("""{ entity_id: { _in: ["{\"code\":\"a\"}", "{\"code\":\"A\"}"] } }""")).Should().Be(4);
+
+        async Task<int> EntriesAsync(string filter)
+        {
+            var reply = await AsMia($"{{ namedHistory(filter: {filter}) {{ total }} }}");
+            PostgresGraphQlHost.AssertNoErrors(reply);
+            return reply.RootElement.GetProperty("data").GetProperty("namedHistory").GetProperty("total").GetInt32();
+        }
+    }
+
     /// <summary>The undo records are those single writes leave, on one change set, also when a run is undone.</summary>
     [Theory]
     [InlineData("undoable_pairs", "update: { a: 1, b: \"00000000-0000-0000-0000-000000000001\", note: \"x\", version: 1 }", "update: { a: 2, b: \"00000000-0000-0000-0000-000000000002\", note: \"y\", version: 1 }")]

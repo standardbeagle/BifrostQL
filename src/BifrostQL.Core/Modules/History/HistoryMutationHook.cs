@@ -109,6 +109,10 @@ namespace BifrostQL.Core.Modules.History
             if (!config.RecordsHistory || !MayRecord(config, context.MutationType))
                 return Array.Empty<string>();
 
+            // A clear records no image, so the values it removes are not read either.
+            if (Retention.FieldClear.Of(context.MutationState) is not null)
+                return Array.Empty<string>();
+
             if (context.MutationType == MutationType.Insert)
                 return Array.Empty<string>(); // Nothing exists to read yet.
 
@@ -193,6 +197,16 @@ namespace BifrostQL.Core.Modules.History
                     ErasureOf(context, context.Table, erasedKey, erasureScopeColumn,
                         erasureScopeColumn is null ? null : ResolveErasureScopeValue(context)),
                     context);
+                return;
+            }
+
+            // A clear of the row's clear-columns: they leave the trail instead of being recorded. Like an
+            // erasure it runs for any history-recording table, also one that does not record updates.
+            if (Retention.FieldClear.Of(context.MutationState) is { } clear)
+            {
+                var clearedKey = ResolveKeyData(context.Table, context.Data, context.Result, MutationType.Update);
+                await ResolveWriter(context.Model, context.Table).ClearAsync(
+                    await ClearOfAsync(context, clearedKey, clear.Columns), context);
                 return;
             }
 
@@ -325,7 +339,8 @@ namespace BifrostQL.Core.Modules.History
                 // A trigger can store a row under another key than the caller gave: the per-row
                 // read-back, by the caller's key, answers for that.
                 var storedKey = RecordedKey(context.Model!.TypeMapper, table, keyColumns.ToDictionary(k => k, k => asInserted[k], StringComparer.OrdinalIgnoreCase));
-                if (!keyColumns.All(k => RowValues.Same(record.Key[k], storedKey[k])))
+                var callersKey = RecordedKey(context.Model.TypeMapper, table, keyData);
+                if (!keyColumns.All(k => RowValues.Same(callersKey[k], storedKey[k])))
                     return null;
                 images.Add(new RowImages(null, WithoutVersion(after)));
                 if (config.Records(MutationType.Insert))
@@ -447,7 +462,7 @@ namespace BifrostQL.Core.Modules.History
 
             return new HistoryRecord(
                 table,
-                RecordedKey(model.TypeMapper, table, keyData),
+                RecordedKey(model.TypeMapper, table, keyData, before ?? after),
                 operation,
                 AuditMutationTransformer.ResolveActor(model, userContext),
                 DateTime.UtcNow,
@@ -494,6 +509,27 @@ namespace BifrostQL.Core.Modules.History
             => new(table, RecordedKey(context.Model!.TypeMapper, table, key), MutationType.Delete,
                 AuditMutationTransformer.ResolveActor(context.Model, context.UserContext),
                 DateTime.UtcNow, Before: null, After: null, Array.Empty<string>(), scopeColumn, scopeValue);
+
+        // The row is still there, so its entry is scoped by the row's own stored values.
+        private static async ValueTask<HistoryRecord> ClearOfAsync(
+            MutationObserverContext context, Dictionary<string, object?> key, IReadOnlyList<string> columns)
+        {
+            var scopeColumn = HistoryConfig.ResolveTenantScopeColumn(context.Table);
+            var row = await MutationCommandExecutor.LoadRowByKey(
+                          context.Connection!, context.Transaction, context.Dialect!, context.Table,
+                          key.Keys.Concat(HistoryAutoFilterScope.SourceColumns(context.Table)).Concat(scopeColumn is null ? [] : new[] { scopeColumn })
+                              .Distinct(StringComparer.OrdinalIgnoreCase).ToList(),
+                          key, cancellationToken: context.CancellationToken)
+                      ?? throw new BifrostExecutionError(
+                          $"The change-history writer could not read back the row it just cleared in '{Qualify(context.Table)}'.");
+            return new HistoryRecord(
+                context.Table, RecordedKey(context.Model!.TypeMapper, context.Table, key, row), MutationType.Update,
+                Actor: null, DateTime.UtcNow, Before: null, After: null, columns,
+                scopeColumn, scopeColumn is null ? null : Lookup(row, scopeColumn))
+            {
+                AutoFilterValues = HistoryAutoFilterScope.For(context.Model, context.Table).ValuesOf(row),
+            };
+        }
 
         // The tenant scope value for an erasure tombstone: the purge synthesizes a per-tenant
         // system context carrying the tenant claim under the model's resolved tenant-context
@@ -683,13 +719,23 @@ namespace BifrostQL.Core.Modules.History
         /// <c>{"id":"5"}</c>; an erasure keyed by the typed row then missed the string-keyed rows
         /// and left their PII images behind. Only the recorded copy is converted: the row reads
         /// keep the values the write bound.
+        /// <para>A text key can find its row under several spellings (<c>m1</c> for <c>M1</c>, <c>M1</c> for a
+        /// padded <c>CHAR</c>), as its collation decides. The trail takes the one in <paramref name="image"/>, the
+        /// row as it was read for the entry anyway, so nothing here needs to know the collation.</para>
         /// </summary>
-        private static Dictionary<string, object?> RecordedKey(
-            ITypeMapper typeMapper, IDbTable table, Dictionary<string, object?> keyData)
+        internal static Dictionary<string, object?> RecordedKey(
+            ITypeMapper typeMapper, IDbTable table, Dictionary<string, object?> keyData, IReadOnlyDictionary<string, object?>? image = null)
         {
             var recorded = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
             foreach (var column in table.KeyColumns)
-                recorded[column.ColumnName] = KeyValueCanonicalizer.Canonicalize(typeMapper, column, keyData[column.ColumnName]);
+            {
+                var name = column.ColumnName;
+                var stored = image is null ? null : KeyValueCanonicalizer.Canonicalize(typeMapper, column, Lookup(image, name));
+                // Numbers and booleans have one spelling, and a provider's own type may not serialize: the caller's value then.
+                recorded[name] = stored is string or Guid or byte[]
+                    ? stored
+                    : KeyValueCanonicalizer.Canonicalize(typeMapper, column, keyData[name]);
+            }
             return recorded;
         }
 

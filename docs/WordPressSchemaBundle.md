@@ -107,7 +107,7 @@ wp_3_posts, wp_3_options             (site 3, shares wp_users)
 
 ## PHP Serialization
 
-WordPress stores serialized PHP data in several columns. The bundle marks those columns with `type: php_serialized` metadata. It does not decode or encode the values: reads return the stored PHP `serialize()` text, and writes store what the client sends. Decode on the client (see the [WordPress guide](../site/src/content/docs/guides/wordpress.md)).
+WordPress stores serialized PHP data in several columns. The bundle marks those columns with `type: php_serialized` metadata. It does not decode or encode the values: reads return the stored PHP `serialize()` text, and writes store what the client sends. Decode on the client (see the [WordPress guide](../site/src/content/docs/guides/wordpress.mdx)).
 
 ### Affected Columns
 

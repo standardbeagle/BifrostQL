@@ -99,11 +99,23 @@ namespace BifrostQL.Core.Modules.History
         {
             var entityTest = Resolvers.DbParameterBinder.KeyComparison(
                 dialect, historyTable, MetadataKeys.History.Column.Entity, entity);
-            var entityIdTest = entityIds.Count == 1
-                ? Resolvers.DbParameterBinder.KeyComparison(dialect, historyTable, MetadataKeys.History.Column.EntityId, entityIds[0])
-                : Resolvers.DbParameterBinder.KeyIsAnyOf(dialect, historyTable, MetadataKeys.History.Column.EntityId, entityIds, EntityIdParameter);
+            string entityIdTest;
+            if (ComparesJsonOnlyWithJson(dialect, historyTable))
+                entityIdTest = $"({string.Join(" OR ", entityIds.Select((_, i) =>
+                    $"{dialect.EscapeIdentifier(MetadataKeys.History.Column.EntityId)}=CAST({dialect.AssignmentPlaceholder(EntityIdParameter(i), null)} AS JSON)"))})";
+            else
+                entityIdTest = entityIds.Count == 1
+                    ? Resolvers.DbParameterBinder.KeyComparison(dialect, historyTable, MetadataKeys.History.Column.EntityId, entityIds[0])
+                    : Resolvers.DbParameterBinder.KeyIsAnyOf(dialect, historyTable, MetadataKeys.History.Column.EntityId, entityIds, EntityIdParameter);
             return $"{entityTest} AND {entityIdTest}";
         }
+
+        // MySQL takes text beside a JSON column for a JSON string, which no serialized key equals, and has no IN for
+        // JSON. PostgreSQL's dialect casts the parameter itself.
+        private static bool ComparesJsonOnlyWithJson(ISqlDialect dialect, IDbTable historyTable)
+            => historyTable.ColumnLookup.TryGetValue(MetadataKeys.History.Column.EntityId, out var column)
+               && string.Equals(column.DataType, "json", StringComparison.OrdinalIgnoreCase)
+               && dialect.CastParameterReference("@json", column.DataType) == "@json";
 
         internal static string EntityIdParameter(int index)
             => index == 0 ? MetadataKeys.History.Column.EntityId : $"{MetadataKeys.History.Column.EntityId}_{index}";

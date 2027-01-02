@@ -183,7 +183,7 @@ namespace BifrostQL.Core.Resolvers
                 RestoreHardDeleted = ctx.RestoreHardDeleted,
                 RecordsOperationId = ctx.RecordsOperationId,
                 Operation = ctx.Operation,
-                RequiredScope = Modules.Retention.FieldClear.Of(mutationState)?.StillExpired,
+                RequiredScope = Modules.Retention.FieldClear.Of(mutationState)?.StillDue,
                 Connection = conn,
                 Transaction = transaction,
                 Dialect = dialect,

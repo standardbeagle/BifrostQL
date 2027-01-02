@@ -1237,8 +1237,9 @@ namespace BifrostQL.Core.Model
             /// A nullable column becomes null and a NOT NULL text column becomes empty text. The old values
             /// also leave the row's change history and its undo records. Needs <see cref="ClearAfter"/>, and the
             /// table must have a primary key. Model load fails for a column that does not exist, a primary or
-            /// foreign key, a computed or identity column, a NOT NULL column that is not text, has to be unique or is a SQL Server
-            /// <c>text</c> or <c>ntext</c>, and a column another rule of the table reads, such as its tenant, soft-delete or state column. In versions after
+            /// foreign key, a computed or identity column, a NOT NULL column that is not text or is a SQL Server
+            /// <c>text</c> or <c>ntext</c>, a column of a unique index that lets only one row hold the cleared value (two empty texts collide
+            /// on every database, two nulls on SQL Server unless the index leaves null out), and a column another rule of the table reads, such as its tenant, soft-delete or state column. In versions after
             /// NuGet <c>0.4.1326</c>.
             /// </summary>
             public const string ClearColumns = "clear-columns";
@@ -1250,10 +1251,10 @@ namespace BifrostQL.Core.Model
             /// value, and also when they are empty but its change history or undo records still hold one, as
             /// after someone emptied them by hand; the history of a custom <c>history-writer</c> is not
             /// looked at for that. A value entered after the clear is cleared again by the next pass, and a row
-            /// whose timestamp is null is left alone. The rules that judge who the caller is do not stop a clear,
-            /// which has no caller: <c>policy-actions</c>, the rules on reading and writing single columns, the row and
-            /// write scopes, <c>auto-filter</c> and <c>link-read</c>. The tenant filter does apply, and so does
-            /// <c>policy-write-when</c>, which judges the row: a row it closes is not cleared. Cannot be combined with
+            /// whose timestamp is null is left alone. On a table with <c>tenant-filter</c>, a row whose tenant is null
+            /// is never cleared. The rules that judge who the caller is do not stop a clear, which has no caller: <c>policy-actions</c>, the rules on reading and writing single columns, the row and
+            /// write scopes, <c>auto-filter</c> and <c>link-read</c>. The tenant filter does apply, and so do a
+            /// host's own transformers and <c>policy-write-when</c>, which judges the row: a row it closes is not cleared. Cannot be combined with
             /// <c>approval: enabled</c>. In versions after NuGet <c>0.4.1326</c>.
             /// </summary>
             public const string ClearAfter = "clear-after";

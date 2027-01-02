@@ -24,10 +24,10 @@ namespace BifrostQL.Core.Modules.Retention
     {
         private const string StateKey = "bifrost.retention.clear";
 
-        internal FieldClear(IDbTable table, IReadOnlyList<string> columns, TableFilter stillExpired)
+        internal FieldClear(IDbTable table, IReadOnlyList<string> columns, TableFilter stillDue)
         {
             Columns = columns;
-            StillExpired = stillExpired;
+            StillDue = stillDue;
             Values = ValuesOf(table, columns);
         }
 
@@ -41,10 +41,10 @@ namespace BifrostQL.Core.Modules.Retention
         internal IReadOnlyDictionary<string, object?> Values { get; }
 
         /// <summary>
-        /// Holds while the anchor still has the value the read judged expired. A row whose anchor
-        /// moved since is left alone, as a purge leaves it.
+        /// Holds while the anchor still has the value the read judged expired, and the columns hold what
+        /// made the row due. A row that moved or was cleared since is left alone.
         /// </summary>
-        internal TableFilter StillExpired { get; }
+        internal TableFilter StillDue { get; }
 
         /// <summary>
         /// Set once the update found its columns empty and the connection counts changed rows only. An

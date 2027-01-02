@@ -584,7 +584,7 @@ namespace BifrostQL.Core.Modules.Retention
             waiting);
 
         // clear-after: empty the clear-columns of live and soft-deleted rows alike.
-        private static ModeSweep ClearMode(TableSweep sweep, KeptValues? kept)
+        private static ModeSweep ClearMode(TableSweep sweep, KeptValues? kept, bool emptied = false)
         {
             var (table, config) = (sweep.Table, sweep.Config);
             var readContext = sweep.TenantContext();
@@ -594,11 +594,17 @@ namespace BifrostQL.Core.Modules.Retention
                 ? table.ColumnLookup[name].ColumnName
                 : null;
 
+            // Any column that holds a value, or all empty. The write asks again, so of two hosts in one pass
+            // the second leaves the row that the first has cleared.
+            TableFilter Due() => emptied
+                ? Compare(table, config, FilterType.And, FilterOperators.Eq)
+                : Compare(table, config, FilterType.Or, FilterOperators.Neq);
+
             return new ModeSweep(
                 RetentionMode.Clear,
                 new ExpiredRowRead(config.ClearAnchorColumn!, sweep.Now - config.ClearWindow!.Value, readContext)
                 {
-                    Due = Compare(table, config, FilterType.Or, FilterOperators.Neq),
+                    Due = Due(),
                     AlsoRead = token,
                 },
                 row =>
@@ -606,7 +612,8 @@ namespace BifrostQL.Core.Modules.Retention
                     kept?.Forget(row.PrimaryKey);
                     var clear = new FieldClear(
                         table, config.ClearColumns,
-                        TableFilterFactory.Equals(table, config.ClearAnchorColumn!, row.StillExpired[config.ClearAnchorColumn!]));
+                        TableFilter.CombineAnd(
+                            TableFilterFactory.Equals(table, config.ClearAnchorColumn!, row.StillExpired[config.ClearAnchorColumn!]), Due()));
                     var data = new Dictionary<string, object?>(clear.Values, StringComparer.OrdinalIgnoreCase);
                     if (token is not null)
                         data[token] = row.AlsoRead;
@@ -630,10 +637,8 @@ namespace BifrostQL.Core.Modules.Retention
         // the row is due only when its history or undo records still hold another.
         private static ModeSweep ClearEmptiedMode(TableSweep sweep, KeptValues kept)
         {
-            var clear = ClearMode(sweep, kept);
-            return clear with
+            return ClearMode(sweep, kept, emptied: true) with
             {
-                Read = clear.Read with { Due = Compare(sweep.Table, sweep.Config, FilterType.And, FilterOperators.Eq) },
                 Pick = async (rows, cancellationToken) =>
                 {
                     var held = await kept.HeldForAsync(rows.Select(row => row.PrimaryKey).ToList(), cancellationToken);
@@ -653,7 +658,7 @@ namespace BifrostQL.Core.Modules.Retention
                 ColumnName = column.Key,
                 FilterType = FilterType.Join,
                 ServerDerived = true,
-                Next = new TableFilter { RelationName = relation, Value = column.Value, FilterType = FilterType.Relation },
+                Next = new TableFilter { RelationName = relation, Value = column.Value is null ? null : TableFilter.EmptyText.Instance, FilterType = FilterType.Relation },
             }).ToList();
             return join == FilterType.Or
                 ? new TableFilter { FilterType = join, Or = terms }
@@ -949,7 +954,7 @@ namespace BifrostQL.Core.Modules.Retention
         // so the delete matches only while the anchor still holds the value the read judged
         // expired. A session touched after the read, or a soft-deleted row restored after it,
         // no longer matches and is left alone; the next pass re-reads it. A clear sets the same
-        // condition as its FieldClear.StillExpired.
+        // condition as its FieldClear.StillDue.
         private sealed record ExpiredRow(
             IReadOnlyList<object?> PrimaryKey, IReadOnlyDictionary<string, object?> StillExpired, object? AlsoRead);
 

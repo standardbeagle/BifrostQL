@@ -71,6 +71,7 @@ public abstract class HistoryTrailKeyDialectTestBase : IAsyncLifetime
             $"CREATE TABLE digests (code {Binary} NOT NULL PRIMARY KEY, name {ShortText} NOT NULL, expires_at {Time} NOT NULL)",
             $"CREATE TABLE families (id INT NOT NULL PRIMARY KEY, expires_at {Time} NOT NULL)",
             $"CREATE TABLE kin (code {ExactKey} NOT NULL PRIMARY KEY, family_id INT NOT NULL, tenant_id {ShortText} NULL, name {ShortText} NOT NULL, FOREIGN KEY (family_id) REFERENCES families(id) ON DELETE CASCADE)",
+            $"CREATE TABLE json_kin (code {ExactKey} NOT NULL PRIMARY KEY, family_id INT NOT NULL, name {ShortText} NOT NULL, FOREIGN KEY (family_id) REFERENCES families(id) ON DELETE CASCADE)",
         };
         ddl.AddRange(LooseKeys.Select((key, i) => Keyed($"loose{i}", key)));
         foreach (var statement in ddl)
@@ -86,6 +87,7 @@ public abstract class HistoryTrailKeyDialectTestBase : IAsyncLifetime
             $"{Schema}.items {{ {tracked}; tenant-filter: tenant_id }}",
             $"{Schema}.digests {{ {tracked}; history-table: {Schema}.loose_trail }}",
             $"{Schema}.families {{ ttl: 1d after expires_at }}",
+            $"{Schema}.json_kin {{ history: enabled; history-table: {Schema}.json_trail }}",
             $"{Schema}.kin {{ history: enabled; tenant-filter: tenant_id; history-table: {Schema}.loose_trail }}",
             $":root {{ history-table: {Schema}.trail }}",
         }.Concat(LooseKeys.Select((_, i) => $"{Schema}.loose{i} {{ {tracked}; history-table: {Schema}.loose_trail }}")).ToArray())).LoadAsync();
@@ -243,6 +245,22 @@ public abstract class HistoryTrailKeyDialectTestBase : IAsyncLifetime
         (await CountAsync("loose_trail", Holds("bob"))).Should().Be(3);
     }
 
+    [Fact]
+    public async Task APurge_ErasesTheRowsOfACascadeFromAJsonTrail()
+    {
+        Assert.SkipUnless(Available, "test database environment variable not set");
+        await ExecAsync("INSERT INTO families (id, expires_at) VALUES (1, '2000-01-01 00:00:00'), (2, '2100-01-01 00:00:00')");
+        foreach (var (code, family) in new[] { ("m1", 2), ("M1", 1), ("M2", 1) })
+            await WriteAsync(MutationIntentAction.Insert, "json_kin", null,
+                new() { ["code"] = code, ["family_id"] = family, ["name"] = family == 1 ? "ann" : "bob" });
+
+        await PurgeAsync(1);
+
+        (await CountAsync("json_trail", Holds("ann"))).Should().Be(0);
+        (await CountAsync("json_trail", "op = 'erase'")).Should().Be(2);
+        (await CountAsync("json_trail", Holds("bob"))).Should().Be(1);
+    }
+
     private string Holds(string name) => $"{Quoted("before")} LIKE '%{name}%' OR {Quoted("after")} LIKE '%{name}%'";
 
     private Task InsertAsync(string table, string? tenant, object key, string name, DateTime expires)
@@ -346,6 +364,7 @@ public sealed class PostgresHistoryTrailKeyDialectTests : HistoryTrailKeyDialect
         await using var command = connection.CreateCommand();
         command.CommandText = "CREATE EXTENSION citext; CREATE COLLATION ignore_case (provider = icu, locale = 'und-u-ks-level2', deterministic = false)";
         await command.ExecuteNonQueryAsync();
+        await connection.ReloadTypesAsync();
         return new BifrostQL.Ngsql.PostgresDbConnFactory(_db.ConnectionString);
     }
 

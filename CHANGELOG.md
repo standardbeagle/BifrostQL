@@ -72,6 +72,12 @@ apply each breaking or behaviour-change step on the way.
 
 ## Unreleased
 
+- **A user id of digits leaves its audit row when the audit column is text.** After a transition, `state-audit: after-commit`
+  (the default) took a user id or tenant such as `42` or `007` for a number whatever the column was, so a text
+  `actor_user_id`, as the state machine guide shows it, could refuse the row or lose the leading zeros. The value now takes the type
+  of the column: text stays as it is, a number column gets a number, a UUID column a UUID. A value that does not fit,
+  such as `anonymous` in a number column, still writes no row and leaves the transition committed, and the logged
+  error now names the table and the column.
 - **The editor and the desktop app can save a row on a table with a `concurrency-token`.** Every update of such a row was
   refused with `INVALID_VALUE`, because the editor left the token out. It now sends the token each row was read with,
   from the record dialog, cell edits, the content panel, forms and bulk edit, and the token is no longer a field the

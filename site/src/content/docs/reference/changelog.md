@@ -25,6 +25,12 @@ their fixes are in the full changelog.
 
 ### Changed
 
+- **A user id of digits leaves its audit row when the audit column is text.** After a transition, `state-audit: after-commit`
+  (the default) took a user id or tenant such as `42` or `007` for a number whatever the column was, so a text
+  `actor_user_id`, as the state machine guide shows it, could refuse the row or lose the leading zeros. The value now takes the type
+  of the column: text stays as it is, a number column gets a number, a UUID column a UUID. A value that does not fit,
+  such as `anonymous` in a number column, still writes no row and leaves the transition committed, and the logged
+  error now names the table and the column.
 - **A foreign key of 0 that names no row reads as no link in the editor.** A database without constraints often stores 0
   for "none": WordPress does for every post with no parent, and the grid marked each one "no match" in red. In a
   numeric column it now shows a muted 0 on screen, and text (a form field, an export, a chart) and screen readers

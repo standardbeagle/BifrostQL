@@ -183,6 +183,7 @@ namespace BifrostQL.Core.Resolvers
                 RestoreHardDeleted = ctx.RestoreHardDeleted,
                 RecordsOperationId = ctx.RecordsOperationId,
                 Operation = ctx.Operation,
+                RequiredScope = Modules.Retention.FieldClear.Of(mutationState)?.StillDue,
                 Connection = conn,
                 Transaction = transaction,
                 Dialect = dialect,
@@ -478,6 +479,9 @@ namespace BifrostQL.Core.Resolvers
             GuardNotHistoryTarget(table, ctx.Model, MutationType.Update, IsByEngine(ctx));
 
             var dialect = ctx.ConnFactory.Dialect;
+            // A binary key may come as base64. The chain decodes the data; the reads by key and the hooks need the bytes too.
+            var keyData = new Dictionary<string, object?>(propertyInfo.keyData, StringComparer.OrdinalIgnoreCase);
+            BinaryInputDecoder.Decode(table, keyData, ctx.Model.TypeMapper);
 
             // The state-machine load, mutation transformers, before-commit hooks and
             // the update run inside one transaction so the read the transformer gates
@@ -487,6 +491,7 @@ namespace BifrostQL.Core.Resolvers
             string? pendingApproval = null;
             StateTransitionInfo? stateTransition = null;
             var writable = true;
+            var unchanged = false;
             await RunInTransactionAsync(ctx, async (conn, transaction) =>
             {
                 if (ctx.StoredContent is { } content)
@@ -495,10 +500,10 @@ namespace BifrostQL.Core.Resolvers
                 // No key, a partial key (it would widen the WHERE from one row to every row
                 // sharing the supplied key columns, and the state-machine load reads by the
                 // same predicate) or nothing to SET: the chain answers first, then the shape.
-                if (!IsWritableUpdateShape(table, propertyInfo.keyData, propertyInfo.standardData))
+                if (!IsWritableUpdateShape(table, keyData, propertyInfo.standardData))
                 {
                     await AnswerUnwritableUpdateShapeAsync(
-                        ctx.Transformers, table, propertyInfo.data, propertyInfo.keyData, propertyInfo.standardData,
+                        ctx.Transformers, table, propertyInfo.data, keyData, propertyInfo.standardData,
                         TransformContext(ctx, conn, transaction, dialect, NewWriteState(ctx)));
                     writable = false;
                     return;
@@ -516,7 +521,7 @@ namespace BifrostQL.Core.Resolvers
                     transaction,
                     dialect,
                     table,
-                    propertyInfo.keyData,
+                    keyData,
                     ctx.Transformers,
                     scopeContext,
                     ctx.CancellationToken);
@@ -536,13 +541,13 @@ namespace BifrostQL.Core.Resolvers
                 // and the WHERE share one name space; enum columns are non-key.
                 updatedData = transformResult.Data;
                 var standardData = updatedData
-                    .Where(d => !propertyInfo.keyData.ContainsKey(d.Key))
+                    .Where(d => !keyData.ContainsKey(d.Key))
                     .ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.OrdinalIgnoreCase);
 
                 var tableRef = dialect.TableReference(table.TableSchema, table.DbName);
-                var sql = MutationCommandExecutor.BuildUpdateSql(dialect, table, tableRef, standardData.Keys, propertyInfo.keyData, additionalFilter.WhereSuffix);
+                var sql = MutationCommandExecutor.BuildUpdateSql(dialect, table, tableRef, standardData.Keys, keyData, additionalFilter.WhereSuffix);
                 var hookData = new Dictionary<string, object?>(updatedData, StringComparer.OrdinalIgnoreCase);
-                foreach (var key in propertyInfo.keyData)
+                foreach (var key in keyData)
                     hookData[key.Key] = key.Value;
                 var hookContext = HookContext(table, MutationType.Update, hookData, ctx, conn, transaction, dialect, mutationState);
                 await MutationNotifier.RunBeforeCommitHooksAsync(ctx.Services, hookContext);
@@ -557,13 +562,19 @@ namespace BifrostQL.Core.Resolvers
                 result = await MutationCommandExecutor.ExecuteCountedWrite(conn, transaction, dialect, sql, updatedData, additionalFilter.Parameters, ctx.CancellationToken);
 
                 // An approved change that sets what the row already holds is applied, whatever the
-                // connection counts: a zero may not mean "no row" here.
+                // connection counts: a zero may not mean "no row" here. Nor for a clear of columns that
+                // are empty already: the hooks still have their values to take out of the history.
+                var clear = Modules.Retention.FieldClear.Of(mutationState);
                 if (result == 0 && dialect.UpdateCountMayOmitUnchangedRows
-                    && ApprovalInterceptMutationHook.IsStampedReplay(hookContext)
+                    && (clear is not null || ApprovalInterceptMutationHook.IsStampedReplay(hookContext))
                     && await MutationCommandExecutor.UpdateTargetExistsAsync(
-                        conn, transaction, dialect, table, propertyInfo.keyData, additionalFilter.WhereSuffix,
+                        conn, transaction, dialect, table, keyData, additionalFilter.WhereSuffix,
                         additionalFilter.Parameters, ctx.CancellationToken))
+                {
                     result = 1;
+                    if (clear is not null)
+                        unchanged = clear.LeftRowAsItWas = true;
+                }
                 MutationCommandExecutor.EnsureReplayWroteRow(hookContext, result);
 
                 // A zero-row update under a concurrency-token guard is a lost update:
@@ -602,7 +613,7 @@ namespace BifrostQL.Core.Resolvers
                 throw ApprovalInterceptMutationHook.PendingApprovalError(pendingApproval);
             // Observers fire only for a write that changed a row: a tenant/policy-scoped-away
             // update affects none, and an on-mutation workflow must not start for it.
-            if (result > 0)
+            if (result > 0 && !unchanged)
                 await AfterCommitAsync(ctx, async () =>
                 {
                     await MutationNotifier.NotifyMutationAsync(ctx.Services, ctx.Model, table, MutationType.Update, updatedData, result, ctx.UserContext, affectedRows: result);

@@ -174,7 +174,7 @@ namespace BifrostQL.Core.Resolvers
 
         /// <summary>
         /// The code of a row an undo passes over because the row was erased (a retention purge
-        /// removed it for good): the undo store holds none of its values.
+        /// removed it for good) or its <c>clear-columns</c> were cleared: the undo store holds none of its values.
         /// </summary>
         public const string ErasedCode = "ERASED";
 

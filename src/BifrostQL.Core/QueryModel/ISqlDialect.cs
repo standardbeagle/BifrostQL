@@ -315,6 +315,12 @@ public interface ISqlDialect
         => throw new NotSupportedException($"{GetType().Name} plans no required characters.");
 
     /// <summary>
+    /// Whether <paramref name="textExpression"/> is empty text, by its length: a collation that gives a character
+    /// no weight calls a text of such characters equal to <c>''</c>. Blanks that pad a fixed-length column do not count.
+    /// </summary>
+    internal string IsEmptyText(string textExpression) => $"{textExpression} = ''";
+
+    /// <summary>
     /// Maps a Directus-style filter operator string to its SQL operator equivalent.
     /// Supported operators: _eq (=), _neq (!=), _lt, _lte, _gt, _gte,
     /// _contains/_like (LIKE), _ncontains/_nlike (NOT LIKE),

@@ -132,7 +132,7 @@ A few details vary by column type and engine:
 
 ### Filtering and paging the trail
 
-`<table>History` reuses the history table's filter type, sort enum, and paged type, exposing plain trail columns with no joins or relationships. You can filter on `entity_id`, `op` (`insert`, `update`, `delete`, or `erase`), `actor`, and `changed_at` ranges (`_gt`, `_lt`, `_gte`, `_lte`, `_between`), and page with `sort`, `limit`, `offset`, and `total`:
+`<table>History` reuses the history table's filter type, sort enum, and paged type, exposing plain trail columns with no joins or relationships. You can filter on `entity_id`, `op` (`insert`, `update`, `delete`, or `erase`, plus `clear` in versions after NuGet `0.5.1815`), `actor`, and `changed_at` ranges (`_gt`, `_lt`, `_gte`, `_lte`, `_between`), and page with `sort`, `limit`, `offset`, and `total`:
 
 ```graphql
 {
@@ -188,6 +188,7 @@ Model load rejects the configuration when any of these happen:
 | Ordinary delete | A normal delete (including a caller's `_hardDelete`) records `before` only (`op = "delete"`), leaving earlier trail rows intact. |
 | Soft delete | A soft delete is an ordinary update of `deleted_at`. It records an `update` only when `deleted_at` is tracked (when `history-columns` is omitted or includes `deleted_at`), leaving earlier trail rows intact. |
 | Erasure purge (retention) | When BifrostQL's retention service physically deletes a tracked row (`retain` hard-purge, or `ttl` on a table without soft delete), the built-in writer deletes prior trail rows and inserts one payload-free tombstone (`op = "erase"`, `before` and `after` `null`, `changed_columns` `[]`) in the same transaction, even if `history` omits `delete`. |
+| Clear of personal columns (`clear-columns`) | In versions after NuGet `0.5.1815`, a [personal-field clear](/BifrostQL/guides/clear-personal-fields/) removes the named columns from `before` and `after` in every trail entry for that row. In the same transaction, the built-in writer inserts one trail row with `op = "clear"`, `actor`, `before` and `after` `null`, and those column names in `changed_columns`. |
 | Upsert that inserts | An upsert that creates a new row records an `insert`. |
 | Batch or nested graph save | Each tracked action in a batch or nested graph save that affects a row (and changes a tracked column on update) records its own trail row inside that operation's single transaction. |
 | Write that affects no row | A write matching zero rows, including an out-of-scope tenant or policy no-op, records nothing. |
@@ -415,6 +416,7 @@ dbo.orders { history: enabled; history-writer: table; history-table: dbo.__histo
 - A table on a custom writer can't set `history-table` (refused at model load) and gets no generated `<table>History` field, so reading the audit table is your application's job.
 - Because model load can't inspect dependency injection, an unregistered writer name lets the host start and fails the first recorded write with `"The table's history writer is not registered, so the change was refused."`, rolling back.
 - Exceptions in `WriteAsync` roll the mutation back; exceptions in `EraseAsync` refuse a retention purge and leave the row in place.
+- In versions after NuGet `0.5.1815`, a custom writer that takes part in clearing personal columns implements `IHistoryWriter.ClearAsync`; without it, the clear of that row is refused and rolled back.
 
 <details>
 <summary>IHistoryWriter and HistoryRecord reference</summary>

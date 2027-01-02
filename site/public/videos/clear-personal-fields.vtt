@@ -1,0 +1,173 @@
+WEBVTT
+
+00:00:00.013 --> 00:00:01.394
+Ada Park closes her account
+
+00:00:01.394 --> 00:00:02.723
+and wants to be forgotten.
+
+00:00:03.023 --> 00:00:05.700
+She has two orders, for 313.00 and 64.50,
+
+00:00:05.700 --> 00:00:08.703
+and the accountant has to keep them for years.
+
+00:00:08.703 --> 00:00:09.682
+They're linked,
+
+00:00:09.682 --> 00:00:11.967
+so SQL Server won't let her row go.
+
+00:00:13.270 --> 00:00:15.665
+The shop's apps reach SQL Server through
+
+00:00:15.665 --> 00:00:17.641
+BifrostQL, a .NET library turning
+
+00:00:17.641 --> 00:00:19.617
+tables into a GraphQL API. First,
+
+00:00:19.617 --> 00:00:22.431
+we hide emails from people who don't need them,
+
+00:00:22.431 --> 00:00:24.107
+like Sam, who packs parcels.
+
+00:00:25.410 --> 00:00:27.121
+Sam gets four names,
+
+00:00:27.421 --> 00:00:28.923
+and every email is null
+
+00:00:28.923 --> 00:00:30.687
+because he isn't a manager.
+
+00:00:30.687 --> 00:00:32.515
+Ada's email is still stored,
+
+00:00:32.515 --> 00:00:34.148
+so that isn't forgetting.
+
+00:00:35.139 --> 00:00:37.476
+Dana, the manager, sets Ada's closing date.
+
+00:00:37.476 --> 00:00:38.563
+That starts a clock,
+
+00:00:38.563 --> 00:00:40.194
+and the row stays where it is.
+
+00:00:40.720 --> 00:00:43.330
+Finn Moss never ordered, so Dana deletes him.
+
+00:00:43.330 --> 00:00:45.939
+BifrostQL only marks his row deleted for now,
+
+00:00:45.939 --> 00:00:48.143
+with the date, in case it's a mistake.
+
+00:00:49.141 --> 00:00:50.295
+Here's Ada's history,
+
+00:00:50.595 --> 00:00:52.465
+the awkward part. Dana fixed a typo,
+
+00:00:52.465 --> 00:00:54.232
+leaving both emails with her name.
+
+00:00:54.232 --> 00:00:55.686
+Changing or emptying the row
+
+00:00:55.686 --> 00:00:57.089
+wouldn't touch the history.
+
+00:00:59.864 --> 00:01:02.749
+In appsettings.json, 30 days after closing,
+
+00:01:02.749 --> 00:01:06.103
+name and email are emptied in the row and history.
+
+00:01:06.403 --> 00:01:09.449
+Thirty days after a delete, the row goes for good.
+
+00:01:10.861 --> 00:01:13.266
+For the film, so we don't have to wait,
+
+00:01:13.266 --> 00:01:15.240
+we move Ada's closing and Finn's
+
+00:01:15.240 --> 00:01:17.584
+delete dates back 31 days and restart.
+
+00:01:17.584 --> 00:01:19.434
+The cleanup runs when the host
+
+00:01:19.434 --> 00:01:21.593
+starts and then every hour. It logs
+
+00:01:21.893 --> 00:01:23.604
+one row purged and one cleared.
+
+00:01:23.749 --> 00:01:25.901
+Purged is Finn, and cleared is Ada.
+
+00:01:26.895 --> 00:01:28.191
+In SQL Server itself,
+
+00:01:28.191 --> 00:01:30.166
+customers still has Ada's row 1,
+
+00:01:30.166 --> 00:01:32.449
+but her name and her email are empty.
+
+00:01:32.449 --> 00:01:33.622
+Finn's row is gone.
+
+00:01:34.641 --> 00:01:36.525
+On the accountant's list,
+
+00:01:36.525 --> 00:01:38.635
+both orders are still there,
+
+00:01:38.635 --> 00:01:39.916
+313.00 and 64.50,
+
+00:01:40.216 --> 00:01:41.185
+with no name.
+
+00:01:42.699 --> 00:01:43.783
+In Ada's history,
+
+00:01:44.083 --> 00:01:46.041
+her name and both emails are gone.
+
+00:01:46.041 --> 00:01:47.250
+One entry says clear,
+
+00:01:47.250 --> 00:01:49.208
+naming the columns without values.
+
+00:01:50.523 --> 00:01:52.676
+Hide columns only some people should see.
+
+00:01:52.676 --> 00:01:54.409
+Empty them when the record stays.
+
+00:01:54.409 --> 00:01:55.984
+Delete rows when nothing does.
+
+00:01:56.334 --> 00:01:58.745
+The shop decides which columns and how many days.
+
+00:01:58.745 --> 00:02:00.566
+Backups aren't touched. Old ones keep
+
+00:02:00.566 --> 00:02:02.387
+her data until the shop removes them.
+
+00:02:02.983 --> 00:02:04.338
+Ada's details are emptied,
+
+00:02:04.338 --> 00:02:05.693
+and the books stay intact.
+

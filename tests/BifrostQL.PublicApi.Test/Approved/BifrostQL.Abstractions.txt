@@ -9,6 +9,7 @@ namespace BifrostQL.Core.Model
         string GetGraphQlTypeName(string dataType, bool isNullable = false);
         BifrostQL.Core.Model.NumericValueRange? GetIntegerRange(string dataType);
         BifrostQL.Core.Model.TemporalValueRange? GetTemporalRange(string dataType);
+        bool IsComparableText(string dataType);
         bool IsLargeValue(string dataType);
         bool IsRowVersion(string dataType);
         bool IsSinglePrecisionFloat(string dataType);
@@ -404,6 +405,8 @@ namespace BifrostQL.Core.Model
         }
         public static class Retention
         {
+            public const string ClearAfter = "clear-after";
+            public const string ClearColumns = "clear-columns";
             public const string Retain = "retain";
             public const string Ttl = "ttl";
         }

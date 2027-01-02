@@ -234,6 +234,7 @@ public sealed class OperationIdConfigValidationTests : IAsyncLifetime
     [Theory]
     [InlineData("ttl", "main.ledger { operation-id: required; ttl: 1d after created_at }")]
     [InlineData("retain", "main.ledger { operation-id: required; soft-delete: deleted_at; soft-delete-hard-role: purger; retain: 30d }")]
+    [InlineData("clear-after", "main.ledger { operation-id: required; clear-columns: secret; clear-after: 30d after created_at }")]
     [InlineData("deferrable", "main.ledger { operation-id: required; deferrable: enabled; undo-window: 1h }")]
     [InlineData("encrypt", "main.ledger { operation-id: required }", "main.ledger.secret { encrypt: aes-256-gcm; key-ref: config:pii }")]
     [InlineData("chat-conversations", "main.ledger { operation-id: required; chat-conversations: enabled }")]

@@ -99,7 +99,28 @@ public abstract class RetentionAnchorRoundTripTestBase : IAsyncLifetime
         outcome.RowsPurged.Should().Be(2 * AnchorTypes.Count);
     }
 
-    private async Task<RetentionPurgeOutcome> PurgeAsync(IReadOnlyList<string> rules)
+    [Fact]
+    public async Task ClearAfter_ClearsEveryRow_WhateverTheAnchorType()
+    {
+        Assert.SkipUnless(Available, "test database environment variable not set");
+        var rules = new List<string>();
+        for (var i = 0; i < AnchorTypes.Count; i++)
+        {
+            var (type, literal) = AnchorTypes[i];
+            await ExecAsync($"CREATE TABLE clear_{i} (id {KeyType} PRIMARY KEY, name VARCHAR(50) NOT NULL, age INT NULL, anchor {type} NOT NULL)");
+            await ExecAsync($"INSERT INTO clear_{i} (id, name, age, anchor) VALUES (1, 'ann', 40, '{literal}'), (2, '', 50, '{literal}'), (3, '', NULL, '{literal}')");
+            rules.Add($"{TableSchema}.clear_{i} {{ clear-columns: name, age; clear-after: 1d after anchor }}");
+        }
+
+        var outcome = await PurgeAsync(rules);
+
+        for (var i = 0; i < AnchorTypes.Count; i++)
+            (await CountAsync($"clear_{i} WHERE name = '' AND age IS NULL")).Should().Be(3, $"every row of the {AnchorTypes[i].Type} table stays and is cleared");
+        outcome.RowsCleared.Should().Be(2 * AnchorTypes.Count, "the third row held nothing");
+        outcome.RowsPurged.Should().Be(0);
+    }
+
+    protected async Task<RetentionPurgeOutcome> PurgeAsync(IReadOnlyList<string> rules)
     {
         var model = await new DbModelLoader(ConnFactory, new MetadataLoader(rules.ToArray())).LoadAsync();
         var pathCache = new PathCache<Inputs>();
@@ -121,7 +142,7 @@ public abstract class RetentionAnchorRoundTripTestBase : IAsyncLifetime
         return await engine.PurgeOnceAsync(model, ConnFactory, EndpointPath, CancellationToken.None);
     }
 
-    private async Task ExecAsync(string sql)
+    protected async Task ExecAsync(string sql)
     {
         await using var conn = ConnFactory.GetConnection();
         await conn.OpenAsync();
@@ -130,7 +151,7 @@ public abstract class RetentionAnchorRoundTripTestBase : IAsyncLifetime
         await cmd.ExecuteNonQueryAsync();
     }
 
-    private async Task<long> CountAsync(string table)
+    protected async Task<long> CountAsync(string table)
     {
         await using var conn = ConnFactory.GetConnection();
         await conn.OpenAsync();
@@ -247,6 +268,36 @@ public sealed class SqlServerRetentionAnchorRoundTripTests : RetentionAnchorRoun
         ("DATETIMEOFFSET", ExpiredTimestamp + " +05:30"),
         ("DATE", ExpiredDay),
     };
+
+    [Fact]
+    public async Task ClearAfter_ClearsANullableTextColumn()
+    {
+        Assert.SkipUnless(Available, "test database environment variable not set");
+        await ExecAsync("CREATE TABLE letters (id INT PRIMARY KEY, body TEXT NULL, notes NTEXT NULL, anchor DATETIME2 NOT NULL)");
+        await ExecAsync("INSERT INTO letters VALUES (1, 'Dear Ann', N'ann', '2000-01-02'), (2, NULL, N'ann', '2000-01-02'), (3, NULL, NULL, '2000-01-02')");
+
+        var outcome = await PurgeAsync(["dbo.letters { clear-columns: body, notes; clear-after: 1d after anchor }"]);
+
+        outcome.Should().BeEquivalentTo(new { RowsCleared = 2, RowsFailed = 0, SweepsFailed = 0 });
+        (await CountAsync("letters WHERE body IS NULL AND notes IS NULL")).Should().Be(3);
+    }
+
+    [Theory]
+    [InlineData("TEXT")]
+    [InlineData("NTEXT")]
+    public async Task ClearColumns_RefusesANotNullTextColumn(string type)
+    {
+        Assert.SkipUnless(Available, "test database environment variable not set");
+        await ExecAsync($"CREATE TABLE letters (id INT PRIMARY KEY, body {type} NOT NULL, anchor DATETIME2 NOT NULL)");
+        await ExecAsync("INSERT INTO letters VALUES (1, 'Dear Ann', '2000-01-02')");
+
+        var compare = () => ExecAsync("DELETE FROM letters WHERE body <> ''");
+        await compare.Should().ThrowAsync<Microsoft.Data.SqlClient.SqlException>("control: the read for rows that hold a value could not run");
+
+        var load = () => PurgeAsync(["dbo.letters { clear-columns: body; clear-after: 1d after anchor }"]);
+
+        (await load.Should().ThrowAsync<Exception>()).Which.Message.Should().Contain("body").And.Contain("nvarchar(max)");
+    }
 
     protected override async Task<IDbConnFactory> CreateDatabaseAsync()
     {

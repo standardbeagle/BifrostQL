@@ -51,6 +51,9 @@ namespace BifrostQL.Core.Modules.History
         /// <summary>The <c>op</c> value recorded for an erasure tombstone row.</summary>
         public const string EraseOp = "erase";
 
+        /// <summary>The <c>op</c> value of the entry that says which columns of a row were cleared (<c>clear-columns</c>).</summary>
+        public const string ClearOp = "clear";
+
         /// <summary>
         /// Whether this mutation's user context carries the unforgeable erasure marker. True
         /// ONLY when the value under <see cref="ContextKey"/> is reference-equal to
@@ -73,7 +76,7 @@ namespace BifrostQL.Core.Modules.History
         /// The DELETE that purges an entity's existing trail rows during erasure, scoped by
         /// the trail's <c>entity</c> + <c>entity_id</c> columns (the serialized primary key). The
         /// trail column's own collation decides, which may ignore letter case where the tracked
-        /// table does not: <see cref="HistoryTrailPurge"/> says when that is exact enough. Emitted entirely through <see cref="ISqlDialect"/> — no
+        /// table does not: <see cref="HistoryTrail"/> says when that is exact enough. Emitted entirely through <see cref="ISqlDialect"/> — no
         /// dialect literal — so it renders valid on every supported dialect; the two
         /// placeholders bind to the <c>entity</c>/<c>entity_id</c> parameters the writer adds.
         /// Each placeholder compares in the trail column's own type, the rule every key

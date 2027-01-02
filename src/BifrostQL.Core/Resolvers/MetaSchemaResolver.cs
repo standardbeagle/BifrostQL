@@ -26,7 +26,9 @@ namespace BifrostQL.Core.Resolvers
     /// and narrowed by the database login's own grants (<see cref="IDbTable.LoginGrants"/>), and each
     /// column carries <c>readable</c>/<c>writable</c> via
     /// <see cref="PolicyEvaluator.IsColumnAllowed"/>. The raw metadata bag (which contains
-    /// the <c>policy-*</c> rules) is served to admin callers only. <c>isEditable</c> is
+    /// the <c>policy-*</c> rules) is served to admin callers only; another caller gets the
+    /// display formats and, when it may read the column, the <c>concurrency-token</c> pair an
+    /// update must follow. <c>isEditable</c> is
     /// retained for compatibility and means exactly "the table has a key" — it is NOT an
     /// authorization answer; clients must read <c>allowedActions</c> for that.
     /// </summary>
@@ -104,6 +106,9 @@ namespace BifrostQL.Core.Resolvers
                         // column (a row is then named by its key), else the first listed column.
                         if (labelColumn == null || !listed.Any(c => c.DbName == labelColumn.DbName))
                             labelColumn = listed.FirstOrDefault(c => c.IsPrimaryKey) ?? listed[0];
+                        // A caller whose reads do not return the token column is not told its name.
+                        var tokenColumn = t.GetMetadataValue(MetadataKeys.Concurrency.Token);
+                        var readsToken = listed.Any(c => Equal(c.DbName, tokenColumn) && IsReadable(policy, c, identity));
                         return new
                         {
                             Schema = t.TableSchema,
@@ -118,7 +123,8 @@ namespace BifrostQL.Core.Resolvers
                              metadata = isAdmin
                                  ? t.Metadata
                                  : t.Metadata
-                                     .Where(kv => IsPublicTableDisplayKey(kv.Key))
+                                     .Where(kv => IsPublicTableDisplayKey(kv.Key)
+                                         || (readsToken && Equal(kv.Key, MetadataKeys.Concurrency.Token)))
                                      .ToDictionary(kv => kv.Key, kv => kv.Value),
                             columns = listed
                                 .Select(c =>
@@ -132,9 +138,7 @@ namespace BifrostQL.Core.Resolvers
                                 // is absent from the projection entirely
                                 // (SchemaReadVisibility.VisibleColumns), so it is never
                                 // listed here.
-                                var readable =
-                                    Evaluator.IsColumnAllowed(policy, c.DbName, PolicyDirection.Read, identity).Allowed
-                                    && Evaluator.GetReadDisposition(policy, c.DbName, identity) == ReadColumnDisposition.Allow;
+                                var readable = IsReadable(policy, c, identity);
                                 // A column only the server fills: a value sent for it is refused
                                 // or replaced, whatever the policy says of the caller.
                                 var isReadOnly = c.IsIdentity || c.IsComputed ||
@@ -327,6 +331,10 @@ namespace BifrostQL.Core.Resolvers
         {
             return ResolveAsync(new BifrostFieldContextAdapter(context));
         }
+
+        private static bool IsReadable(TablePolicy policy, ColumnDto column, AppIdentity identity) =>
+            Evaluator.IsColumnAllowed(policy, column.DbName, PolicyDirection.Read, identity).Allowed
+            && Evaluator.GetReadDisposition(policy, column.DbName, identity) == ReadColumnDisposition.Allow;
 
         static bool Equal(string? a, string? b) => string.Equals(a, b, StringComparison.InvariantCultureIgnoreCase);
 

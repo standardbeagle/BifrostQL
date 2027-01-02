@@ -229,4 +229,21 @@ public sealed class MetaSchemaContractTests : IAsyncLifetime
         var admin = Table(await ExecuteAsync(env, LabelDocument, "admin"), "posts");
         Pairs(admin).Should().Contain(("label", "author_id"), "control: the admin caller sees the table label pair");
     }
+
+    [Theory]
+    [InlineData("", "member", true)]
+    [InlineData("main.posts.author_id { visibility: hidden }", "member", false)]
+    [InlineData("main.posts { policy-actions: read; policy-read-deny: author_id }", "member", false)]
+    [InlineData("main.posts { policy-actions: read; policy-read-deny: author_id; deny-mode: null }", "member", false)]
+    [InlineData("main.posts.author_id { visibility: hidden }", "admin", true)]
+    public async Task ConcurrencyToken_IsNamedToACallerWhoReadsTheColumn(string rule, string role, bool named)
+    {
+        var env = await LoadAsync(new[] { ":root { policy-admin-role: admin }", "main.posts { concurrency-token: author_id }", rule }
+            .Where(r => r.Length > 0).ToArray());
+
+        var pairs = Pairs(Table(await ExecuteAsync(env, LabelDocument, role), "posts"));
+
+        if (named) pairs.Should().Contain(("concurrency-token", "author_id"));
+        else pairs.Select(p => p.Key).Should().NotContain("concurrency-token");
+    }
 }

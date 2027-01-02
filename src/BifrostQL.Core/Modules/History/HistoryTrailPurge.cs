@@ -20,7 +20,9 @@ namespace BifrostQL.Core.Modules.History;
 /// <para>An entry under the row's key that names no tenant, or another one, is kept and reported in the log: nothing
 /// says that it is this row's, and a key can be used again.</para>
 /// <para>An entry under a spelling of the key that the history table does not match is not found. A write records the
-/// key as its caller spelled it, so a case-insensitive key can have one under a case-sensitive <c>entity_id</c>.</para>
+/// key as its caller spelled it, so a case-insensitive key can have one under a case-sensitive <c>entity_id</c>.
+/// The one exception is a fixed-length part of the key, such as <c>CHAR(10)</c>: the database gives it back padded with
+/// spaces, so the entries are looked up under the padded and the unpadded text.</para>
 /// </summary>
 internal static class HistoryTrailPurge
 {
@@ -44,23 +46,22 @@ internal static class HistoryTrailPurge
     {
         var (connection, dialect) = (context.Connection!, context.Dialect!);
         var entity = records[0].Entity;
-        var named = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase) { [Column.Entity] = entity };
-        for (var i = 0; i < entityIds.Count; i++)
-            named[HistoryErasure.EntityIdParameter(i)] = entityIds[i];
 
         if (records[0].TenantScopeColumn is null && records.All(record => record.Key.Values.All(HasOneSpelling)))
         {
             await MutationCommandExecutor.ExecuteNonQuery(
                 connection, context.Transaction, HistoryErasure.BuildTrailPurgeSql(dialect, historyTable, historyTableRef, entity, entityIds),
-                named, context.CancellationToken);
+                KeyParameters(entity, entityIds), context.CancellationToken);
             return;
         }
 
-        var entries = await LoadAsync(context, historyTable, historyTableRef, records[0], entityIds, named);
+        var entries = new List<Entry>();
+        foreach (var spelled in SpellingsOf(dialect, table, records, entityIds).Chunk(EntriesPerStatement))
+            entries.AddRange(await LoadAsync(context, historyTable, historyTableRef, records[0], spelled));
         var keys = new KeyMatcher(context, table, entity, entityIds);
         var erased = new List<object>();
         var kept = new List<Entry>();
-        foreach (var entry in entries)
+        foreach (var entry in entries.DistinctBy(entry => entry.Id))
             if (await keys.IsErasedAsync(entry.EntityId))
             {
                 if (entry.Scope == Scope.Own)
@@ -90,10 +91,45 @@ internal static class HistoryTrailPurge
     // The canonical forms (KeyValueCanonicalizer) that are equal as text, in any collation, only when they are the same value.
     private static bool HasOneSpelling(object? value) => value is long or decimal or double or bool or Guid;
 
+    /// <summary>
+    /// The texts to look the keys up under: <paramref name="entityIds"/>, and for a key with fixed-length parts each
+    /// part as it is, unpadded and padded to the column's length.
+    /// </summary>
+    private static IReadOnlyList<string> SpellingsOf(
+        ISqlDialect dialect, IDbTable table, IReadOnlyList<HistoryRecord> records, IReadOnlyList<string> entityIds)
+    {
+        var padded = table.KeyColumns.Where(column => DeclaredTypeFacts.PadsText(dialect, column)).ToList();
+        if (padded.Count == 0)
+            return entityIds;
+        var spellings = new List<string>(entityIds);
+        foreach (var record in records)
+        {
+            IEnumerable<Dictionary<string, object?>> keys = new[] { new Dictionary<string, object?>(record.Key, StringComparer.OrdinalIgnoreCase) };
+            foreach (var column in padded)
+                if (record.Key[column.ColumnName] is string part)
+                {
+                    var unpadded = part.TrimEnd(' ');
+                    var parts = new[] { part, unpadded, unpadded.PadRight(column.CharacterMaxLength ?? 0) }.Distinct(StringComparer.Ordinal).ToList();
+                    keys = keys.SelectMany(key => parts.Select(
+                        text => new Dictionary<string, object?>(key, StringComparer.OrdinalIgnoreCase) { [column.ColumnName] = text })).ToList();
+                }
+            spellings.AddRange(keys.Select(HistoryTableWriter.EntityIdOf));
+        }
+        return spellings.Distinct(StringComparer.Ordinal).ToList();
+    }
+
+    private static Dictionary<string, object?> KeyParameters(string entity, IReadOnlyList<string> entityIds)
+    {
+        var named = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase) { [Column.Entity] = entity };
+        for (var i = 0; i < entityIds.Count; i++)
+            named[HistoryErasure.EntityIdParameter(i)] = entityIds[i];
+        return named;
+    }
+
     /// <summary>The entries that the history table finds under these keys, its own collation deciding.</summary>
     private static async Task<List<Entry>> LoadAsync(
         MutationObserverContext context, IDbTable historyTable, string historyTableRef, HistoryRecord scoped,
-        IReadOnlyList<string> entityIds, IReadOnlyDictionary<string, object?> named)
+        IReadOnlyList<string> entityIds)
     {
         var dialect = context.Dialect!;
         // Whoever wrote an entry of these rows held the row until its own commit, so the entries are all committed.
@@ -107,7 +143,7 @@ internal static class HistoryTrailPurge
         command.CommandText =
             $"SELECT {dialect.EscapeIdentifier(Column.Id)}, {dialect.EscapeIdentifier(Column.EntityId)}, {ScopeOf()} " +
             $"FROM {historyTableRef}{hint} WHERE {HistoryErasure.TrailTest(dialect, historyTable, scoped.Entity, entityIds)}{clause};";
-        DbParameterBinder.AddParameters(command, named);
+        DbParameterBinder.AddParameters(command, KeyParameters(scoped.Entity, entityIds));
 
         var entries = new List<Entry>();
         await using var reader = await command.ExecuteReaderAsync(context.CancellationToken);
@@ -173,6 +209,8 @@ internal static class HistoryTrailPurge
             {
                 var (left, right) = (erased[column.ColumnName], stored[column.ColumnName]);
                 if (Equals(left, right))
+                    continue;
+                if (left is string l && right is string r && DeclaredTypeFacts.PadsText(_context.Dialect!, column) && l.TrimEnd(' ') == r.TrimEnd(' '))
                     continue;
                 if (left is not string a || right is not string b || ValidationRules.IsBinaryType(column.DataType) || !await AreOneAsync(column, a, b))
                     return false;

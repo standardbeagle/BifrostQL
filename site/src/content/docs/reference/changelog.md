@@ -145,6 +145,10 @@ Tag `v0.4.63` · NuGet `0.4.1326`.
 
 ### Changed
 
+- **A purge finds the history entries of a fixed-length key.** With a primary key of type `CHAR(10)`, SQL Server and
+  PostgreSQL give a shorter key back padded with spaces, while an insert or update records it as the caller wrote it, so
+  those entries stayed beside the erase marker. The purge now finds them under the padded and the unpadded key, also
+  where such a column is one part of a composite key.
 - **A GraphQL query counts a table's rows only when you ask for `total`.** Every query on a table used to send a
   `COUNT(*)` along with its rows. Now four connected tables are four SQL statements in one round trip, however many
   rows come back; selecting `total` adds the count. The answers are the same.

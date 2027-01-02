@@ -94,6 +94,9 @@ apply each breaking or behaviour-change step on the way.
 - **A row with a MySQL zero date in a link column is linked to no row.** When a foreign key was a date column with the
   zero default and the parent table held a zero date too, the two rows were linked, and a filter or an `_agg` over the
   link counted them. The link now reads as `null` or an empty list, as it does for a real `NULL`.
+- **`AllowZeroDateTime=True` in a MySQL connection string no longer changes what a date reads as.** With that option the
+  driver returned each date as an object of its own type. BifrostQL now turns the option off for its connections: a zero
+  date reads as `null`, and every other date as its value.
 - **An enum field reads a value stored in another spelling.** Where the column's collation ignores case (or the
   engine ignores trailing spaces), the foreign key accepts `OPEN` for the lookup value `open`, and the field read
   nothing; it now reads `OPEN`'s member. An enum member in a relationship filter or in a filtered update's `where`

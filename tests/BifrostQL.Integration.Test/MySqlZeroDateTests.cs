@@ -274,6 +274,33 @@ public sealed class MySqlZeroDateTests : IAsyncLifetime
         (await ScalarAsync($"SELECT title FROM {table} WHERE id = 1 AND YEAR(changed) > 2000")).Should().Be("first");
     }
 
+    /// <summary>With the option the driver answers every date in a type of its own, and a zero date without an error.</summary>
+    [Theory]
+    [InlineData("")]
+    [InlineData(";AllowZeroDateTime=True")]
+    public async Task A_date_reads_the_same_whatever_the_connection_string_allows(string option)
+    {
+        Assert.SkipWhen(_host is null, SkipReason);
+
+        await using var connection = new MySqlDbConnFactory(_db!.ConnectionString + option).GetConnection();
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT posted, day, stamped FROM posts WHERE id < 3 UNION ALL SELECT at, day, NULL FROM partials WHERE id = 1";
+        await using var reader = await command.ExecuteReaderAsync();
+        var rows = new List<object?[]>();
+        while (await reader.ReadAsync())
+        {
+            var row = new object?[3];
+            DbCell.ReadRow(reader, row);
+            rows.Add(row);
+        }
+
+        rows.Should().HaveCount(3);
+        rows[0].Should().OnlyContain(cell => cell is DBNull);
+        rows[1].Should().Equal(new DateTime(2026, 1, 2, 3, 4, 5), new DateTime(2026, 1, 2), new DateTime(2026, 1, 2, 3, 4, 5));
+        rows[2].Should().OnlyContain(cell => cell is DBNull);
+    }
+
     [Fact]
     public async Task A_sort_puts_no_date_where_null_sorts()
     {

@@ -143,7 +143,12 @@ public sealed class DbaSession
     {
         BifrostDbProvider.SqlServer => new SqlConnectionStringBuilder(connectionString) { ApplicationName = ApplicationName }.ConnectionString,
         BifrostDbProvider.PostgreSql => new NpgsqlConnectionStringBuilder(connectionString) { ApplicationName = ApplicationName }.ConnectionString,
-        BifrostDbProvider.MySql => new MySqlConnectionStringBuilder(connectionString) { ApplicationName = ApplicationName }.ConnectionString,
+        BifrostDbProvider.MySql => new MySqlConnectionStringBuilder(connectionString)
+        {
+            ApplicationName = ApplicationName,
+            // With it every date arrives as a MySqlDateTime, a type no reader here knows.
+            AllowZeroDateTime = false,
+        }.ConnectionString,
         _ => connectionString,
     };
 

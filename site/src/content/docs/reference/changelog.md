@@ -47,6 +47,9 @@ their fixes are in the full changelog.
 - **A row with a MySQL zero date in a link column is linked to no row.** When a foreign key was a date column with the
   zero default and the parent table held a zero date too, the two rows were linked, and a filter or an `_agg` over the
   link counted them. The link now reads as `null` or an empty list, as it does for a real `NULL`.
+- **`AllowZeroDateTime=True` in a MySQL connection string no longer changes what a date reads as.** With that option the
+  driver returned each date as an object of its own type. BifrostQL now turns the option off for its connections: a zero
+  date reads as `null`, and every other date as its value.
 - **Breaking: the sign-in limits of the Redis and PostgreSQL doors count failures, as the LDAP door's do.** A sign-in
   does not count. `MaxAuthAttemptsPerAccount` is per address and account, with a default of 10 at both doors. The new `MaxAuthAttemptsPerAccountAcrossSources` (100) limits one account over all addresses, and
   an address that signed in to the account in the last 24 hours is not refused by it. Raise `MaxAuthAttemptsPerAccount` for

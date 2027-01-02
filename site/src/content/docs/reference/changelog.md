@@ -36,7 +36,10 @@ their fixes are in the full changelog.
   a row that someone emptied by hand, before its time or after a clear, as long as its history or its undo records still
   hold a value. A pass looks up at most 10,000 such empty rows per table and tenant, and the next one goes on behind them. An
   encrypted column is cleared with its blind index. Model load refuses a column that cannot be cleared or that another
-  rule reads, and the combination with `approval: enabled`. A `history-writer` plugin takes part by implementing
+  rule reads, and the combination with `approval: enabled`. Rules about who the caller is do not stop a clear, which has
+  no caller: with `policy-actions: read, update[manager]` and `email { read-requires: manager }` the rows are cleared,
+  and a caller without the role is refused as before. The tenant filter and `policy-write-when` do apply. Such a policy
+  still refuses the deletes of `retain` and `ttl`. A `history-writer` plugin takes part by implementing
   `IHistoryWriter.ClearAsync`; without it, the clear of a row is refused and rolled back. A plugin cannot be asked what
   it still holds, so the history of a row emptied by hand stays with it. Out of reach, as for a purge:
   rows already deleted from the table, other tables, outbox rows and delivered events, pending changes, stored operation

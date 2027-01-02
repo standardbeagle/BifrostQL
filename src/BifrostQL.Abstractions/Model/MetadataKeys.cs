@@ -1247,7 +1247,10 @@ namespace BifrostQL.Core.Model
             /// value, and also when they are empty but its change history or undo records still hold one, as
             /// after someone emptied them by hand; the history of a custom <c>history-writer</c> is not
             /// looked at for that. A value entered after the clear is cleared again by the next pass, and a row
-            /// whose timestamp is null is left alone. Cannot be combined with
+            /// whose timestamp is null is left alone. The rules that judge who the caller is do not stop a clear,
+            /// which has no caller: <c>policy-actions</c>, the rules on reading and writing single columns, the row and
+            /// write scopes, <c>auto-filter</c> and <c>link-read</c>. The tenant filter does apply, and so does
+            /// <c>policy-write-when</c>, which judges the row: a row it closes is not cleared. Cannot be combined with
             /// <c>approval: enabled</c>. In versions after NuGet <c>0.4.1326</c>.
             /// </summary>
             public const string ClearAfter = "clear-after";

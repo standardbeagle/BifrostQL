@@ -7,6 +7,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ## [Unreleased]
 
 ### Fixed
+- A row of a table with a `concurrency-token` can be saved. Every update was refused, because the editor left the
+  token out. It now sends the value the row was read with, and the token is not an editable field on an existing row.
+  When someone else changed the row first, the editor says so, keeps what was typed and offers to load the current row.
+  Against a server up to NuGet 0.4.1326 this works for admin callers only, because that server does not name the token
+  column to others.
 - A column heading's info card opens above the heading, not over the first rows, where it took the click.
 - The editor paints its own background and text colour from `--ui-background` and `--ui-foreground`,
   so `class="dark"` on a page with no colours of its own no longer gives near-white text on white.

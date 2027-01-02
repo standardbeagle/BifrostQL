@@ -72,6 +72,14 @@ apply each breaking or behaviour-change step on the way.
 
 ## Unreleased
 
+- **The editor and the desktop app can save a row on a table with a `concurrency-token`.** Every update of such a row was
+  refused with `INVALID_VALUE`, because the editor left the token out. It now sends the token each row was read with,
+  from the record dialog, cell edits, the content panel, forms and bulk edit, and the token is no longer a field the
+  user can change on an existing row. When someone else changed the row first, nothing is saved: the editor says so,
+  keeps what was typed and offers to load the current row.
+- **`_dbSchema` names a table's `concurrency-token` column to every caller who may read that column.** Only admin
+  callers got this entry of the table's `metadata`, so another client could not tell which column an update must send
+  back. A caller who may not read the column still does not see its name.
 - **A MySQL or MariaDB zero date (`0000-00-00`) reads as `null`, and its row can be read.** WordPress stores that value
   in `post_date_gmt` for every draft, and up to NuGet 0.4.1326 one draft made every read of those columns fail. In
   versions after NuGet 0.4.1326 a date with a zero month or day reads as `null` too, and no connection string option is

@@ -110,6 +110,13 @@ apply each breaking or behaviour-change step on the way.
   table before you upgrade. On a table with `approval: enabled` a `ttl` purge now queues those rows for approval
   instead. A caller without the role is refused as before, `_hardDelete` included. The tenant filter, foreign keys,
   triggers, `policy-write-when` and the required `soft-delete-hard-role` still apply.
+  own transformers do apply, and a row whose tenant is null is never cleared. A policy that limits the delete still
+  refuses the deletes of `retain` and `ttl`. A `history-writer` plugin takes part by implementing
+  `IHistoryWriter.ClearAsync`; without it, the clear of a row is refused and rolled back. A plugin cannot be asked
+  what it still holds, so the history of a row emptied by hand stays with it. Out of reach, as for a purge: rows
+  already deleted from the table, other tables, outbox rows and delivered events, pending changes, stored operation
+  results, uploaded files, backups, logs, replicas and encryption keys. `bifrost undo-scrub` follows `clear` entries
+  too.
 - **An update of a row with a binary primary key is recorded in the change history.** On a table with `history: enabled`,
   an update that gave the key as base64 text was refused and rolled back.
 

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using BifrostQL.Core.Model;
 using BifrostQL.Core.QueryModel;
 using BifrostQL.Core.Resolvers;
@@ -56,9 +57,8 @@ namespace BifrostQL.Core.Modules.Retention
         internal static IReadOnlyDictionary<string, object?> ValuesOf(IDbTable table, IReadOnlyList<string> columns)
         {
             var values = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
-            foreach (var name in columns)
+            foreach (var column in columns.Select(name => table.ColumnLookup[name]))
             {
-                var column = table.ColumnLookup[name];
                 values[column.ColumnName] = RetentionConfig.ClearedValueOf(column);
                 if (column.GetMetadataValue(MetadataKeys.Crypto.BlindIndex)?.Trim() is { Length: > 0 } indexName
                     && table.ColumnLookup.TryGetValue(indexName, out var index))

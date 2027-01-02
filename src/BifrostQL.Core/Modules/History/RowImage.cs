@@ -58,9 +58,8 @@ namespace BifrostQL.Core.Modules.History
             using (var json = new Utf8JsonWriter(buffer))
             {
                 json.WriteStartObject();
-                foreach (var property in document.RootElement.EnumerateObject())
-                    if (!columns.Contains(property.Name))
-                        property.WriteTo(json);
+                foreach (var kept in document.RootElement.EnumerateObject().Where(p => !columns.Contains(p.Name)))
+                    kept.WriteTo(json);
                 json.WriteEndObject();
             }
             return Encoding.UTF8.GetString(buffer.ToArray());

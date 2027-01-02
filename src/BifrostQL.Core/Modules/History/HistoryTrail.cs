@@ -161,7 +161,7 @@ internal sealed class HistoryTrail
                     var unpadded = part.TrimEnd(' ');
                     var parts = new[] { part, unpadded, unpadded.PadRight(column.CharacterMaxLength ?? 0) }.Distinct(StringComparer.Ordinal).ToList();
                     keys = keys.SelectMany(spelled => parts.Select(
-                        text => new Dictionary<string, object?>(spelled) { [column.ColumnName] = text })).ToList();
+                        text => new Dictionary<string, object?>(spelled, StringComparer.OrdinalIgnoreCase) { [column.ColumnName] = text })).ToList();
                 }
             spellings.AddRange(keys.Select(HistoryTableWriter.EntityIdOf));
         }

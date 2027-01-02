@@ -37,6 +37,11 @@ internal sealed class TenantNames(IDbModel model, ISqlDialect dialect)
         return read is null ? default : new Stored(table, table.ColumnLookup[name], Read: true, read[name]);
     }
 
+    /// <summary>The same for a row's tenant value as read from <paramref name="table"/>.</summary>
+    public Stored Of(IDbTable table, object? value)
+        => HistoryConfig.ResolveTenantScopeColumn(table) is not { } name ? In(null, null)
+            : In(table, JsonSerializer.Serialize(new Dictionary<string, object?> { [name] = value }));
+
     /// <summary>The tenant's name; null when the image did not say.</summary>
     public async ValueTask<string?> OfAsync(DbConnection connection, DbTransaction? transaction, Stored stored, CancellationToken cancellationToken)
     {

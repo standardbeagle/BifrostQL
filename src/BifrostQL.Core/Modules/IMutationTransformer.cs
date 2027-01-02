@@ -602,7 +602,8 @@ public sealed class MutationTransformContext
     /// A condition the stored row must meet before any transformer is asked: for a row nested in a
     /// save or sync, that it hangs under the parent it is nested in. The wrap starts the write's
     /// filter from it, so the statement carries it and every stored-row check reads under it. A row
-    /// of another parent then answers like one that does not exist. Null on every other write.
+    /// of another parent then answers like one that does not exist. For a clear of
+    /// <c>clear-columns</c>, that the row is still due. Null on every other write.
     /// </summary>
     internal TableFilter? RequiredScope { get; init; }
 
@@ -721,6 +722,10 @@ public sealed class MutationTransformersWrap : IMutationTransformers
         // built from its output, shares one name space; keys that are already column
         // names (tenant, soft-delete, audit) pass through untouched.
         var currentData = Resolvers.DbParameterBinder.ToDbColumnKeys(table, data);
+        // The configuration chose the columns a clear empties, so no rule about what a caller may
+        // write there, and no rewrite of a caller's value, applies to them. Every rule about the row does.
+        var clear = Retention.FieldClear.Of(context.MutationState);
+        clear?.Withhold(currentData);
         Approval.ApprovalInterceptMutationHook.NoteSentColumns(table, context, currentData.Keys);
         // A pointer the server made becomes its text here; one the caller sent is judged below.
         var callerPointers = Storage.FilePointerGuard.TakeCallerPointers(table, mutationType, currentData);
@@ -744,10 +749,13 @@ public sealed class MutationTransformersWrap : IMutationTransformers
         SelfDenyRule? selfDeny = null;
         var nothingToSet = false;
 
+        // An engine's own write that no caller makes: the rules below that judge the caller stand aside.
+        var hasCaller = !CallerRuleExemption.IsHeldBy(context.MutationState);
+
         // A link object (link-read) is closed to a write its own policy lines do not open, whatever
         // chain the host composed: the read twin is decided in LinkRead.TryScope at the read funnel.
         // A chain that carries the policy transformer judges it there, with the same function.
-        if (Auth.LinkRead.ColumnFor(table) is not null && !_transformers.Any(t => t is PolicyMutationTransformer)
+        if (hasCaller && Auth.LinkRead.ColumnFor(table) is not null && !_transformers.Any(t => t is PolicyMutationTransformer)
             && PolicyMutationTransformer.Refuse(table, context.Model.TypeMapper, currentType, currentData, context.UserContext, context.MutationState) is { } linkRefusal)
             return linkRefusal;
 
@@ -756,6 +764,8 @@ public sealed class MutationTransformersWrap : IMutationTransformers
         {
             if (context.SkipsApplicationBand && transformer.Priority >= BifrostProfile.ApplicationPriorityFloor)
                 break;
+            if (!hasCaller && CallerRuleExemption.Lifts(transformer))
+                continue;
             MutationTransformResult result;
             context.WatchReadsOf(transformer, table);
             try
@@ -797,6 +807,13 @@ public sealed class MutationTransformersWrap : IMutationTransformers
             conflictOnNoRows |= result.ConflictOnNoRows;
             selfDeny ??= result.SelfDeny;
             nothingToSet |= result.NothingToSet;
+        }
+        if (clear is not null)
+        {
+            clear.Apply(currentData);
+            nothingToSet = false;
+            // No caller waits for an answer: a row that moved since the read is the next pass's.
+            conflictOnNoRows = false;
         }
 
         // A workflow transition's write lands only while the row still holds the state the step
@@ -840,7 +857,7 @@ public sealed class MutationTransformersWrap : IMutationTransformers
         // A refusal by an earlier transformer is re-judged when it is not already an access
         // denial: a state-machine refusal of a row the caller may not write at all (the scoped
         // state load found nothing) answers ACCESS_DENIED like every other out-of-scope write.
-        if (WriteScope.Binds(table, context.UserContext)
+        if (hasCaller && WriteScope.Binds(table, context.UserContext)
             && (errors.Length == 0
                 || (errorCode != Resolvers.BifrostExecutionError.AccessDeniedCode && mutationType != MutationType.Insert)))
         {

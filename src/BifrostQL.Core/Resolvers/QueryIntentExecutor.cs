@@ -46,6 +46,11 @@ public sealed class QueryIntent
     /// without it a hidden table is the same sanitized miss as an unknown one.
     /// </summary>
     public HiddenTableAccess? HiddenTableAccess { get; init; }
+
+    /// <summary>
+    /// Set on an engine's own read that no caller makes, see <see cref="Auth.CallerRuleExemption"/>.
+    /// </summary>
+    internal Auth.CallerRuleExemption? CallerRuleExemption { get; init; }
 }
 
 /// <summary>
@@ -234,6 +239,8 @@ public sealed class QueryIntentExecutor : IQueryIntentExecutor
         // profile when the transport stamped none (application-band modules off).
         var transformers = _transformerService.ForProfile(
             BifrostProfile.FromUserContext(intent.UserContext) ?? BifrostProfile.SystemDefault);
+        if (intent.CallerRuleExemption is not null)
+            transformers = transformers.WithoutCallerRules();
         var manager = new SqlExecutionManager(model, schema, transformers, _observers, _engineMetrics.Value);
         // The key manager (when registered) lets the seam's decrypt/mask projector
         // resolve encrypted columns per the caller's roles — same policy as GraphQL

@@ -113,6 +113,13 @@ public interface ITypeMapper
     bool IsRowVersion(string dataType) => false;
 
     /// <summary>
+    /// False for a text type whose columns the database refuses to compare with <c>=</c> and
+    /// <c>&lt;&gt;</c>: SQL Server's deprecated <c>text</c> and <c>ntext</c>. Such a column can only be
+    /// asked whether it is null. Bare <c>text</c> is an ordinary string type on the other engines.
+    /// </summary>
+    bool IsComparableText(string dataType) => true;
+
+    /// <summary>
     /// True when a column of this type stores a 4-byte IEEE single, so a wire format with a
     /// separate single-precision type (gRPC <c>float</c>) carries it exactly. The default says
     /// yes for <c>real</c> and <c>float4</c>. SQLite overrides it: its <c>REAL</c> is an 8-byte

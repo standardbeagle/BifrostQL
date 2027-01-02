@@ -1,5 +1,6 @@
 using System.Data.Common;
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
@@ -16,11 +17,16 @@ namespace BifrostQL.Core.Modules.Deferred;
 /// What the undo store keeps of a row an erasure removed (<see cref="HistoryErasure"/>): that the row was
 /// written, never its values. Each of its deltas stays as a tombstone, with its table, key and operation,
 /// <see cref="Erased"/> in place of the inverse and no images, and <see cref="DeferredUndoEngine"/> passes it over.
+/// <para>The same happens to what it keeps from before a row's <c>clear-columns</c> were cleared
+/// (<see cref="Retention.FieldClear"/>). An image short of those columns could not restore a deleted row, and
+/// the other columns alone would be a state the row never had.</para>
 /// </summary>
 public static class DeferredErasedRows
 {
     /// <summary>The <c>inverse_op</c> of a delta whose row was erased: it has no inverse.</summary>
     internal const string Erased = "erased";
+
+    private const string KeptAdvice = "delete those that belong to an erased or cleared one";
 
     // An UPDATE names at most this many ids, well under every engine's parameter limit.
     private const int IdsPerUpdate = 500;
@@ -30,7 +36,7 @@ public static class DeferredErasedRows
 
     /// <summary>
     /// Clears the images that the undo store holds of rows already erased, for every <c>erase</c> entry in the
-    /// model's history tables, and returns the number of deltas cleared. An erasure clears its row's deltas
+    /// model's history tables, and those older than a row's last <c>clear</c> entry, and returns the number of deltas cleared. An erasure clears its row's deltas
     /// itself; this brings a whole store in line with the history, after an upgrade or a restored backup. It can be
     /// run again at any time.
     /// <para>A row that went with an erased one through <c>ON DELETE CASCADE</c> is cleared too
@@ -48,8 +54,9 @@ public static class DeferredErasedRows
         await using var connection = await WriteConnection.OpenAsync(connections, cancellationToken);
 
         var names = new TenantNames(model, dialect);
-        var erasures = await LoadErasuresAsync(model, connection, dialect, names, cancellationToken);
-        if (erasures.Count == 0)
+        var erasures = await LoadEntriesAsync(model, connection, dialect, HistoryErasure.EraseOp, names, cancellationToken);
+        var clears = await LoadEntriesAsync(model, connection, dialect, HistoryErasure.ClearOp, names, cancellationToken);
+        if (erasures.Count == 0 && clears.Count == 0)
             return 0;
 
         var tables = TablesByName(model);
@@ -71,14 +78,20 @@ public static class DeferredErasedRows
         var ids = new List<long>();
         // Rows whose first delta after the erasure has been read.
         var passed = new HashSet<RowName>();
-        var erasedKeys = erasures.GroupBy(erasure => erasure.Key.Key, StringComparer.Ordinal)
-            .ToDictionary(key => key.Key, key => key.Max(erasure => erasure.Value), StringComparer.Ordinal);
+        var emptiedKeys = erasures.Concat(clears).GroupBy(entry => entry.Key.Key, StringComparer.Ordinal)
+            .ToDictionary(key => key.Key, key => key.Max(entry => entry.Value), StringComparer.Ordinal);
         var kept = new List<DeltaOfRow>();
         foreach (var delta in deltas)
         {
+            // A cleared row stays, and a clear leaves no delta of its own: what is newer is a later write's.
+            if (clears.TryGetValue(delta.Name, out var clearedAt) && delta.CreatedAt <= clearedAt)
+            {
+                ids.Add(delta.Id);
+                continue;
+            }
             if (!erasures.TryGetValue(delta.Name, out var erasedAt))
             {
-                if (erasedKeys.TryGetValue(delta.Row, out var latest) && delta.CreatedAt <= latest)
+                if (!clears.ContainsKey(delta.Name) && emptiedKeys.TryGetValue(delta.Row, out var latest) && delta.CreatedAt <= latest)
                     kept.Add(delta);
                 continue;
             }
@@ -89,16 +102,18 @@ public static class DeferredErasedRows
         }
         await ClearAsync(connection, null, dialect, deltaTable, ids, cancellationToken);
         foreach (var ofTable in kept.GroupBy(delta => delta.Table, StringComparer.Ordinal))
-            HistoryTrailPurge.ReportKept(
-                nameof(DeferredErasedRows), "A scrub for the erased rows", ofTable.Key, deltaTable,
-                HistoryConfig.ResolveTenantScopeColumn(tables[ofTable.Key]), ofTable.Select(delta => ((object)delta.Id, delta.Tenant is null)).ToList());
+            HistoryTrail.ReportKept(
+                nameof(DeferredErasedRows), "A scrub for the erased and cleared rows", ofTable.Key, deltaTable,
+                HistoryConfig.ResolveTenantScopeColumn(tables[ofTable.Key]),
+                ofTable.Select(delta => ((object)delta.Id, delta.Tenant is null)).ToList(), KeptAdvice);
         return ids.Count;
     }
 
     /// <summary>
-    /// Clears every delta of the erased <paramref name="rows"/> of <paramref name="table"/>, in one read of the store,
-    /// on the transaction that erases them. A row is given by its key and, in a table with a tenant column, that
-    /// column's value. The rows' deltas are all committed by then: whoever wrote one held its row until its own commit.
+    /// Clears every delta of <paramref name="rows"/> of <paramref name="table"/>, in one read of the store, on the
+    /// transaction that erases them or clears their <c>clear-columns</c>. A row is given by its key and, in a table
+    /// with a tenant column, that column's value. The rows' deltas are all committed by then: whoever wrote one held
+    /// its row until its own commit.
     /// <para>A delta is the row's when its key and its tenant are. Its tenant is the one its image stored, not the one
     /// of its change set: that is the writer's, and nothing when the writer named none. A delta under the row's key
     /// with another tenant, or an image that names none, is kept and reported in the log.</para>
@@ -152,8 +167,9 @@ public static class DeferredErasedRows
             }
         }
         await ClearAsync(connection, transaction, dialect, deltaTable, ids, context.CancellationToken);
-        HistoryTrailPurge.ReportKept(
-            nameof(DeferredErasedRows), $"An erasure of {rows.Count} row(s)", tableName, deltaTable, tenantColumn, kept);
+        HistoryTrail.ReportKept(
+            nameof(DeferredErasedRows), $"{(Retention.FieldClear.Of(context.MutationState) is null ? "An erasure" : "A clear")} of {rows.Count} row(s)",
+            tableName, deltaTable, tenantColumn, kept, KeptAdvice);
 
         async Task<List<(long Id, string? Image)>> LoadImagesAsync(IEnumerable<long> deltas)
             => (await MutationCommandExecutor.LoadRowsByKeys(
@@ -164,6 +180,39 @@ public static class DeferredErasedRows
                 .Select(row => (Convert.ToInt64(row[ChangeSetDelta.Column.Id], CultureInfo.InvariantCulture),
                     (row[ChangeSetDelta.Column.BeforeImage] ?? row[ChangeSetDelta.Column.AfterImage]) as string))
                 .ToList();
+    }
+
+    /// <summary>
+    /// The rows of <paramref name="table"/> with a stored image that passes <paramref name="holds"/>, in one read of
+    /// the store. <see cref="ClearRowsAsync"/> clears what this finds: a delta belongs to the row its key names, or to
+    /// the one its image stored when both fold alike, and to the tenant its image stored. One whose image names no
+    /// tenant is nobody's.
+    /// </summary>
+    internal static async Task<HashSet<RowName>> RowsHoldingAsync(
+        DbConnection connection, ISqlDialect dialect, IDbModel model, IDbTable table, TenantNames names, Func<string, bool> holds,
+        CancellationToken cancellationToken)
+    {
+        var deltaTable = RequireDeltaTable(model);
+        var tableName = $"{table.TableSchema}.{table.DbName}";
+        var found = new HashSet<(string Key, TenantNames.Stored Tenant)>();
+        await foreach (var (_, _, _, delta) in ReadDeltasAsync(connection, null, dialect, deltaTable, tableName, withImages: true, cancellationToken))
+        {
+            var images = new[] { delta.BeforeImage, delta.AfterImage }.OfType<string>().ToArray();
+            if (!images.Any(holds))
+                continue;
+            var tenant = names.In(table, images[0]);
+            var named = RowKey.Of(model, table, tableName, delta.Pk);
+            found.Add((named.Exact, tenant));
+            var stored = RowKey.Of(model, table, tableName, images[0]);
+            if (stored.Folded == named.Folded)
+                found.Add((stored.Exact, tenant));
+        }
+
+        var rows = new HashSet<RowName>();
+        foreach (var (key, tenant) in found)
+            if (await names.OfAsync(connection, null, tenant, cancellationToken) is { } name)
+                rows.Add(new RowName(key, name));
+        return rows;
     }
 
     /// <summary>
@@ -330,7 +379,7 @@ public static class DeferredErasedRows
     }
 
     /// <summary>A row by its <see cref="RowKey"/>'s text and its tenant (<see cref="TenantNames"/>), null when that is not known.</summary>
-    private readonly record struct RowName(string Key, string? Tenant);
+    internal readonly record struct RowName(string Key, string? Tenant);
 
     /// <summary>Stands for the parent's tenant where the child's image does not say. No <see cref="TenantNames"/> name is spelled so.</summary>
     private const string AnyTenant = "*";
@@ -357,6 +406,9 @@ public static class DeferredErasedRows
     {
         // Letters as they are, so that folding reaches them.
         private static readonly JsonSerializerOptions Readable = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+
+        public static RowKey Of(IDbModel model, IDbTable table, IReadOnlyDictionary<string, object?> key)
+            => Of(model, table, $"{table.TableSchema}.{table.DbName}", JsonSerializer.Serialize(key));
 
         public static RowKey Of(IDbModel model, IDbTable? table, string tableName, string json)
         {
@@ -428,9 +480,9 @@ public static class DeferredErasedRows
         => RowKey.Of(model, tables.GetValueOrDefault(delta.Table), delta.Table,
             delta.BeforeImage ?? delta.AfterImage ?? delta.Pk).Exact;
 
-    /// <summary>When each erased row was last erased.</summary>
-    private static async Task<Dictionary<RowName, DateTimeOffset>> LoadErasuresAsync(
-        IDbModel model, DbConnection connection, ISqlDialect dialect, TenantNames names, CancellationToken cancellationToken)
+    /// <summary>When the history last recorded <paramref name="op"/> for each row.</summary>
+    private static async Task<Dictionary<RowName, DateTimeOffset>> LoadEntriesAsync(
+        IDbModel model, DbConnection connection, ISqlDialect dialect, string op, TenantNames names, CancellationToken cancellationToken)
     {
         var tables = TablesByName(model);
         var historyTables = tables.Values
@@ -452,7 +504,7 @@ public static class DeferredErasedRows
                 $"SELECT {dialect.EscapeIdentifier(MetadataKeys.History.Column.Entity)}, {dialect.EscapeIdentifier(MetadataKeys.History.Column.EntityId)}, " +
                 $"{dialect.EscapeIdentifier(MetadataKeys.History.Column.ChangedAt)}{string.Concat(tenantColumns.Select(column => $", {dialect.EscapeIdentifier(column)}"))} FROM {dialect.TableReference(table.TableSchema, table.DbName)} " +
                 $"WHERE {dialect.EscapeIdentifier(MetadataKeys.History.Column.Op)}=@op";
-            Add(command, "@op", HistoryErasure.EraseOp);
+            Add(command, "@op", op);
             await using var reader = await command.ExecuteReaderAsync(cancellationToken);
             while (await reader.ReadAsync(cancellationToken))
             {
@@ -464,10 +516,10 @@ public static class DeferredErasedRows
             }
         }
 
-        var erasures = new Dictionary<RowName, DateTimeOffset>();
+        var entries = new Dictionary<RowName, DateTimeOffset>();
         foreach (var (row, tenant, at) in read)
-            Latest(erasures, new RowName(row, await names.OfAsync(connection, null, tenant, cancellationToken) ?? UnknownTenant), at);
-        return erasures;
+            Latest(entries, new RowName(row, await names.OfAsync(connection, null, tenant, cancellationToken) ?? UnknownTenant), at);
+        return entries;
     }
 
     /// <summary>
@@ -480,13 +532,26 @@ public static class DeferredErasedRows
         DbConnection connection, DbTransaction? transaction, ISqlDialect dialect, IDbTable deltaTable, string? tableName,
         Func<StoredDelta, string> rowOf, CancellationToken cancellationToken, Func<StoredDelta, References>? referencesOf = null)
     {
+        var deltas = new List<DeltaOfRow>();
+        await foreach (var (id, op, at, stored) in ReadDeltasAsync(connection, transaction, dialect, deltaTable, tableName, withImages: tableName is null, cancellationToken))
+        {
+            var references = referencesOf?.Invoke(stored) ?? References.None;
+            deltas.Add(new DeltaOfRow(id, stored.Table, rowOf(stored), op, at, references));
+        }
+        return deltas;
+    }
+
+    private static async IAsyncEnumerable<(long Id, string Op, DateTimeOffset CreatedAt, StoredDelta Delta)> ReadDeltasAsync(
+        DbConnection connection, DbTransaction? transaction, ISqlDialect dialect, IDbTable deltaTable, string? tableName, bool withImages,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
         await using var command = connection.CreateCommand();
         command.Transaction = transaction;
         var columns = new List<string>
         {
             ChangeSetDelta.Column.Id, ChangeSetDelta.Column.Table, ChangeSetDelta.Column.Pk, ChangeSetDelta.Column.Op, ChangeSetDelta.Column.CreatedAt,
         };
-        if (tableName is null)
+        if (withImages)
             columns.AddRange([ChangeSetDelta.Column.BeforeImage, ChangeSetDelta.Column.AfterImage]);
         command.CommandText =
             $"SELECT {string.Join(", ", columns.Select(dialect.EscapeIdentifier))} " +
@@ -497,20 +562,15 @@ public static class DeferredErasedRows
         Add(command, "@erased", Erased);
         if (tableName is not null)
             Add(command, "@table", tableName);
-        var deltas = new List<DeltaOfRow>();
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         while (await reader.ReadAsync(cancellationToken))
         {
             var stored = new StoredDelta(
                 reader.GetString(1), reader.GetString(2),
-                tableName is not null || reader.IsDBNull(5) ? null : reader.GetString(5),
-                tableName is not null || reader.IsDBNull(6) ? null : reader.GetString(6));
-            var references = referencesOf?.Invoke(stored) ?? References.None;
-            deltas.Add(new DeltaOfRow(
-                Convert.ToInt64(reader.GetValue(0), CultureInfo.InvariantCulture),
-                stored.Table, rowOf(stored), reader.GetString(3), DeferredTimestamp.ReadUtc(reader.GetValue(4)), references));
+                !withImages || reader.IsDBNull(5) ? null : reader.GetString(5),
+                !withImages || reader.IsDBNull(6) ? null : reader.GetString(6));
+            yield return (Convert.ToInt64(reader.GetValue(0), CultureInfo.InvariantCulture), reader.GetString(3), DeferredTimestamp.ReadUtc(reader.GetValue(4)), stored);
         }
-        return deltas;
     }
 
     private static async Task ClearAsync(

@@ -139,7 +139,7 @@ public static class LookupTableDetector
             ?? (IsLookupTable(table) ? text.FirstOrDefault() : null);
     }
 
-    private static bool IsUniqueColumn(IDbTable table, ColumnDto column) =>
+    internal static bool IsUniqueColumn(IDbTable table, ColumnDto column) =>
         column.IsUnique
         || table.Indexes.Any(i => i.IsUnique && i.ColumnNames.Count == 1
             && string.Equals(i.ColumnNames[0], column.ColumnName, StringComparison.OrdinalIgnoreCase));

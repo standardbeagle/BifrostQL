@@ -3244,6 +3244,7 @@ namespace BifrostQL.Core.Modules.History
     }
     public static class HistoryErasure
     {
+        public const string ClearOp = "clear";
         public const string ContextKey = "bifrost.history.erasure-purge";
         public const string EraseOp = "erase";
         public static string BuildTrailPurgeSql(BifrostQL.Core.QueryModel.ISqlDialect dialect, BifrostQL.Core.Model.IDbTable historyTable, string historyTableRef, string entity, string entityId) { }
@@ -3276,12 +3277,14 @@ namespace BifrostQL.Core.Modules.History
     {
         public HistoryTableWriter() { }
         public string Name { get; }
+        public System.Threading.Tasks.ValueTask ClearAsync(BifrostQL.Core.Modules.History.HistoryRecord record, BifrostQL.Core.Modules.MutationObserverContext context) { }
         public System.Threading.Tasks.ValueTask EraseAsync(BifrostQL.Core.Modules.History.HistoryRecord record, BifrostQL.Core.Modules.MutationObserverContext context) { }
         public System.Threading.Tasks.ValueTask WriteAsync(BifrostQL.Core.Modules.History.HistoryRecord record, BifrostQL.Core.Modules.MutationObserverContext context) { }
     }
     public interface IHistoryWriter
     {
         string Name { get; }
+        System.Threading.Tasks.ValueTask ClearAsync(BifrostQL.Core.Modules.History.HistoryRecord record, BifrostQL.Core.Modules.MutationObserverContext context);
         System.Threading.Tasks.ValueTask EraseAsync(BifrostQL.Core.Modules.History.HistoryRecord record, BifrostQL.Core.Modules.MutationObserverContext context);
         System.Threading.Tasks.ValueTask WriteAsync(BifrostQL.Core.Modules.History.HistoryRecord record, BifrostQL.Core.Modules.MutationObserverContext context);
     }
@@ -3337,6 +3340,10 @@ namespace BifrostQL.Core.Modules.Retention
         public const string AfterKeyword = "after";
         public static readonly BifrostQL.Core.Modules.Retention.RetentionConfig None;
         public static readonly System.Collections.Generic.IReadOnlySet<string> TimestampColumnTypes;
+        public string? ClearAnchorColumn { get; }
+        public System.Collections.Generic.IReadOnlyList<string> ClearColumns { get; }
+        public System.TimeSpan? ClearWindow { get; }
+        public bool ClearsFields { get; }
         public bool ExpiresLiveRows { get; }
         public bool HasRetention { get; }
         public bool PurgesSoftDeleted { get; }
@@ -3350,6 +3357,7 @@ namespace BifrostQL.Core.Modules.Retention
     {
         Ttl = 0,
         Retain = 1,
+        Clear = 2,
     }
     public sealed class RetentionPurgeEngine
     {
@@ -3364,6 +3372,7 @@ namespace BifrostQL.Core.Modules.Retention
     {
         public RetentionPurgeOutcome(int TablesSwept, int RowsPurged, int TablesSkipped, System.Collections.Generic.IReadOnlyList<BifrostQL.Core.Modules.Retention.RetentionCandidate> Candidates) { }
         public System.Collections.Generic.IReadOnlyList<BifrostQL.Core.Modules.Retention.RetentionCandidate> Candidates { get; init; }
+        public int RowsCleared { get; init; }
         public int RowsFailed { get; init; }
         public int RowsPurged { get; init; }
         public int SweepsFailed { get; init; }

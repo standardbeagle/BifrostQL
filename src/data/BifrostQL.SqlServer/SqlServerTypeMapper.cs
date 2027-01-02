@@ -104,6 +104,10 @@ public sealed class SqlServerTypeMapper : ITypeMapper
         => StringNormalizer.NormalizeType(dataType) is "timestamp" or "rowversion";
 
     /// <inheritdoc />
+    public bool IsComparableText(string dataType)
+        => StringNormalizer.NormalizeType(dataType) is not ("text" or "ntext");
+
+    /// <inheritdoc />
     /// <remarks>T-SQL tinyint is unsigned (0..255); the interface default covers
     /// int/smallint/bigint, which SQL Server stores at their .NET-named widths.</remarks>
     public NumericValueRange? GetIntegerRange(string dataType)

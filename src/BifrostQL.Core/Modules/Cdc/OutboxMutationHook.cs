@@ -43,7 +43,7 @@ namespace BifrostQL.Core.Modules.Cdc
             // A write that affected zero rows changed nothing (an out-of-scope tenant/policy
             // no-op, or a predicate that matched nothing). Emitting an event for it would
             // fabricate a change that never happened.
-            if (context.AffectedRows == 0)
+            if (context.AffectedRows == 0 || Retention.FieldClear.Of(context.MutationState) is { LeftRowAsItWas: true })
                 return;
 
             // The in-transaction phase always supplies the connection, model and dialect.
@@ -98,8 +98,8 @@ namespace BifrostQL.Core.Modules.Cdc
             };
 
             var deferred = DeferredConfig.FromTable(context.Table);
-            // An erasure has no change set to wait for: it cannot be undone.
-            if (deferred.HoldEvents && !HistoryErasure.Erases(context))
+            // An erasure or a clear has no change set to wait for: it cannot be undone.
+            if (deferred.HoldEvents && !HistoryErasure.Erases(context) && Retention.FieldClear.Of(context.MutationState) is null)
             {
                 if (!DeferredDeltaMutationHook.TryGetActiveChangeSetId(context.TransactionState, out var changeSetId))
                     throw new BifrostExecutionError("CDC hold requires an active deferred change set in the mutation transaction.");

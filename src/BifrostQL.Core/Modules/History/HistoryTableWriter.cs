@@ -1,8 +1,12 @@
 using System;
 using System.Collections.Generic;
+using System.Data.Common;
+using System.Linq;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 using BifrostQL.Core.Model;
+using BifrostQL.Core.QueryModel;
 using BifrostQL.Core.Resolvers;
 
 namespace BifrostQL.Core.Modules.History
@@ -91,19 +95,109 @@ namespace BifrostQL.Core.Modules.History
             if (records.Count == 0)
                 return;
             var historyTable = ResolveHistoryTable(context.Model!, records[0].Table);
-            var tableRef = context.Dialect!.TableReference(historyTable.TableSchema, historyTable.DbName);
             var tombstones = records.Select(TombstoneOf).ToList();
 
             // 1. Purge the entities' existing trail: these entities' entries and no others.
             foreach (var ofScope in records.Zip(tombstones).GroupBy(row => row.First.TenantScopeValue))
                 foreach (var chunk in ofScope.Chunk(RowsPerStatement))
-                    await HistoryTrailPurge.RunAsync(
-                        context, records[0].Table, historyTable, tableRef, chunk.Select(row => row.First).ToList(),
-                        chunk.Select(row => (string)row.Second[MetadataKeys.History.Column.EntityId]!).ToList());
+                    await TrailOf(context, historyTable, chunk[0].First, chunk.Select(row => (string)row.Second[MetadataKeys.History.Column.EntityId]!).ToList())
+                        .PurgeAsync(oneSpelling: chunk.All(row => row.First.Key.Values.All(HistoryTrail.HasOneSpelling)));
 
             // 2. Record the payload-free tombstones.
             await MutationCommandExecutor.InsertOwnRows(
-                context.Connection!, context.Transaction, context.Dialect, historyTable, tombstones, TombstoneParameters, context.CancellationToken);
+                context.Connection!, context.Transaction, context.Dialect!, historyTable, tombstones, TombstoneParameters, context.CancellationToken);
+        }
+
+        /// <summary>
+        /// Takes the cleared columns out of every image in the row's trail and adds one entry
+        /// (<c>op='clear'</c>, no images) that names them. The rest of each entry stays as it was.
+        /// Direct SQL on the clear's own transaction, like <see cref="EraseAsync"/>.
+        /// </summary>
+        public async ValueTask ClearAsync(HistoryRecord record, MutationObserverContext context)
+        {
+            var (connection, transaction, dialect) = (context.Connection!, context.Transaction, context.Dialect!);
+            var historyTable = ResolveHistoryTable(context.Model!, record.Table);
+            var entry = RowOf(record);
+            entry[MetadataKeys.History.Column.Op] = HistoryErasure.ClearOp;
+
+            var tableRef = dialect.TableReference(historyTable.TableSchema, historyTable.DbName);
+            var cleared = Retention.FieldClear.ValuesOf(record.Table, record.ChangedColumns).Keys.ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var entries = await TrailOf(context, historyTable, record, new[] { (string)entry[MetadataKeys.History.Column.EntityId]! }).EntriesAsync(
+                Images, images => HoldsAny(images, cleared), "A clear of 1 row(s)",
+                "fill in the tenant of those that belong to this row, and the next pass clears them too");
+            foreach (var (entryId, _, stored) in entries)
+            {
+                var rewritten = new Dictionary<string, object?>();
+                for (var i = 0; i < Images.Length; i++)
+                    if (stored[i] is { } image && WithoutColumns(image, cleared, record.Entity) is { } rest)
+                        rewritten[Images[i]] = rest;
+                if (rewritten.Count == 0)
+                    continue;
+                var sql = $"UPDATE {tableRef} SET {string.Join(", ", rewritten.Keys.Select(c => DbParameterBinder.SetAssignment(dialect, historyTable, c)))} " +
+                          $"WHERE {DbParameterBinder.KeyComparison(dialect, historyTable, MetadataKeys.History.Column.Id, entryId)};";
+                rewritten[MetadataKeys.History.Column.Id] = entryId;
+                if (await MutationCommandExecutor.ExecuteCountedWrite(
+                        connection, transaction, dialect, sql, rewritten, cancellationToken: context.CancellationToken) != 1)
+                    throw new BifrostExecutionError("The change history moved while a row's columns were cleared from it.")
+                    {
+                        ErrorCode = BifrostExecutionError.ConflictCode,
+                    };
+            }
+
+            await MutationCommandExecutor.ExecuteNonQuery(
+                connection, transaction,
+                MutationCommandExecutor.BuildInsertInto(dialect, historyTable, tableRef, entry.Keys) + ";",
+                entry, cancellationToken: context.CancellationToken);
+        }
+
+        private static readonly string[] Images = { MetadataKeys.History.Column.Before, MetadataKeys.History.Column.After };
+
+        private static bool HoldsAny(IEnumerable<string?> images, IReadOnlySet<string> columns)
+            => images.Any(image => image is not null && RowImage.HoldsAny(image, columns));
+
+        private static HistoryTrail TrailOf(
+            MutationObserverContext context, IDbTable historyTable, HistoryRecord scoped, IReadOnlyList<string> entityIds)
+            => new(context.Connection!, context.Transaction, context.Dialect!, context.Model!, scoped.Table, historyTable, entityIds,
+                scoped.TenantScopeColumn, scoped.TenantScopeValue, context.CancellationToken);
+
+        /// <summary>
+        /// For each of <paramref name="rows"/>, given by its key and its stored tenant, whether an image in its trail
+        /// holds a value of one of <paramref name="columns"/>, that is, whether <see cref="ClearAsync"/> has something
+        /// to remove.
+        /// </summary>
+        internal static async Task<bool[]> HoldsValuesAsync(
+            DbConnection connection, ISqlDialect dialect, IDbModel model, IDbTable table,
+            IReadOnlyList<(Dictionary<string, object?> Key, object? Tenant)> rows, IReadOnlySet<string> columns, CancellationToken cancellationToken)
+        {
+            var held = new bool[rows.Count];
+            var historyTable = ResolveHistoryTable(model, table);
+            foreach (var ofScope in Enumerable.Range(0, rows.Count).GroupBy(row => rows[row].Tenant))
+                foreach (var chunk in ofScope.Chunk(RowsPerStatement))
+                {
+                    var trail = new HistoryTrail(
+                        connection, null, dialect, model, table, historyTable,
+                        chunk.Select(row => EntityIdOf(HistoryMutationHook.RecordedKey(model.TypeMapper, table, rows[row].Key))).ToList(),
+                        HistoryConfig.ResolveTenantScopeColumn(table), ofScope.Key, cancellationToken);
+                    foreach (var entry in await trail.PeekAsync(Images, images => HoldsAny(images, columns)))
+                        held[chunk[entry.Row]] = true;
+                }
+            return held;
+        }
+
+        /// <summary>An entry that is no JSON object could hold a value unseen, so it refuses the clear.</summary>
+        private static string? WithoutColumns(string image, IReadOnlySet<string> columns, string entity)
+        {
+            try
+            {
+                return RowImage.Without(image, columns);
+            }
+            catch (JsonException)
+            {
+                throw BifrostErrorSink.ServerFault(
+                    "The row's change history could not be read, so the clear was refused.",
+                    $"An entry in the change history of '{entity}' holds a 'before' or 'after' that is not a JSON object.",
+                    nameof(HistoryTableWriter));
+            }
         }
 
         // An erasure's record holds no values, so its row is a tombstone once it says so.

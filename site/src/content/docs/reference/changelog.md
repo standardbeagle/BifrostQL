@@ -8,9 +8,9 @@ list, including every fix, is in
 [CHANGELOG.md](https://github.com/standardbeagle/BifrostQL/blob/main/CHANGELOG.md) on GitHub.
 
 Each section is headed by the git tag that shipped it and names its NuGet build. NuGet packages
-are versioned `0.4.<CI run number>`, so a NuGet number does not match its tag: `v0.4.28` is NuGet
-`0.4.740`. When a tag's publish failed, its changes first reached NuGet with the next tag, and the
-section is headed by that tag. The package list is in the
+are versioned `0.5.<CI run number>` from `v0.5.0` on, and `0.4.<CI run number>` before, so a NuGet
+number does not match its tag: `v0.4.28` is NuGet `0.4.740`. When a tag's publish failed,
+its changes first reached NuGet with the next tag, and the section is headed by that tag. The package list is in the
 [README](https://github.com/standardbeagle/BifrostQL#packages), and the full tag-to-build table
 is under "Versions" in CHANGELOG.md.
 
@@ -22,6 +22,10 @@ to Unreleased. Releases with no section here (0.4.23, 0.4.26, 0.4.27) made no br
 their fixes are in the full changelog.
 
 ## Unreleased
+
+## 0.5.0 — 2027-01-02 (table titles, image previews, purges that clear history and undo, internal tables closed by default)
+
+Tag `v0.5.0` · NuGet `0.5.x`.
 
 ### Changed
 

@@ -74,6 +74,9 @@ public abstract class HistoryTrailKeyDialectTestBase : IAsyncLifetime
             $"CREATE TABLE json_kin (code {ExactKey} NOT NULL PRIMARY KEY, family_id INT NOT NULL, name {ShortText} NOT NULL, FOREIGN KEY (family_id) REFERENCES families(id) ON DELETE CASCADE)",
         };
         ddl.AddRange(LooseKeys.Select((key, i) => Keyed($"loose{i}", key)));
+        ddl.Add(History("exact_trail", ExactKey));
+        ddl.Add(Keyed("padded", "CHAR(10)"));
+        ddl.AddRange(LooseKeys.Select((key, i) => Keyed($"spelled{i}", key)));
         foreach (var statement in ddl)
             await ExecAsync(statement);
 
@@ -89,8 +92,10 @@ public abstract class HistoryTrailKeyDialectTestBase : IAsyncLifetime
             $"{Schema}.families {{ ttl: 1d after expires_at }}",
             $"{Schema}.json_kin {{ history: enabled; history-table: {Schema}.json_trail }}",
             $"{Schema}.kin {{ history: enabled; tenant-filter: tenant_id; history-table: {Schema}.loose_trail }}",
+            $"{Schema}.padded {{ {tracked}; history-table: {Schema}.exact_trail }}",
             $":root {{ history-table: {Schema}.trail }}",
-        }.Concat(LooseKeys.Select((_, i) => $"{Schema}.loose{i} {{ {tracked}; history-table: {Schema}.loose_trail }}")).ToArray())).LoadAsync();
+        }.Concat(LooseKeys.Select((_, i) => $"{Schema}.loose{i} {{ {tracked}; history-table: {Schema}.loose_trail }}"))
+            .Concat(LooseKeys.Select((_, i) => $"{Schema}.spelled{i} {{ {tracked}; history-table: {Schema}.exact_trail }}")).ToArray())).LoadAsync();
         _endpoints.AddLoader(EndpointPath, () => Task.FromResult(new Inputs(new Dictionary<string, object?>
         {
             ["model"] = _model, ["dbSchema"] = DbSchema.FromModel(_model), ["connFactory"] = _connections,
@@ -191,6 +196,67 @@ public abstract class HistoryTrailKeyDialectTestBase : IAsyncLifetime
         (await CountAsync("loose_trail", Holds("bob"))).Should().Be(LooseKeys.Length);
     }
 
+    [Fact]
+    public async Task AWrite_RecordsTheKeyAsTheRowHoldsIt()
+    {
+        Assert.SkipUnless(Available, "test database environment variable not set");
+        for (var i = 0; i < LooseKeys.Length; i++)
+        {
+            await InsertAsync($"spelled{i}", null, "M1", "ann", Later);
+            await RenameAsync($"spelled{i}", null, "m1", "annie");
+            await WriteAsync(MutationIntentAction.Delete, $"spelled{i}", null, new(), "m1");
+
+            (await EntityIdsAsync($"spelled{i}")).Should().Equal(Key("M1"), Key("M1"), Key("M1"));
+        }
+    }
+
+    [Fact]
+    public async Task APurge_FindsWhatACallerWroteUnderAnotherSpelling()
+    {
+        Assert.SkipUnless(Available, "test database environment variable not set");
+        for (var i = 0; i < LooseKeys.Length; i++)
+        {
+            await InsertAsync($"spelled{i}", null, "M1", "ann", LongAgo);
+            await RenameAsync($"spelled{i}", null, "m1", "annie");
+        }
+
+        await PurgeAsync(LooseKeys.Length);
+
+        (await CountAsync("exact_trail", Holds("ann"))).Should().Be(0);
+        (await CountAsync("exact_trail", "op = 'erase'")).Should().Be(LooseKeys.Length);
+    }
+
+    [Fact]
+    public async Task APurge_FindsTheEntriesOfAFixedLengthKey()
+    {
+        Assert.SkipUnless(Available, "test database environment variable not set");
+        await InsertAsync("padded", null, "M1", "ann", LongAgo);
+        await RenameAsync("padded", null, "M1", "annie");
+        (await EntityIdsAsync("padded")).Distinct().Should().ContainSingle("the trail has one name for the row");
+
+        await PurgeAsync(1);
+
+        (await CountAsync("exact_trail", Holds("ann"))).Should().Be(0);
+        (await CountAsync("exact_trail", "op = 'erase'")).Should().Be(1);
+    }
+
+    /// <summary>An entry recorded earlier under another spelling is not rewritten: it stays as it was, next to the new ones.</summary>
+    [Fact]
+    public async Task AWrite_LeavesAnEarlierEntryUnderItsOwnSpelling()
+    {
+        Assert.SkipUnless(Available, "test database environment variable not set");
+        await InsertAsync("spelled0", null, "M1", "ann", LongAgo);
+        await ExecAsync($"UPDATE exact_trail SET entity_id = '{Key("m1")}'");
+
+        await RenameAsync("spelled0", null, "m1", "annie");
+        (await EntityIdsAsync("spelled0")).Should().Equal(Key("m1"), Key("M1"));
+
+        await PurgeAsync(1);
+
+        (await EntityIdsAsync("spelled0")).Should().Equal([Key("m1"), Key("M1")], "the purge replaces the entries under the row's own spelling");
+        (await CountAsync("exact_trail", Holds("annie"))).Should().Be(0);
+    }
+
     [Theory]
     [InlineData("parts", "M7")]
     [InlineData("items", 7)]
@@ -259,6 +325,21 @@ public abstract class HistoryTrailKeyDialectTestBase : IAsyncLifetime
         (await CountAsync("json_trail", Holds("ann"))).Should().Be(0);
         (await CountAsync("json_trail", "op = 'erase'")).Should().Be(2);
         (await CountAsync("json_trail", Holds("bob"))).Should().Be(1);
+    }
+
+    private static string Key(string code) => $"{{\"code\":\"{code}\"}}";
+
+    private async Task<List<string>> EntityIdsAsync(string table)
+    {
+        await using var connection = _connections.GetConnection();
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = $"SELECT entity_id FROM exact_trail WHERE entity = '{Schema}.{table}' ORDER BY id";
+        await using var reader = await command.ExecuteReaderAsync();
+        var ids = new List<string>();
+        while (await reader.ReadAsync())
+            ids.Add(reader.GetString(0));
+        return ids;
     }
 
     private string Holds(string name) => $"{Quoted("before")} LIKE '%{name}%' OR {Quoted("after")} LIKE '%{name}%'";

@@ -10,16 +10,20 @@ using FluentAssertions;
 using GraphQL;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Testing;
 
 namespace BifrostQL.Integration.Test;
 
 /// <summary>
 /// A purge replaces the history entries of the row it removed and of no other: an entry belongs to the row when
 /// the tracked table takes its key for the row's, whatever collation or JSON type the history table stores it under.
+/// A clear takes the values out of the same entries and leaves the others.
 /// </summary>
 public abstract class HistoryTrailKeyDialectTestBase : IAsyncLifetime
 {
     private const string EndpointPath = "/graphql";
+    private const string Purged = "ttl: 1d after expires_at";
+    private const string Cleared = "clear-columns: name; clear-after: 1d after expires_at";
     private static readonly DateTime Now = new(2050, 6, 1, 0, 0, 0, DateTimeKind.Utc);
     private static readonly DateTime LongAgo = new(2000, 1, 1);
     private static readonly DateTime Later = new(2100, 1, 1);
@@ -77,20 +81,7 @@ public abstract class HistoryTrailKeyDialectTestBase : IAsyncLifetime
         foreach (var statement in ddl)
             await ExecAsync(statement);
 
-        const string tracked = "ttl: 1d after expires_at; history: enabled";
-        _model = await new DbModelLoader(_connections, new MetadataLoader(new[]
-        {
-            $"{Schema}.parts {{ {tracked}; tenant-filter: tenant_id }}",
-            $"{Schema}.codes {{ {tracked} }}",
-            $"{Schema}.loosely_kept {{ {tracked}; history-table: {Schema}.loose_trail }}",
-            $"{Schema}.json_kept {{ {tracked}; history-table: {Schema}.json_trail }}",
-            $"{Schema}.items {{ {tracked}; tenant-filter: tenant_id }}",
-            $"{Schema}.digests {{ {tracked}; history-table: {Schema}.loose_trail }}",
-            $"{Schema}.families {{ ttl: 1d after expires_at }}",
-            $"{Schema}.json_kin {{ history: enabled; history-table: {Schema}.json_trail }}",
-            $"{Schema}.kin {{ history: enabled; tenant-filter: tenant_id; history-table: {Schema}.loose_trail }}",
-            $":root {{ history-table: {Schema}.trail }}",
-        }.Concat(LooseKeys.Select((_, i) => $"{Schema}.loose{i} {{ {tracked}; history-table: {Schema}.loose_trail }}")).ToArray())).LoadAsync();
+        _model = await LoadAsync(Purged);
         _endpoints.AddLoader(EndpointPath, () => Task.FromResult(new Inputs(new Dictionary<string, object?>
         {
             ["model"] = _model, ["dbSchema"] = DbSchema.FromModel(_model), ["connFactory"] = _connections,
@@ -106,6 +97,25 @@ public abstract class HistoryTrailKeyDialectTestBase : IAsyncLifetime
         {
             Transformers = [new TenantMutationTransformer(), new SoftDeleteMutationTransformer()],
         }, _services);
+    }
+
+    /// <summary>Loads the model; <paramref name="rule"/> says what happens to an expired row of each table.</summary>
+    private Task<IDbModel> LoadAsync(string rule)
+    {
+        var tracked = $"{rule}; history: enabled";
+        return new DbModelLoader(_connections, new MetadataLoader(new[]
+        {
+            $"{Schema}.parts {{ {tracked}; tenant-filter: tenant_id }}",
+            $"{Schema}.codes {{ {tracked} }}",
+            $"{Schema}.loosely_kept {{ {tracked}; history-table: {Schema}.loose_trail }}",
+            $"{Schema}.json_kept {{ {tracked}; history-table: {Schema}.json_trail }}",
+            $"{Schema}.items {{ {tracked}; tenant-filter: tenant_id }}",
+            $"{Schema}.digests {{ {tracked}; history-table: {Schema}.loose_trail }}",
+            $"{Schema}.families {{ {Purged} }}",
+            $"{Schema}.json_kin {{ history: enabled; history-table: {Schema}.json_trail }}",
+            $"{Schema}.kin {{ history: enabled; tenant-filter: tenant_id; history-table: {Schema}.loose_trail }}",
+            $":root {{ history-table: {Schema}.trail }}",
+        }.Concat(LooseKeys.Select((_, i) => $"{Schema}.loose{i} {{ {tracked}; history-table: {Schema}.loose_trail }}")).ToArray())).LoadAsync();
     }
 
     public async ValueTask DisposeAsync()
@@ -261,6 +271,130 @@ public abstract class HistoryTrailKeyDialectTestBase : IAsyncLifetime
         (await CountAsync("json_trail", Holds("bob"))).Should().Be(1);
     }
 
+    [Theory]
+    [InlineData("parts", "trail", "M1", "m1")]
+    [InlineData("parts", "trail", "jose", "jos\u00e9")]
+    [InlineData("parts", "trail", "\u00c9va", "\u00e9va")]
+    [InlineData("codes", "trail", "M1", "m1")]
+    [InlineData("codes", "trail", "jose", "jos\u00e9")]
+    [InlineData("codes", "trail", "\u00c9va", "\u00e9va")]
+    [InlineData("loosely_kept", "loose_trail", "M1", "m1")]
+    [InlineData("loosely_kept", "loose_trail", "jose", "jos\u00e9")]
+    [InlineData("json_kept", "json_trail", "M1", "m1")]
+    [InlineData("json_kept", "json_trail", "jose", "jos\u00e9")]
+    public async Task AClear_LeavesTheEntriesOfARowWhoseKeyOnlyLooksAlike(string table, string trail, string cleared, string other)
+    {
+        Assert.SkipUnless(Available, "test database environment variable not set");
+        _model = await LoadAsync(Cleared);
+        await InsertAsync(table, "zenith", other, "bob", Later);
+        await RenameAsync(table, "zenith", other, "bobby");
+        await InsertAsync(table, "acme", cleared, "ann", LongAgo);
+        await RenameAsync(table, "acme", cleared, "annie");
+
+        await ClearAsync(1);
+
+        (await CountAsync(table, "name = 'bobby'")).Should().Be(1, "control: the other row is still there");
+        (await CountAsync(trail, Holds("ann"))).Should().Be(0);
+        (await CountAsync(trail, "op = 'clear'")).Should().Be(1);
+        (await CountAsync(trail, Holds("bob"))).Should().Be(2, "the other row keeps its entries");
+        await ClearAsync(0);
+    }
+
+    [Fact]
+    public async Task AClear_LeavesTheEntriesOfAnotherTenantsKeyWithATrailingSpace()
+    {
+        Assert.SkipUnless(Available, "test database environment variable not set");
+        _model = await LoadAsync(Cleared);
+        // Some engines take the two for one key, so the first row is gone before the second comes.
+        await InsertAsync("parts", "zenith", "M1 ", "bob", Later);
+        await WriteAsync(MutationIntentAction.Delete, "parts", "zenith", new(), "M1 ");
+        await InsertAsync("parts", "acme", "M1", "ann", LongAgo);
+
+        await ClearAsync(1);
+
+        (await CountAsync("trail", Holds("ann"))).Should().Be(0);
+        (await CountAsync("trail", Holds("bob"))).Should().Be(2);
+        await ClearAsync(0);
+    }
+
+    [Fact]
+    public async Task AClear_LeavesTheEntriesOfABinaryKeyWhoseTextDiffersInLetterCaseOnly()
+    {
+        Assert.SkipUnless(Available, "test database environment variable not set");
+        _model = await LoadAsync(Cleared);
+        // AAAA and aaaa in base64.
+        await InsertAsync("digests", null, new byte[] { 0x69, 0xA6, 0x9A }, "bob", Later);
+        await InsertAsync("digests", null, new byte[] { 0, 0, 0 }, "ann", LongAgo);
+
+        await ClearAsync(1);
+
+        (await CountAsync("loose_trail", Holds("ann"))).Should().Be(0);
+        (await CountAsync("loose_trail", Holds("bob"))).Should().Be(1);
+        await ClearAsync(0);
+    }
+
+    [Fact]
+    public async Task AClear_ReachesEntriesThatSpellTheRowsKeyOtherwise()
+    {
+        Assert.SkipUnless(Available, "test database environment variable not set");
+        _model = await LoadAsync(Cleared);
+        for (var i = 0; i < LooseKeys.Length; i++)
+        {
+            await InsertAsync($"loose{i}", null, "M1", "ann", LongAgo);
+            await RenameAsync($"loose{i}", null, "m1", "annie");
+            await InsertAsync($"loose{i}", null, "M2", "bob", Later);
+            // Emptied by hand, so that only the entries make the row due.
+            await ExecAsync($"UPDATE loose{i} SET name = '' WHERE code = 'M1'");
+        }
+
+        await ClearAsync(LooseKeys.Length);
+
+        (await CountAsync("loose_trail", Holds("ann"))).Should().Be(0, "the tracked table takes both spellings for one key");
+        (await CountAsync("loose_trail", Holds("bob"))).Should().Be(LooseKeys.Length);
+        await ClearAsync(0);
+    }
+
+    [Theory]
+    [InlineData("parts", "M7")]
+    [InlineData("items", 7)]
+    public async Task AClear_LeavesTheEntriesOfAnEarlierRowUnderTheSameKey(string table, object key)
+    {
+        Assert.SkipUnless(Available, "test database environment variable not set");
+        _model = await LoadAsync(Cleared);
+        await InsertAsync(table, "zenith", key, "bob", Later);
+        await WriteAsync(MutationIntentAction.Delete, table, "zenith", new(), key);
+        await InsertAsync(table, "acme", key, "ann", LongAgo);
+        await RenameAsync(table, "acme", key, "annie");
+
+        await ClearAsync(1);
+
+        (await CountAsync("trail", Holds("ann"))).Should().Be(0);
+        (await CountAsync("trail", "op = 'clear' AND tenant_id = 'acme'")).Should().Be(1);
+        (await CountAsync("trail", $"({Holds("bob")}) AND tenant_id = 'zenith'")).Should().Be(2);
+        await ClearAsync(0);
+    }
+
+    [Fact]
+    public async Task AClear_LeavesAnEntryWithoutAScopeValue_UntilItIsFilledIn()
+    {
+        Assert.SkipUnless(Available, "test database environment variable not set");
+        _model = await LoadAsync(Cleared);
+        await InsertAsync("items", "acme", 7, "old", LongAgo);
+        await ExecAsync("UPDATE trail SET tenant_id = NULL");
+        await RenameAsync("items", "acme", 7, "ann");
+
+        await ClearAsync(1);
+
+        (await CountAsync("trail", Holds("ann"))).Should().Be(0);
+        (await CountAsync("trail", $"({Holds("old")}) AND tenant_id IS NULL")).Should().Be(1);
+        await ClearAsync(0);
+
+        await ExecAsync("UPDATE trail SET tenant_id = 'acme' WHERE tenant_id IS NULL");
+        await ClearAsync(1);
+        (await CountAsync("trail", Holds("old"))).Should().Be(0);
+        await ClearAsync(0);
+    }
+
     private string Holds(string name) => $"{Quoted("before")} LIKE '%{name}%' OR {Quoted("after")} LIKE '%{name}%'";
 
     private Task InsertAsync(string table, string? tenant, object key, string name, DateTime expires)
@@ -281,16 +415,22 @@ public abstract class HistoryTrailKeyDialectTestBase : IAsyncLifetime
             UserContext = new Dictionary<string, object?> { ["tenant_id"] = tenant },
         })).AffectedRows.Should().Be(1);
 
-    private async Task PurgeAsync(int rows)
+    private async Task PurgeAsync(int rows) => (await PassAsync()).RowsPurged.Should().Be(rows);
+
+    private async Task ClearAsync(int rows) => (await PassAsync()).RowsCleared.Should().Be(rows);
+
+    private async Task<RetentionPurgeOutcome> PassAsync()
     {
+        var log = new FakeLogger();
         var reader = new QueryIntentExecutor(_endpoints, new QueryTransformerService(new FilterTransformersWrap
         {
             Transformers = [new TenantFilterTransformer()],
         }));
-        var engine = new RetentionPurgeEngine(reader, _mutations, _endpoints, clock: () => Now);
+        var engine = new RetentionPurgeEngine(reader, _mutations, _endpoints, clock: () => Now, logger: log);
         var outcome = await engine.PurgeOnceAsync(_model, _connections, EndpointPath, CancellationToken.None);
-        outcome.RowsFailed.Should().Be(0);
-        outcome.RowsPurged.Should().Be(rows);
+        outcome.Should().BeEquivalentTo(new { RowsFailed = 0, SweepsFailed = 0 },
+            string.Join("; ", log.Collector.GetSnapshot().Select(entry => entry.Exception?.ToString().Replace('{', '(').Replace('}', ')'))));
+        return outcome;
     }
 
     private async Task<long> CountAsync(string table, string where)

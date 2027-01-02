@@ -1,6 +1,6 @@
 name: Publish edit-db to npm
 
-# Publishes @standardbeagle/edit-db. The NuGet side stamps 0.4.<run_number> from
+# Publishes @standardbeagle/edit-db. The NuGet side stamps 0.5.<run_number> from
 # dotnet.yml's pack-publish; this workflow takes that number as input so the npm
 # package version always matches the NuGet set it shipped with.
 #

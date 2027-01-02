@@ -1,0 +1,15 @@
+<Project>
+
+  <!-- MSBuild imports only the nearest Directory.Build.targets, so this one imports the repo's. -->
+  <Import Project="$(MSBuildThisFileDirectory)../../Directory.Build.targets" />
+
+  <!--
+    Every web host under this folder, a scratch one in lab/hosts included, gets the
+    start guard from the build: a host that refuses to start exits 1 with its reason
+    instead of aborting. The films' desktop sample app is no web project and stays as it is.
+  -->
+  <ItemGroup Condition="'$(UsingMicrosoftNETSdkWeb)' == 'true'">
+    <Compile Include="$(MSBuildThisFileDirectory)hosts/StartupRefusal.cs" Link="StartupRefusal.cs" />
+  </ItemGroup>
+
+</Project>

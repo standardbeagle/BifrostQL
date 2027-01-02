@@ -15,6 +15,7 @@ by that tag.
 
 | Tag | Date | NuGet build |
 |-----|------|-------------|
+| v0.5.1 | 2027-01-02 | 0.5.x |
 | v0.5.0 | 2027-01-02 | 0.5.1815 |
 | v0.4.63 | 2026-12-31 | 0.4.1326 |
 | v0.4.62 | 2026-12-29 | 0.4.1293 |
@@ -74,9 +75,13 @@ apply each breaking or behaviour-change step on the way.
 
 ## Unreleased
 
-- **`BifrostQL.Mcp` is a NuGet package.** `dotnet add package BifrostQL.Mcp` adds the MCP server to an ASP.NET Core
-  host; until now it had to be referenced from a clone of the repository. Sign-in is required by default: without
-  a valid identity every tool call is refused. Keep it on the same version as `BifrostQL.Server`.
+## 0.5.1 — 2027-01-02 (the MCP server is a NuGet package)
+
+Tag `v0.5.1` · NuGet `0.5.x`.
+
+- **`BifrostQL.Mcp` is now on NuGet.** `dotnet add package BifrostQL.Mcp` lets AI assistants such as Claude Code query
+  your database through your own ASP.NET Core host. Sign-in is required by default, and every call follows the same
+  tenant filters and access policies as the GraphQL API. Keep it on the same version as `BifrostQL.Server`.
 
 ## 0.5.0 — 2027-01-02 (table titles, image previews, purges that clear history and undo, internal tables closed by default)
 

@@ -258,7 +258,7 @@ public static class DeferredErasedRows
     /// letter case, accents or spaces share <see cref="Folded"/>: a column's collation may take the two for one
     /// key, so a delta that matches only there is judged by the key its image stored.
     /// </summary>
-    private readonly record struct RowKey(string Exact, string Folded)
+    internal readonly record struct RowKey(string Exact, string Folded)
     {
         // Letters as they are, so that folding reaches them.
         private static readonly JsonSerializerOptions Readable = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
@@ -281,7 +281,7 @@ public static class DeferredErasedRows
         }
 
         /// <summary>The key's values by column, each in its column's canonical form; null for a key the model does not read.</summary>
-        private static Dictionary<string, object?>? ValuesOf(IDbModel model, IDbTable table, string json)
+        internal static Dictionary<string, object?>? ValuesOf(IDbModel model, IDbTable table, string json)
             => Read(table, json, (column, value) => KeyValueCanonicalizer.Canonicalize(model.TypeMapper, column, ValueOf(value)));
 
         /// <summary>The key's values as the database stores them, to find the row by; null for a key the model does not read.</summary>

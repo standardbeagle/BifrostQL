@@ -602,7 +602,7 @@ namespace BifrostQL.Core.Modules.Retention
                 new ExpiredRowRead(config.ClearAnchorColumn!, sweep.Now - config.ClearWindow!.Value, readContext)
                 {
                     Due = Due(),
-                    AlsoRead = token,
+                    AlsoRead = new[] { token, HistoryConfig.ResolveTenantScopeColumn(table) }.OfType<string>().ToList(),
                     CallerRuleExemption = CallerRuleExemption.Granted,
                 },
                 row =>
@@ -614,7 +614,7 @@ namespace BifrostQL.Core.Modules.Retention
                             TableFilterFactory.Equals(table, config.ClearAnchorColumn!, row.StillExpired[config.ClearAnchorColumn!]), Due()));
                     var data = new Dictionary<string, object?>(clear.Values, StringComparer.OrdinalIgnoreCase);
                     if (token is not null)
-                        data[token] = row.AlsoRead;
+                        data[token] = row.AlsoRead[token];
 
                     return new MutationIntent
                     {
@@ -635,11 +635,13 @@ namespace BifrostQL.Core.Modules.Retention
         // the row is due only when its history or undo records still hold another.
         private static ModeSweep ClearEmptiedMode(TableSweep sweep, KeptValues kept)
         {
+            var tenantColumn = HistoryConfig.ResolveTenantScopeColumn(sweep.Table);
             return ClearMode(sweep, kept, emptied: true) with
             {
                 Pick = async (rows, cancellationToken) =>
                 {
-                    var held = await kept.HeldForAsync(rows.Select(row => row.PrimaryKey).ToList(), cancellationToken);
+                    var held = await kept.HeldForAsync(
+                        rows.Select(row => (row.PrimaryKey, tenantColumn is null ? null : row.AlsoRead[tenantColumn])).ToList(), cancellationToken);
                     return rows.Where((_, i) => held[i]).ToList();
                 },
             };
@@ -832,7 +834,7 @@ namespace BifrostQL.Core.Modules.Retention
                 query.ScalarColumns.Add(new GqlObjectColumn(keyColumn.ColumnName));
                 query.Sort.Add($"{keyColumn.ColumnName}_asc");
             }
-            foreach (var column in new[] { anchorColumn, read.AlsoRead }.OfType<string>())
+            foreach (var column in read.AlsoRead.Prepend(anchorColumn))
                 if (!query.ScalarColumns.Any(c => string.Equals(c.DbDbName, column, StringComparison.OrdinalIgnoreCase)))
                     query.ScalarColumns.Add(new GqlObjectColumn(column));
 
@@ -860,10 +862,12 @@ namespace BifrostQL.Core.Modules.Retention
                 if (!lookup.TryGetValue(anchorColumn, out var anchor))
                     throw new BifrostExecutionError(
                         $"Retention read for '{table.TableSchema}.{table.DbName}' did not return anchor column '{anchorColumn}'.");
-                object? also = null;
-                if (read.AlsoRead is { } alsoRead && !lookup.TryGetValue(alsoRead, out also))
-                    throw new BifrostExecutionError(
-                        $"Retention read for '{table.TableSchema}.{table.DbName}' did not return column '{alsoRead}'.");
+                var also = read.AlsoRead.ToDictionary(
+                    column => column,
+                    column => lookup.TryGetValue(column, out var value)
+                        ? value
+                        : throw new BifrostExecutionError($"Retention read for '{table.TableSchema}.{table.DbName}' did not return column '{column}'."),
+                    StringComparer.OrdinalIgnoreCase);
                 keys.Add(new ExpiredRow(pk, new Dictionary<string, object?> { [anchorColumn] = anchor }, also));
             }
             return keys;
@@ -954,7 +958,8 @@ namespace BifrostQL.Core.Modules.Retention
         // no longer matches and is left alone; the next pass re-reads it. A clear sets the same
         // condition as its FieldClear.StillDue.
         private sealed record ExpiredRow(
-            IReadOnlyList<object?> PrimaryKey, IReadOnlyDictionary<string, object?> StillExpired, object? AlsoRead);
+            IReadOnlyList<object?> PrimaryKey, IReadOnlyDictionary<string, object?> StillExpired,
+            IReadOnlyDictionary<string, object?> AlsoRead);
 
         // One (table, tenant) of one pass: what every mode's sweep of it shares.
         private sealed record TableSweep(
@@ -965,11 +970,11 @@ namespace BifrostQL.Core.Modules.Retention
         }
 
         // Which rows one mode finds expired, and the system context it reads them under.
-        // Due narrows them further; AlsoRead is a column each row brings along for its write.
+        // Due narrows them further; AlsoRead are columns each row brings along for its write.
         private sealed record ExpiredRowRead(string AnchorColumn, DateTime Cutoff, IDictionary<string, object?> Context)
         {
             public TableFilter? Due { get; init; }
-            public string? AlsoRead { get; init; }
+            public IReadOnlyList<string> AlsoRead { get; init; } = Array.Empty<string>();
             public CallerRuleExemption? CallerRuleExemption { get; init; }
         }
 

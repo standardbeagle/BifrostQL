@@ -1,7 +1,10 @@
 using System.Data.Common;
+using System.Globalization;
 using BifrostQL.Core.Model;
 using BifrostQL.Core.QueryModel;
 using BifrostQL.Core.Resolvers;
+using BifrostQL.Core.Utils;
+using Microsoft.Extensions.Logging;
 using Col = BifrostQL.Core.Model.MetadataKeys.OperationId.Column;
 
 namespace BifrostQL.Core.Modules.OperationId
@@ -15,7 +18,8 @@ namespace BifrostQL.Core.Modules.OperationId
     {
         /// <summary>
         /// The committed record under <paramref name="key"/>, read on the write's transaction;
-        /// null when there is none.
+        /// null when there is none. The store's collation compares the key;
+        /// <see cref="OperationRecord.IsForKey"/> says whether it is the same character for character.
         /// </summary>
         public static async Task<OperationRecord?> FindAsync(
             IDbTable store, ISqlDialect dialect, DbConnection connection, DbTransaction transaction,
@@ -25,12 +29,40 @@ namespace BifrostQL.Core.Modules.OperationId
                 connection, transaction, dialect, store, RecordColumns, key.Columns(), cancellationToken: cancellationToken);
             if (row is null)
                 return null;
+            var isForKey = key.Columns().All(part => IsSameKeyValue(store, part.Key, row[part.Key], (string)part.Value!));
+            if (!isForKey)
+                BifrostErrorSink.Logger?.LogWarning(
+                    "A write was refused: its key differs from a record in the operation-id store {Store} only in a way the " +
+                    "store's collation ignores. Give the store's key columns a binary collation.", $"{store.TableSchema}.{store.DbName}");
             return new OperationRecord(
                 new OperationFingerprint(Text(row, Col.Table), Text(row, Col.Action), Text(row, Col.TargetKey), Text(row, Col.InputHash)),
-                Text(row, Col.Result));
+                Text(row, Col.Result), isForKey);
         }
 
-        private static readonly string[] RecordColumns = { Col.Table, Col.Action, Col.TargetKey, Col.InputHash, Col.Result };
+        private static readonly string[] RecordColumns =
+        {
+            Col.Tenant, Col.Caller, Col.OperationId, Col.Field,
+            Col.Table, Col.Action, Col.TargetKey, Col.InputHash, Col.Result,
+        };
+
+        /// <summary>
+        /// Whether a key column holds <paramref name="expected"/> character for character. Only what
+        /// the column's type itself changes is allowed for: a fixed-length column pads with spaces, and
+        /// a driver reads a GUID column (MySQL's <c>CHAR(36)</c> too) as a <see cref="Guid"/>.
+        /// </summary>
+        internal static bool IsSameKeyValue(IDbTable store, string column, object? stored, string expected) => stored switch
+        {
+            null => false,
+            string text => string.Equals(text, expected, StringComparison.Ordinal)
+                || (IsFixedLength(store, column) && string.Equals(text.TrimEnd(' '), expected, StringComparison.Ordinal)),
+            Guid guid => Guid.TryParse(expected, out var parsed) && parsed == guid,
+            _ => string.Equals(Convert.ToString(stored, CultureInfo.InvariantCulture), expected, StringComparison.Ordinal),
+        };
+
+        private static bool IsFixedLength(IDbTable store, string column)
+            => StringNormalizer.NormalizeType(store.Columns.FirstOrDefault(
+                    c => string.Equals(c.DbName, column, StringComparison.OrdinalIgnoreCase))?.DataType)
+                is "char" or "nchar" or "character" or "bpchar";
 
         private static string Text(IReadOnlyDictionary<string, object?> row, string column)
             => row[column] as string
@@ -95,6 +127,9 @@ namespace BifrostQL.Core.Modules.OperationId
         };
     }
 
-    /// <summary>A committed operation record: the request it was recorded for and the field's result as JSON.</summary>
-    internal sealed record OperationRecord(OperationFingerprint Fingerprint, string ResultJson);
+    /// <summary>
+    /// A committed operation record: the request it was recorded for, the field's result as JSON, and
+    /// whether its key is the one asked for character for character. Only such a record is an answer.
+    /// </summary>
+    internal sealed record OperationRecord(OperationFingerprint Fingerprint, string ResultJson, bool IsForKey);
 }

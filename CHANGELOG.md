@@ -72,6 +72,11 @@ apply each breaking or behaviour-change step on the way.
 
 ## Unreleased
 
+- **An operation id record answers only the exact key it was written under:** tenant, caller, operation id and field
+  name, character for character. A write whose key differs from a recorded one only in a way the store's collation
+  ignores is refused with `OPERATION_ID_REUSED` and writes nothing. The server logs a warning then, and at startup
+  when the collation's name shows that it ignores case or accents. Hosts need no change. The operation id guide
+  now creates the SQL Server and MySQL tables with binary collations, and has the statements for an existing table.
 - **The editor and the desktop app can save a row on a table with a `concurrency-token`.** Every update of such a row was
   refused with `INVALID_VALUE`, because the editor left the token out. It now sends the token each row was read with,
   from the record dialog, cell edits, the content panel, forms and bulk edit, and the token is no longer a field the

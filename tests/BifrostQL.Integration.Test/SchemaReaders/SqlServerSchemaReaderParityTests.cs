@@ -216,7 +216,8 @@ SELECT
     CASE WHEN i.type = 1 THEN 1 ELSE 0 END AS is_clustered,
     i.is_primary_key         AS is_primary_key,
     c.name                   AS column_name,
-    ic.key_ordinal           AS key_ordinal
+    ic.key_ordinal           AS key_ordinal,
+    0                        AS null_collides -- newer than this text, and not compared
 FROM sys.indexes i
 INNER JOIN sys.tables t ON i.object_id = t.object_id
 INNER JOIN sys.index_columns ic ON i.object_id = ic.object_id AND i.index_id = ic.index_id

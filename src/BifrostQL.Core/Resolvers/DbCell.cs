@@ -39,9 +39,26 @@ namespace BifrostQL.Core.Resolvers
             ExactNumberReaders[readerType] = read;
         }
 
+        private static readonly ConcurrentDictionary<Type, Func<DbDataReader, int, Exception, bool>> NoDateTests = new();
+
+        /// <summary>
+        /// Registers how to tell that a provider's <c>GetValue</c> threw because the cell holds a
+        /// date that is none, such as MySQL's <c>0000-00-00</c>. Such a cell reads as NULL. The test
+        /// gets the reader, the ordinal and the exception. Registered once per provider package, as
+        /// <see cref="RegisterExactNumberReader"/> is.
+        /// </summary>
+        public static void RegisterNoDateTest(Type readerType, Func<DbDataReader, int, Exception, bool> isNoDate)
+        {
+            ArgumentNullException.ThrowIfNull(readerType);
+            ArgumentNullException.ThrowIfNull(isNoDate);
+            NoDateTests[readerType] = isNoDate;
+        }
+
         /// <summary>
         /// The cell at <paramref name="ordinal"/>: <see cref="DbDataReader.GetValue"/>'s value
-        /// (<see cref="DBNull.Value"/> for NULL), or the exact text of a number no decimal holds.
+        /// (<see cref="DBNull.Value"/> for NULL and for a stored date that is none), or the exact
+        /// text of a number no decimal holds. <c>IsDBNull</c> is false for such a date, so a caller
+        /// that wants null calls <see cref="ReadOrNull"/> rather than asking it first.
         /// </summary>
         public static object Read(DbDataReader reader, int ordinal)
         {
@@ -56,6 +73,11 @@ namespace BifrostQL.Core.Resolvers
                                        && ReadExactText(reader, ordinal) is { } text)
             {
                 return text;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException
+                                       && Registered(NoDateTests, reader) is { } isNoDate && isNoDate(reader, ordinal, ex))
+            {
+                return DBNull.Value;
             }
         }
 
@@ -80,12 +102,18 @@ namespace BifrostQL.Core.Resolvers
             catch (Exception) { return false; }
         }
 
-        private static string? ReadExactText(DbDataReader reader, int ordinal)
+        private static T? Registered<T>(ConcurrentDictionary<Type, T> byReaderType, DbDataReader reader) where T : class
         {
             for (var type = reader.GetType(); type is not null && type != typeof(DbDataReader); type = type.BaseType)
+                if (byReaderType.TryGetValue(type, out var registered))
+                    return registered;
+            return null;
+        }
+
+        private static string? ReadExactText(DbDataReader reader, int ordinal)
+        {
+            if (Registered(ExactNumberReaders, reader) is { } read)
             {
-                if (!ExactNumberReaders.TryGetValue(type, out var read))
-                    continue;
                 try
                 {
                     if (read(reader, ordinal) is { } registered)

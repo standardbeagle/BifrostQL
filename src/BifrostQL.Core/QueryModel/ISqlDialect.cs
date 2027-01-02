@@ -490,6 +490,17 @@ public interface ISqlDialect
     bool IsRowVersion(string dataType) => false;
 
     /// <summary>
+    /// A predicate true of a stored date that stands for "no date" and reads as null
+    /// (<see cref="Resolvers.DbCell"/>), or null (the default) where a column of
+    /// <paramref name="dataType"/> holds none. MySQL answers it for its zero date. Filters,
+    /// aggregates and pivots ask only for a column whose
+    /// <see cref="Model.ColumnDto.MayHoldZeroDate"/> is set.
+    /// </summary>
+    /// <param name="columnReference">The escaped (possibly alias-qualified) column reference.</param>
+    /// <param name="dataType">The column's database data type.</param>
+    string? ZeroDatePredicate(string columnReference, string dataType) => null;
+
+    /// <summary>
     /// Whether an UPDATE that matches a row but changes no value in it can report zero rows. False
     /// (the default) where every matched row counts. MySQL's count depends on the connection:
     /// <c>UseAffectedRows=true</c> leaves unchanged rows out.

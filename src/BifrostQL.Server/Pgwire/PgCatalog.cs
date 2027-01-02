@@ -249,7 +249,7 @@ namespace BifrostQL.Server.Pgwire
                         ["attname"] = c.DbName,
                         ["atttypid"] = type.Oid,
                         ["attnum"] = (short)c.OrdinalPosition,
-                        ["attnotnull"] = !c.IsNullable,
+                        ["attnotnull"] = !c.ReadsNull,
                         ["atttypmod"] = -1,
                         ["attlen"] = type.TypLen,
                         ["atthasdef"] = false,
@@ -337,7 +337,7 @@ namespace BifrostQL.Server.Pgwire
                         ["table_name"] = t.Table.DbName,
                         ["column_name"] = c.DbName,
                         ["ordinal_position"] = c.OrdinalPosition,
-                        ["is_nullable"] = c.IsNullable ? "YES" : "NO",
+                        ["is_nullable"] = c.ReadsNull ? "YES" : "NO",
                         ["data_type"] = type.SqlName,
                         ["udt_name"] = type.TypName,
                     });

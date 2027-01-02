@@ -122,7 +122,7 @@ namespace BifrostQL.Server.Grpc
                         Number: number,
                         Scalar: kind,
                         MessageName: null,
-                        Optional: column.IsNullable,   // proto3 explicit presence for nullable columns
+                        Optional: column.ReadsNull,   // proto3 explicit presence for columns that can read as null
                         Repeated: false));
                 }
                 messages.Add(new GrpcMessage(rowName, rowFields.OrderBy(f => f.Number).ToList()));

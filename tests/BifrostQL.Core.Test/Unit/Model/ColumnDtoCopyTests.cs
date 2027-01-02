@@ -38,6 +38,7 @@ public sealed class ColumnDtoCopyTests
         NumericPrecision = 11,
         NumericScale = 3,
         IsNullable = true,
+        MayHoldZeroDate = true,
         OrdinalPosition = 4,
         IsIdentity = true,
         IsComputed = true,

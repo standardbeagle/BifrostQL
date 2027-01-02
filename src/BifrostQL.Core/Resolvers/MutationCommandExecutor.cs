@@ -791,7 +791,7 @@ namespace BifrostQL.Core.Resolvers
             var row = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
             for (var i = 0; i < reader.FieldCount; i++)
             {
-                var value = await reader.IsDBNullAsync(i, cancellationToken) ? null : DbCell.Read(reader, i);
+                var value = DbCell.ReadOrNull(reader, i);
                 row[reader.GetName(i)] = value;
             }
             return row;

@@ -93,10 +93,10 @@ public static class EnumValueLoader
         // membership: soft-deleted lookup rows must not become enum members.
         var softDeleteColumn = table.GetMetadataValue(MetadataKeys.SoftDelete.Column);
         if (!string.IsNullOrWhiteSpace(softDeleteColumn)
-            && table.ColumnLookup.ContainsKey(softDeleteColumn))
+            && table.ColumnLookup.TryGetValue(softDeleteColumn, out var deletedAt))
         {
             var escapedSoftDelete = dialect.EscapeIdentifier(softDeleteColumn);
-            sql += $" WHERE {escapedSoftDelete} IS NULL";
+            sql += $" WHERE {QueryModel.NoDate.IsNull(dialect, deletedAt, escapedSoftDelete)}";
         }
 
         await using var cmd = conn.CreateCommand();

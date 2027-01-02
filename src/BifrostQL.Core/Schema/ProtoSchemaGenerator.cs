@@ -32,7 +32,7 @@ namespace BifrostQL.Core.Schema
             foreach (var column in table.Columns)
             {
                 var protoType = GetProtoType(column.EffectiveDataType);
-                var optional = column.IsNullable ? "optional " : "";
+                var optional = column.ReadsNull ? "optional " : "";
                 sb.AppendLine($"  {optional}{protoType} {column.GraphQlName} = {fieldNumber};");
                 fieldNumber++;
             }

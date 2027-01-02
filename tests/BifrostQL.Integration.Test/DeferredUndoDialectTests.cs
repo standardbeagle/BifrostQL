@@ -938,7 +938,109 @@ public sealed class MySqlDeferredUndoDialectTests : DeferredUndoDialectTestBase
     protected override async Task<IDbConnFactory> CreateDatabaseAsync()
     {
         _db = await TestDatabases.CreateAsync(TestEngine.MySql, "undo");
+        await _db.ExecuteAsync("SET SESSION sql_mode=''; " +
+            "CREATE TABLE posts (id INT PRIMARY KEY, title VARCHAR(200) NOT NULL, posted DATETIME NOT NULL DEFAULT '0000-00-00 00:00:00', " +
+            "trashed DATETIME NULL, version INT NOT NULL DEFAULT 1); " +
+            "INSERT INTO posts (id, title, trashed) VALUES (1, 'draft', '0000-00-00 00:00:00'); SET SESSION sql_mode=DEFAULT;");
         return new BifrostQL.MySql.MySqlDbConnFactory(_db.ConnectionString);
+    }
+
+    protected override string[] FilledTableRules => [Deferrable("posts")];
+
+    // ---- A zero date reads as null, which its NOT NULL column does not take back ----
+
+    private const string Draft = "id = 1 AND title = 'draft' AND CAST(posted AS CHAR) = '0000-00-00 00:00:00'";
+
+    [Fact]
+    public async Task UndoUpdate_OfARowWithAZeroDate_LeavesTheDateAsItIs()
+    {
+        Assert.SkipUnless(Available, "test database environment variable not set");
+        var changeSet = await WriteAsync(Update("posts", new() { ["id"] = 1, ["title"] = "edited", ["version"] = 1 }));
+
+        (await UndoAsync(changeSet)).Should().Be(new DeferredUndoResult(changeSet, 1, 0, false));
+
+        (await CountAsync("posts", Draft + " AND CAST(trashed AS CHAR) = '0000-00-00 00:00:00'")).Should().Be(1);
+    }
+
+    [Fact]
+    public async Task ResumedUndo_OfARowWithAZeroDate_SeesItsInverseApplied()
+    {
+        Assert.SkipUnless(Available, "test database environment variable not set");
+        var changeSet = await WriteAsync(Update("posts", new() { ["id"] = 1, ["title"] = "edited", ["version"] = 1 }));
+
+        await CrashAfterTheInverseThenResumeAsync(changeSet);
+
+        (await CountAsync("posts", Draft)).Should().Be(1);
+    }
+
+    [Fact]
+    public async Task UndoDelete_OfARowWithAZeroDate_StoresTheDeclaredDefaultWhereTheServerTakesIt()
+    {
+        Assert.SkipUnless(Available, "test database environment variable not set");
+        var changeSet = await WriteAsync(DeleteOf("posts", 1));
+
+        (await UndoAsync(changeSet, MutationsOver(new PermissiveSessions(ConnFactory))))
+            .Should().Be(new DeferredUndoResult(changeSet, 1, 0, false));
+
+        (await CountAsync("posts", Draft)).Should().Be(1);
+    }
+
+    /// <summary>
+    /// In strict mode MySQL stores the column's zero default only while its binary log is on (its own
+    /// default, and CI's server); with the log off (docker-compose.test.yml) the row can't come back.
+    /// </summary>
+    [Fact]
+    public async Task UndoDelete_OfARowWithAZeroDate_InStrictModeRestoresItOrReportsAConflict()
+    {
+        Assert.SkipUnless(Available, "test database environment variable not set");
+        var changeSet = await WriteAsync(DeleteOf("posts", 1));
+
+        var result = await UndoAsync(changeSet);
+
+        if (Convert.ToInt64(await ScalarAsync("SELECT @@log_bin")) == 1)
+        {
+            result.Should().Be(new DeferredUndoResult(changeSet, 1, 0, false));
+            (await CountAsync("posts", Draft)).Should().Be(1);
+            return;
+        }
+        ShouldBe(result, changeSet, 0, Conflict("posts", 1, BifrostExecutionError.InvalidValueCode));
+        (await CountAsync("posts", "1 = 1")).Should().Be(0);
+    }
+
+    /// <summary>Sessions as on a server whose own sql_mode permits the zero date.</summary>
+    private sealed class PermissiveSessions(IDbConnFactory inner) : IDbConnFactory
+    {
+        public BifrostQL.Core.QueryModel.ISqlDialect Dialect => inner.Dialect;
+        public ISchemaReader SchemaReader => inner.SchemaReader;
+        public ITypeMapper TypeMapper => inner.TypeMapper;
+
+        public System.Data.Common.DbConnection GetConnection()
+        {
+            var connection = inner.GetConnection();
+            connection.StateChange += (_, change) =>
+            {
+                if (change.CurrentState != System.Data.ConnectionState.Open) return;
+                using var command = connection.CreateCommand();
+                command.CommandText = "SET SESSION sql_mode=''";
+                command.ExecuteNonQuery();
+            };
+            return connection;
+        }
+    }
+
+    /// <summary>MySQL takes no zero date in strict mode, so the row keeps its date and the undo says so.</summary>
+    [Fact]
+    public async Task UndoUpdate_ThatGaveAZeroDateAValue_IsAConflict()
+    {
+        Assert.SkipUnless(Available, "test database environment variable not set");
+        var changeSet = await WriteAsync(Update("posts", new()
+        {
+            ["id"] = 1, ["title"] = "published", ["posted"] = new DateTime(2026, 1, 2, 3, 4, 5), ["version"] = 1,
+        }));
+
+        ShouldBe(await UndoAsync(changeSet), changeSet, 0, Conflict("posts", 1, BifrostExecutionError.InvalidValueCode));
+
+        (await CountAsync("posts", "title = 'published' AND posted = '2026-01-02 03:04:05'")).Should().Be(1);
     }
 
     protected override async Task DropDatabaseAsync()

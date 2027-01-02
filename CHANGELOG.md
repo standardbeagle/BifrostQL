@@ -479,9 +479,9 @@ apply each breaking or behaviour-change step on the way.
 - **A purge finds the history entries in a MySQL history table whose `entity_id` is a `JSON` column.** It compared the
   key as text, which MySQL never takes for a JSON object, so the entries of a purged row stayed beside its erase marker.
 - **A purge finds the history entries of a fixed-length key.** With a primary key of type `CHAR(10)`, SQL Server and
-  PostgreSQL give a shorter key back padded with spaces, while an insert or update records it as the caller wrote it, so
-  those entries stayed beside the erase marker. The purge now finds them under the padded and the unpadded key, also
-  where such a column is one part of a composite key.
+  PostgreSQL give a shorter key back padded with spaces, while an insert or update records it as the caller wrote it.
+  The purge deletes the entries under the padded and the unpadded key, also where such a column is one part of a
+  composite key.
 - **WordPress and Drupal tables have their names.** Detection gives `wp_posts` the title "Posts"; it set the name
   under `label`, which names a column on a table, so in versions up to NuGet `0.4.1326` it had no effect. The address
   of an uploaded WordPress picture opens the picture. A client that read the table's `label` pair from `_dbSchema`

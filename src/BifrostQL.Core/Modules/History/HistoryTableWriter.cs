@@ -8,6 +8,7 @@ using System.Threading.Tasks;
 using BifrostQL.Core.Model;
 using BifrostQL.Core.QueryModel;
 using BifrostQL.Core.Resolvers;
+using static BifrostQL.Core.Modules.Deferred.DeferredErasedRows;
 
 namespace BifrostQL.Core.Modules.History
 {
@@ -132,19 +133,18 @@ namespace BifrostQL.Core.Modules.History
             var entry = RowOf(record);
             entry[MetadataKeys.History.Column.Op] = HistoryErasure.ClearOp;
 
-            // entity_id is the row's serialized primary key, so this reaches one row's trail only,
-            // as an erasure does.
             string[] images = { MetadataKeys.History.Column.Before, MetadataKeys.History.Column.After };
             var tableRef = dialect.TableReference(historyTable.TableSchema, historyTable.DbName);
             var id = dialect.EscapeIdentifier(MetadataKeys.History.Column.Id);
-            var trail = new List<(object Id, string?[] Images)>();
+            var entityId = dialect.EscapeIdentifier(MetadataKeys.History.Column.EntityId);
+            var found = new List<(object Id, string EntityId, string?[] Images)>();
             await using (var select = connection.CreateCommand())
             {
                 select.Transaction = transaction;
                 // Locking, so that it reads what is committed now and not the transaction's snapshot:
                 // whoever wrote an entry of this row held the row until its own commit.
                 select.CommandText =
-                    $"SELECT {id}, {string.Join(", ", images.Select(dialect.EscapeIdentifier))} FROM {tableRef}{dialect.UpdateLockTableHint} " +
+                    $"SELECT {id}, {entityId}, {string.Join(", ", images.Select(dialect.EscapeIdentifier))} FROM {tableRef}{dialect.UpdateLockTableHint} " +
                     $"WHERE {HistoryErasure.TrailTest(dialect, historyTable, record.Entity, new[] { (string)entry[MetadataKeys.History.Column.EntityId]! })}" +
                     $"{dialect.UpdateLockClause};";
                 DbParameterBinder.AddParameters(select, new Dictionary<string, object?>
@@ -154,12 +154,21 @@ namespace BifrostQL.Core.Modules.History
                 });
                 await using var reader = await select.ExecuteReaderAsync(context.CancellationToken);
                 while (await reader.ReadAsync(context.CancellationToken))
-                    trail.Add((reader.GetValue(0), new[] { 1, 2 }.Select(i => reader.IsDBNull(i) ? null : Convert.ToString(reader.GetValue(i))).ToArray()));
+                    found.Add((reader.GetValue(0), Convert.ToString(reader.GetValue(1))!, new[] { 2, 3 }.Select(i => reader.IsDBNull(i) ? null : Convert.ToString(reader.GetValue(i))).ToArray()));
             }
 
             var cleared = Retention.FieldClear.ValuesOf(record.Table, record.ChangedColumns).Keys.ToHashSet(StringComparer.OrdinalIgnoreCase);
-            foreach (var (entryId, stored) in trail)
+            var own = new HashSet<string>(StringComparer.Ordinal)
             {
+                RowKey.Of(context.Model!, record.Table, record.Entity, (string)entry[MetadataKeys.History.Column.EntityId]!).Exact,
+            };
+            var ofRow = await EntriesOfAsync(
+                connection, transaction, dialect, context.Model!, record.Table, record.Entity,
+                found.Select(f => f.EntityId), own, tableHint: "", context.CancellationToken);
+            foreach (var (entryId, name, stored) in found)
+            {
+                if (!ofRow.ContainsKey(name))
+                    continue;
                 var rewritten = new Dictionary<string, object?>();
                 for (var i = 0; i < images.Length; i++)
                     if (stored[i] is { } image && WithoutColumns(image, cleared, record.Entity) is { } rest)
@@ -215,20 +224,43 @@ namespace BifrostQL.Core.Modules.History
                 if (holding.Count == 0)
                     continue;
 
-                // The database picked these entries for one of the ids, maybe under another spelling: a JSON
-                // column writes the text its own way, and a collation may ignore case.
-                var names = chunk.Select((row, i) => (Row: row, Name: Deferred.DeferredErasedRows.RowKey.Of(model, table, entity, entityIds[i]))).ToList();
-                foreach (var name in holding.Select(id => Deferred.DeferredErasedRows.RowKey.Of(model, table, entity, id)))
-                {
-                    var exact = names.Where(n => n.Name.Exact == name.Exact).ToList();
-                    foreach (var (row, _) in exact.Count > 0 ? exact : names.Where(n => n.Name.Folded == name.Folded))
-                        held[row] = true;
-                }
+                var rows = chunk.Select((row, i) => (Row: row, Name: RowKey.Of(model, table, entity, entityIds[i]).Exact))
+                    .ToDictionary(row => row.Name, row => row.Row, StringComparer.Ordinal);
+                var named = await EntriesOfAsync(
+                    connection, null, dialect, model, table, entity, holding, rows.Keys.ToHashSet(StringComparer.Ordinal),
+                    dialect.CommittedRowsTableHint, cancellationToken);
+                foreach (var name in named.Values)
+                    held[rows[name]] = true;
             }
             return held;
 
             bool Holds(DbDataReader reader, int image)
                 => !reader.IsDBNull(image) && RowImage.HoldsAny(Convert.ToString(reader.GetValue(image))!, columns);
+        }
+
+        /// <summary>
+        /// Those of <paramref name="entityIds"/> that name one of <paramref name="rows"/> (<see cref="RowKey.Exact"/>),
+        /// each with the row it names. The database found the entries under the collation of <c>entity_id</c>,
+        /// which may take the keys of two rows for one: <c>M1</c> and <c>m1</c>. A key spelled otherwise than the
+        /// row's own belongs to the row that the table itself finds by it, so the key column's collation decides.
+        /// </summary>
+        private static async Task<Dictionary<string, string>> EntriesOfAsync(
+            DbConnection connection, DbTransaction? transaction, ISqlDialect dialect, IDbModel model, IDbTable table, string entity,
+            IEnumerable<string> entityIds, IReadOnlySet<string> rows, string tableHint, CancellationToken cancellationToken)
+        {
+            var named = new Dictionary<string, string>(StringComparer.Ordinal);
+            var keyColumns = table.KeyColumns.Select(column => column.ColumnName).ToList();
+            foreach (var entityId in entityIds.Distinct(StringComparer.Ordinal))
+            {
+                var name = RowKey.Of(model, table, entity, entityId).Exact;
+                if (!rows.Contains(name) && RowKey.StoredValuesOf(model, table, entityId) is { } key
+                    && await MutationCommandExecutor.LoadRowByKeyLocked(
+                        connection, transaction, dialect, table, keyColumns, key, (tableHint, ""), cancellationToken) is { } row)
+                    name = RowKey.Of(model, table, row).Exact;
+                if (rows.Contains(name))
+                    named[entityId] = name;
+            }
+            return named;
         }
 
         /// <summary>An entry that is no JSON object could hold a value unseen, so it refuses the clear.</summary>

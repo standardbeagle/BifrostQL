@@ -94,8 +94,8 @@ sealed class UndoRepeatedRowDriver(bool postgres) : IDriverHandler
                 }
                 catch (BifrostExecutionError error) when (error.ErrorCode == BifrostExecutionError.ConnectionFailedCode)
                 {
+                    break;
                 }
-                break;
             case "undo":
                 await UndoAsync(_writes, ct);
                 break;

@@ -8,6 +8,10 @@ the call-site update it requires.
 
 ## Unreleased
 
+## 0.5 — 2027-01-02
+
+Everything since 0.4.0; parts of it were in later 0.4 builds.
+
 ### Changed
 
 - Developed and tested on React 19, and tested on React 18.2 and 18.3. The peer range already allowed both, and nothing changes for an app on React 18.

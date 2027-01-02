@@ -8,9 +8,9 @@ list, including every fix, is in
 [CHANGELOG.md](https://github.com/standardbeagle/BifrostQL/blob/main/CHANGELOG.md) on GitHub.
 
 Each section is headed by the git tag that shipped it and names its NuGet build. NuGet packages
-are versioned `0.4.<CI run number>`, so a NuGet number does not match its tag: `v0.4.28` is NuGet
-`0.4.740`. When a tag's publish failed, its changes first reached NuGet with the next tag, and the
-section is headed by that tag. The package list is in the
+are versioned `0.5.<CI run number>` from `v0.5.0` on, and `0.4.<CI run number>` before, so a NuGet
+number does not match its tag: `v0.4.28` is NuGet `0.4.740`. When a tag's publish failed,
+its changes first reached NuGet with the next tag, and the section is headed by that tag. The package list is in the
 [README](https://github.com/standardbeagle/BifrostQL#packages), and the full tag-to-build table
 is under "Versions" in CHANGELOG.md.
 
@@ -22,6 +22,10 @@ to Unreleased. Releases with no section here (0.4.23, 0.4.26, 0.4.27) made no br
 their fixes are in the full changelog.
 
 ## Unreleased
+
+## 0.5.0 — 2027-01-02 (table titles, image previews, purges that clear history and undo, internal tables closed by default)
+
+Tag `v0.5.0` · NuGet `0.5.x`.
 
 ### Changed
 
@@ -51,6 +55,12 @@ their fixes are in the full changelog.
   already deleted from the table, other tables, outbox rows and delivered events, pending changes, stored operation
   results, uploaded files, backups, logs, replicas and encryption keys. `bifrost undo-scrub` follows `clear` entries
   too.
+- **A user id of digits leaves its audit row when the audit column is text.** After a transition, `state-audit: after-commit`
+  (the default) took a user id or tenant such as `42` or `007` for a number whatever the column was, so a text
+  `actor_user_id`, as the state machine guide shows it, could refuse the row or lose the leading zeros. The value now takes the type
+  of the column: text stays as it is, a number column gets a number, a UUID column a UUID. A value that does not fit,
+  such as `anonymous` in a number column, still writes no row and leaves the transition committed, and the logged
+  error now names the table and the column.
 - **An operation id record answers only the exact key it was written under:** tenant, caller, operation id and field
   name, character for character. A write whose key differs from a recorded one only in a way the store's collation
   ignores is refused with `OPERATION_ID_REUSED` and writes nothing. The server logs a warning then, and at startup

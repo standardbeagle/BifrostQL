@@ -208,14 +208,14 @@ jobs:
         run: dotnet build --no-restore --configuration Release
       - name: Pack
         run: |
-          dotnet pack "src/BifrostQL.Abstractions/BifrostQL.Abstractions.csproj"  --configuration Release --no-build -p:PackageVersion=0.4.${{ github.run_number }}
-          dotnet pack "src/BifrostQL.Core/BifrostQL.Core.csproj"  --configuration Release --no-build -p:PackageVersion=0.4.${{ github.run_number }}
-          dotnet pack "src/BifrostQL.Server/BifrostQL.Server.csproj"  --configuration Release --no-build -p:PackageVersion=0.4.${{ github.run_number }}
-          dotnet pack "src/data/BifrostQL.Ngsql/BifrostQL.Ngsql.csproj"  --configuration Release --no-build -p:PackageVersion=0.4.${{ github.run_number }}
-          dotnet pack "src/data/BifrostQL.SqlServer/BifrostQL.SqlServer.csproj"  --configuration Release --no-build -p:PackageVersion=0.4.${{ github.run_number }}
-          dotnet pack "src/data/BifrostQL.Sqlite/BifrostQL.Sqlite.csproj"  --configuration Release --no-build -p:PackageVersion=0.4.${{ github.run_number }}
-          dotnet pack "src/data/BifrostQL.MySql/BifrostQL.MySql.csproj"  --configuration Release --no-build -p:PackageVersion=0.4.${{ github.run_number }}
-          dotnet pack "src/BifrostQL.Tool/BifrostQL.Tool.csproj"  --configuration Release --no-build -p:PackageVersion=0.4.${{ github.run_number }}
+          dotnet pack "src/BifrostQL.Abstractions/BifrostQL.Abstractions.csproj"  --configuration Release --no-build -p:PackageVersion=0.5.${{ github.run_number }}
+          dotnet pack "src/BifrostQL.Core/BifrostQL.Core.csproj"  --configuration Release --no-build -p:PackageVersion=0.5.${{ github.run_number }}
+          dotnet pack "src/BifrostQL.Server/BifrostQL.Server.csproj"  --configuration Release --no-build -p:PackageVersion=0.5.${{ github.run_number }}
+          dotnet pack "src/data/BifrostQL.Ngsql/BifrostQL.Ngsql.csproj"  --configuration Release --no-build -p:PackageVersion=0.5.${{ github.run_number }}
+          dotnet pack "src/data/BifrostQL.SqlServer/BifrostQL.SqlServer.csproj"  --configuration Release --no-build -p:PackageVersion=0.5.${{ github.run_number }}
+          dotnet pack "src/data/BifrostQL.Sqlite/BifrostQL.Sqlite.csproj"  --configuration Release --no-build -p:PackageVersion=0.5.${{ github.run_number }}
+          dotnet pack "src/data/BifrostQL.MySql/BifrostQL.MySql.csproj"  --configuration Release --no-build -p:PackageVersion=0.5.${{ github.run_number }}
+          dotnet pack "src/BifrostQL.Tool/BifrostQL.Tool.csproj"  --configuration Release --no-build -p:PackageVersion=0.5.${{ github.run_number }}
       - name: add source
         env:
           REPO_NUGET: ${{ secrets.REPO_NUGET }}
@@ -316,10 +316,10 @@ jobs:
       - name: publish npm packages
         # npm trusted publishing for @bifrostql/types and @bifrostql/react names
         # bifrostql-npm-publish.yml, so the tag hands it the same version as NuGet
-        # (0.4.<run>). @standardbeagle/edit-db depends on @bifrostql/react, so it is not
+        # (0.5.<run>). @standardbeagle/edit-db depends on @bifrostql/react, so it is not
         # dispatched from here: bifrostql-npm-publish.yml's last step dispatches
         # npm-publish.yml (edit-db's trusted publisher) with the same version once react
         # is published, keeping every package of one release in lockstep.
-        run: gh workflow run bifrostql-npm-publish.yml --ref "${{ github.ref_name }}" -f version=0.4.${{ github.run_number }}
+        run: gh workflow run bifrostql-npm-publish.yml --ref "${{ github.ref_name }}" -f version=0.5.${{ github.run_number }}
         env:
           GH_TOKEN: ${{ github.token }}

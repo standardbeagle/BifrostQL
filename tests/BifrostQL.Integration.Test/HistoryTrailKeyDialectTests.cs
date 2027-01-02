@@ -411,6 +411,18 @@ public abstract class HistoryTrailKeyDialectTestBase : IAsyncLifetime
         await ClearAsync(0);
     }
 
+    [Fact]
+    public async Task AnUpdateByABase64Key_RecordsTheRow()
+    {
+        Assert.SkipUnless(Available, "test database environment variable not set");
+        await InsertAsync("digests", null, new byte[] { 0, 0, 0 }, "ann", Later);
+
+        await RenameAsync("digests", null, "AAAA", "bob");
+
+        (await CountAsync("loose_trail", "op = 'update'")).Should().Be(1);
+        (await CountAsync("loose_trail", Holds("ann"))).Should().Be(2, "the update records what the row held");
+    }
+
     [Theory]
     [InlineData("tags", "trail", "M1")]
     [InlineData("tags", "trail", "M123456789")]

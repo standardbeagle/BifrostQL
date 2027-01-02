@@ -77,6 +77,12 @@ describe('orphan wording and jumps', () => {
     expect(orphanText(['eu', 4], 'Orders')).toBe('eu · 4 (no matching Orders row)');
   });
 
+  // The grid mutes a numeric 0 as "no link"; this view reports broken links.
+  it('reports the value 0 as a broken link too', () => {
+    expect(orphanText([0], 'Products')).toBe('0 (no matching Products row)');
+    expect(orphanText(['0'], 'Products')).toBe('0 (no matching Products row)');
+  });
+
   it('filters on every column of a composite link and keeps a BigInt as its string', () => {
     expect(orphanRowsFilter(['orderRegion', 'orderNo'], ['eu', '9007199254740993'])).toEqual([
       { column: 'orderRegion', operator: '_eq', value: 'eu' },

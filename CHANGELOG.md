@@ -91,6 +91,14 @@ apply each breaking or behaviour-change step on the way.
   it still holds, so the history of a row emptied by hand stays with it. Out of reach, as for a purge:
   rows already deleted from the table, other tables, outbox rows and delivered events, pending changes, stored operation
   results, uploaded files, backups, logs, replicas and encryption keys. `bifrost undo-scrub` follows `clear` entries too.
+- **The editor and the desktop app can save a row on a table with a `concurrency-token`.** Every update of such a row was
+  refused with `INVALID_VALUE`, because the editor left the token out. It now sends the token each row was read with,
+  from the record dialog, cell edits, the content panel, forms and bulk edit, and the token is no longer a field the
+  user can change on an existing row. When someone else changed the row first, nothing is saved: the editor says so,
+  keeps what was typed and offers to load the current row.
+- **`_dbSchema` names a table's `concurrency-token` column to every caller who may read that column.** Only admin
+  callers got this entry of the table's `metadata`, so another client could not tell which column an update must send
+  back. A caller who may not read the column still does not see its name.
 - **A foreign key of 0 that names no row reads as no link in the editor.** A database without constraints often stores 0
   for "none": WordPress does for every post with no parent, and the grid marked each one "no match" in red. In a
   numeric column it now shows a muted 0 on screen, and text (a form field, an export, a chart) and screen readers

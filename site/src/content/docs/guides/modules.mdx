@@ -186,7 +186,7 @@ Update `appsettings.json` and restart the host:
 }
 ```
 
-The last rule lets callers read `change_sets`; in versions after NuGet `0.4.1326`, the table is closed to them without it. Because `concurrency-token` is now active, every update and delete on `products` must include `version`. Delete product 2 (`Camp stove`) as `dana`:
+The last rule lets callers read `change_sets`; in versions after NuGet `0.4.1326`, the table is closed to them without it. Because `concurrency-token` is now active, every update on `products` must include `version`. A delete doesn't need it, but takes it as a filter. Delete product 2 (`Camp stove`) as `dana`:
 
 ```graphql
 mutation {

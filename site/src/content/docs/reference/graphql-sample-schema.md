@@ -622,7 +622,7 @@ type dbTableSchema {
   isEditable: Boolean!
   "Actions the caller may perform on this table: resolved per caller from its policy, without the writes the database login holds no grant for."
   allowedActions: [String!]!
-  "Raw metadata pairs. Admin callers get every pair; other callers get only the display-format, display-format-preview and title pairs, when configured."
+  "Raw metadata pairs. Admin callers get every pair; other callers get only the display-format, display-format-preview and title pairs, when configured, and the concurrency-token pair when they may read the column it names."
   metadata: [dbMetadataSchema!]!
   multiJoins: [dbJoinSchema!]!
   singleJoins: [dbJoinSchema!]!

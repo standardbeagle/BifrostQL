@@ -68,6 +68,11 @@ export interface Column {
   required?: boolean;
   /** Whether this column is read-only (e.g., computed columns) */
   isReadOnly: boolean;
+  /**
+   * Whether this column holds the row's version (the table's `concurrency-token`). An update
+   * sends the value the row was read with; the user never edits it.
+   */
+  isConcurrencyToken?: boolean;
   /** Custom metadata for the column */
   metadata: ColumnMetadata;
   /**

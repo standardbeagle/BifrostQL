@@ -44,6 +44,10 @@ their fixes are in the full changelog.
   it still holds, so the history of a row emptied by hand stays with it. Out of reach, as for a purge:
   rows already deleted from the table, other tables, outbox rows and delivered events, pending changes, stored operation
   results, uploaded files, backups, logs, replicas and encryption keys. `bifrost undo-scrub` follows `clear` entries too.
+- **A foreign key of 0 that names no row reads as no link in the editor.** A database without constraints often stores 0
+  for "none": WordPress does for every post with no parent, and the grid marked each one "no match" in red. In a
+  numeric column it now shows a muted 0 on screen, and text (a form field, an export, a chart) and screen readers
+  say `(none)`. The text `0` in a text column, and other keys with no row, keep the mark.
 - **WordPress and Drupal tables have their names under `title`.** Detection set them under `label`, which names a column
   on a table, so in versions up to NuGet `0.4.1326` they had no effect. A client that read the table's `label` pair from
   `_dbSchema` reads `title`.

@@ -19,7 +19,9 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { validationMessage } from '@bifrostql/react';
 import { useFetcher } from '../common/fetcher';
 import { useEditorCacheScope, useEditorQueryKey } from '../lib/query-keys';
-import { invalidateAfterTableWrite, refreshTableData } from '../lib/invalidate';
+import { invalidateAfterTableWrite, refreshTableData, rereadShownRows } from '../lib/invalidate';
+import { concurrencyTokenOf, isStaleRowError, tokenSelection } from '../lib/concurrency-token';
+import { StaleRowNotice } from './stale-row-notice';
 import { useSchema } from '../hooks/useSchema';
 import { useTableMutation } from '../hooks/useTableMutation';
 import { useDeleteMutation } from '../hooks/useDeleteMutation';
@@ -306,11 +308,12 @@ export function FormRunnerView({ table, definition: savedDefinition, fieldMetada
 
   // Whether a field is editable in the current mode. Identity/computed columns
   // are never editable; a PK is locked while browsing (its value is the WHERE
-  // key) but editable when creating a client-supplied (e.g. composite) key.
+  // key) but editable when creating a client-supplied (e.g. composite) key. The
+  // row's version is locked the same way: an update sends the one it was read with.
   const isEditable = useCallback(
     (b: BoundField): boolean => {
       if (b.readOnly || b.column.isReadOnly || b.column.isIdentity) return false;
-      if (b.column.isPrimaryKey && !isNew) return false;
+      if ((b.column.isPrimaryKey || b.column.isConcurrencyToken) && !isNew) return false;
       return true;
     },
     [isNew],
@@ -327,7 +330,7 @@ export function FormRunnerView({ table, definition: savedDefinition, fieldMetada
   );
 
   const fields = useMemo(() => {
-    const selected = new Set(selectFields(bound, table));
+    const selected = new Set([...selectFields(bound, table), ...tokenSelection(table)]);
     for (const subform of definition.subforms ?? []) for (const source of subform.parentColumns) selected.add(source);
     return [...selected];
   }, [bound, table, definition.subforms]);
@@ -373,6 +376,12 @@ export function FormRunnerView({ table, definition: savedDefinition, fieldMetada
   // and must not pin the form against a re-seed (a concurrent writer's change
   // would then be saved over with the old values).
   const [baseline, setBaseline] = useState<Record<string, unknown>>({});
+  // The row the baseline was read from: an update sends its version, not the
+  // version of a later read the draft was kept over.
+  const [baselineRow, setBaselineRow] = useState<Record<string, unknown> | null>(null);
+  // The last save was refused because the row changed after it was read.
+  const [isStale, setIsStale] = useState(false);
+  const hasToken = concurrencyTokenOf(table) !== undefined;
   // What the draft was last seeded from.
   const [seededFrom, setSeededFrom] = useState<{
     rowKey: string | null;
@@ -421,7 +430,9 @@ export function FormRunnerView({ table, definition: savedDefinition, fieldMetada
     seededFrom.currentRow !== currentRow ||
     seededFrom.isNew !== isNew ||
     seededFrom.bound !== bound ||
-    seededFrom.initialValues !== initialValues
+    seededFrom.initialValues !== initialValues ||
+    // No unsaved values any more over a row read since (a save, a typed-back edit).
+    (hasToken && !isNew && baselineRow !== currentRow && !draftDiffers(draft, baseline))
   ) {
     setSeededFrom(seedInputs);
     // Same row, unsaved edits pending: keep them. The guard is scoped to the row
@@ -430,6 +441,8 @@ export function FormRunnerView({ table, definition: savedDefinition, fieldMetada
     if (!(seededFrom && seededFrom.rowKey === rowKey && draftDiffers(draft, baseline))) {
       setFieldErrors({});
       setFormError(null);
+      setIsStale(false);
+      setBaselineRow(isNew ? null : currentRow);
       if (isNew) {
         setDraft(initialValues);
         setBaseline(initialValues);
@@ -506,6 +519,7 @@ export function FormRunnerView({ table, definition: savedDefinition, fieldMetada
     }
     setFieldErrors({});
     setFormError(null);
+    setIsStale(false);
 
     // Only the editable columns travel in the detail; the update path re-derives
     // the PK from editId, and the insert path carries any client-supplied key.
@@ -533,7 +547,7 @@ export function FormRunnerView({ table, definition: savedDefinition, fieldMetada
         const changed = changedFields(detail, detail, baseline);
         // Nothing changed: there is nothing to write.
         if (Object.keys(changed).length === 0) return;
-        await mutation.update(changed);
+        await mutation.update(changed, baselineRow ?? undefined);
         // The draft is now what the server holds, so drop the dirty guard and let
         // the re-read below re-seed — otherwise the guard would pin the form to a
         // stale draft for the rest of the row's visit.
@@ -542,11 +556,15 @@ export function FormRunnerView({ table, definition: savedDefinition, fieldMetada
         invalidateAfterTableWrite(queryClient, cacheScope, table.name);
       }
     } catch (e) {
+      if (isStaleRowError(e)) {
+        setIsStale(true);
+        return;
+      }
       const mapped = mapServerError(e, editColumnNames);
       setFieldErrors(mapped.fields);
       setFormError(mapped.form);
     }
-  }, [bound, isEditable, draft, baseline, editColumnNames, isNew, mutation, table, columnByName, queryClient, cacheScope]);
+  }, [bound, isEditable, draft, baseline, baselineRow, editColumnNames, isNew, mutation, table, columnByName, queryClient, cacheScope]);
 
   const remove = async () => {
     const pk = pkFilterFor(currentRow, table);
@@ -601,13 +619,20 @@ export function FormRunnerView({ table, definition: savedDefinition, fieldMetada
       <div className={classes.body}>
         <h2 className={classes.title}>{definition.title}</h2>
         {formError && <div role="alert" className={classes.formError}>{formError}</div>}
+        {isStale && (
+          <div className="mb-3">
+            {/* With the draft back on its baseline, the row just read seeds the form. */}
+            <StaleRowNotice onLoad={async () => { await rereadShownRows(queryClient, cacheScope); setDraft(baseline); setIsStale(false); }} />
+          </div>
+        )}
         {rowError && <div role="alert" className={classes.formError}>Failed to load record: {(rowError as Error).message}</div>}
         {noRecords ? (
           <p className={classes.notice}>No records. Use “New” to create one.</p>
         ) : (
           <div className={classes.grid} style={{ gridTemplateColumns: `repeat(${definition.columns}, minmax(0, 1fr))` }}>
             {bound.filter((b) => !hiddenFields.includes(b.column.name)).map((b) => {
-              const editable = isEditable(b);
+              // Typing over a save whose new version is not here yet, or could not be read, would be refused.
+              const editable = isEditable(b) && !(hasToken && (mutation.isPending || (rowError !== null && !dirty)));
               const value = draft[b.column.name];
               const err = fieldErrors[b.column.name];
               const required = b.field.required || isFieldRequired(b.column, isNew);

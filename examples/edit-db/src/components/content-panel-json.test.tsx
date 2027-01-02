@@ -32,7 +32,7 @@ describe('ContentPanel broken JSON', () => {
         expect(screen.getByRole('alert')).toHaveTextContent('Not valid JSON: Expected double-quoted property name at line 1, column 9. Fix it, or save it as it is.');
         expect(onSave).not.toHaveBeenCalled();
         press('Save as is');
-        await waitFor(() => expect(onSave).toHaveBeenCalledWith('{"a": 1,}'));
+        await waitFor(() => expect(onSave).toHaveBeenCalledWith('{"a": 1,}', undefined));
     });
 
     it('drops the message once the text changes, and saves fixed JSON straight away', async () => {
@@ -41,7 +41,7 @@ describe('ContentPanel broken JSON', () => {
         type('{"a": 2}');
         expect(screen.queryByRole('alert')).toBeNull();
         press('Save');
-        await waitFor(() => expect(onSave).toHaveBeenCalledWith('{"a": 2}'));
+        await waitFor(() => expect(onSave).toHaveBeenCalledWith('{"a": 2}', undefined));
     });
 
     it('offers no Save as is on a JSON column, which the database would refuse', () => {
@@ -55,6 +55,6 @@ describe('ContentPanel broken JSON', () => {
     it.each([['plain text', 'other text'], ['{"a": 1}', '']])('saves %s changed to "%s" without a question', async (stored, typed) => {
         const { onSave, press } = edit(stored, typed);
         press('Save');
-        await waitFor(() => expect(onSave).toHaveBeenCalledWith(typed));
+        await waitFor(() => expect(onSave).toHaveBeenCalledWith(typed, undefined));
     });
 });

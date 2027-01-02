@@ -93,28 +93,16 @@ namespace BifrostQL.Core.Modules.History
         {
             if (records.Count == 0)
                 return;
-            var entity = records[0].Entity;
             var historyTable = ResolveHistoryTable(context.Model!, records[0].Table);
             var tableRef = context.Dialect!.TableReference(historyTable.TableSchema, historyTable.DbName);
             var tombstones = records.Select(TombstoneOf).ToList();
 
-            // 1. Purge the entities' existing trail. entity_id is the row's serialized primary
-            //    key (row-unique), so this reaches only these entities' trail — it cannot cross
-            //    to another row, or, on a tenant-filtered table, to another tenant.
-            foreach (var chunk in tombstones.Chunk(RowsPerStatement))
-            {
-                var entityIds = chunk.Select(t => (string)t[MetadataKeys.History.Column.EntityId]!).ToList();
-                var purgeScope = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
-                {
-                    [MetadataKeys.History.Column.Entity] = entity,
-                };
-                for (var i = 0; i < entityIds.Count; i++)
-                    purgeScope[HistoryErasure.EntityIdParameter(i)] = entityIds[i];
-                await MutationCommandExecutor.ExecuteNonQuery(
-                    context.Connection!, context.Transaction,
-                    HistoryErasure.BuildTrailPurgeSql(context.Dialect, historyTable, tableRef, entity, entityIds),
-                    purgeScope, cancellationToken: context.CancellationToken);
-            }
+            // 1. Purge the entities' existing trail: these entities' entries and no others.
+            foreach (var ofScope in records.Zip(tombstones).GroupBy(row => row.First.TenantScopeValue))
+                foreach (var chunk in ofScope.Chunk(RowsPerStatement))
+                    await HistoryTrailPurge.RunAsync(
+                        context, records[0].Table, historyTable, tableRef, chunk.Select(row => row.First).ToList(),
+                        chunk.Select(row => (string)row.Second[MetadataKeys.History.Column.EntityId]!).ToList());
 
             // 2. Record the payload-free tombstones.
             await MutationCommandExecutor.InsertOwnRows(

@@ -465,6 +465,14 @@ apply each breaking or behaviour-change step on the way.
 
 ### Fixed
 
+- **A purge matches the history entries of a purged row by its exact key.** Among the change-history entries the history
+  table finds under the key of a row that a `retain` or `ttl` purge removed, or that a cascade removed with it, the
+  purge deletes those whose `entity_id` is the same key to the tracked table too. On a tenant-filtered table an entry
+  must also hold the row's tenant. An entry of the same key with `NULL` or another tenant stays, and the server logs a
+  warning with the counts and the first entry ids: fill in the tenant of older entries before you purge, and delete the
+  entries the log names if they belong to an erased row.
+- **A purge finds the history entries in a MySQL history table whose `entity_id` is a `JSON` column.** It compared the
+  key as text, which MySQL never takes for a JSON object, so the entries of a purged row stayed beside its erase marker.
 - **WordPress and Drupal tables have their names.** Detection gives `wp_posts` the title "Posts"; it set the name
   under `label`, which names a column on a table, so in versions up to NuGet `0.4.1326` it had no effect. The address
   of an uploaded WordPress picture opens the picture. A client that read the table's `label` pair from `_dbSchema`

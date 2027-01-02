@@ -151,8 +151,10 @@ namespace BifrostQL.Core.QueryModel
             for (var i = 0; i < Links.Count; ++i)
             {
                 var (direction, link) = Links[i];
-                var on = string.Join(" AND ", JoinIds(dialect, link).Select((joinId, column) =>
-                    $"{src}.{joinId} = {next}.{dialect.EscapeIdentifier(TableLinkSql.DestJoinColumn(link, direction, column))}"));
+                var sourceColumns = direction == LinkDirection.ManyToOne ? link.ChildIds : link.ParentIds;
+                var on = string.Join(" AND ", JoinIds(dialect, link).Select((joinId, column) => NoDate.Compared(
+                    dialect, sourceColumns[column], $"{src}.{joinId}",
+                    $"{src}.{joinId} = {next}.{dialect.EscapeIdentifier(TableLinkSql.DestJoinColumn(link, direction, column))}")));
                 var fromSql = $" FROM ({sql}) {src} INNER JOIN {TableLinkSql.DestTableRef(link, dialect, direction)} {next} ON {on}";
                 // An intermediate hop carries the NEXT link's source columns forward as
                 // joinId: `next` is this link's destination, which is the next link's

@@ -404,6 +404,8 @@ namespace BifrostQL.Core.Model
         }
         public static class Retention
         {
+            public const string ClearAfter = "clear-after";
+            public const string ClearColumns = "clear-columns";
             public const string Retain = "retain";
             public const string Ttl = "ttl";
         }

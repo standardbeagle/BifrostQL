@@ -28,7 +28,7 @@ connection string it only checks that each rule parses.
 `column` keys in a `schema.table.column` rule.
 
 <!-- generated:begin key-count -->
-Model load accepts **201** built-in keys: 58 at model scope, 117 at table scope and 48 at column scope (a key can be valid at more than one scope).
+Model load accepts **203** built-in keys: 58 at model scope, 119 at table scope and 48 at column scope (a key can be valid at more than one scope).
 <!-- generated:end key-count -->
 
 ## Keys by feature
@@ -332,6 +332,8 @@ Model load accepts **201** built-in keys: 58 at model scope, 117 at table scope 
 
 | Key | Applies to | Description |
 |---|---|---|
+| `clear-after` | table | Table-level time after which the `clear-columns` of a row are cleared: a duration and the timestamp column it counts from, `30d after closed_at`, written as for `ttl`. It applies to live and to soft-deleted rows. A row whose timestamp is null is left alone, and a value entered after the clear is cleared again by the next pass. Cannot be combined with `approval: enabled`. In versions after NuGet `0.4.1326`. |
+| `clear-columns` | table | Table-level list of columns, separated by commas, whose values are removed from a row once `clear-after` has passed, while the row itself stays: `clear-columns: name, email`. A nullable column becomes null and a NOT NULL text column becomes empty text. The old values also leave the row's change history and its undo records. Needs `clear-after`, and the table must have a primary key. Model load fails for a column that does not exist, a primary or foreign key, a computed or identity column, a NOT NULL column that is not text or has to be unique, and a column another rule of the table reads, such as its tenant, soft-delete or state column. In versions after NuGet `0.4.1326`. |
 | `retain` | table | Table-level hard-purge window for ALREADY-soft-deleted rows. The value is a duration (`90d`, `12h`); the anchor is always the table's `soft-delete` (which must be configured and timestamp-typed), so a purge only ever removes a row that was soft-deleted longer ago than the window. Presence of this key opts the table into retention purging. It takes NO `after` clause — live-row expiry is the separate `ttl` key. The purge is a hard delete, so the table must also set `soft-delete-hard-role` and have a primary key; model load fails otherwise. |
 | `ttl` | table | Table-level time-to-live window for LIVE rows — the explicit, separate, destructive live-row expiry. The value is a duration followed by an explicit anchor: `<duration> after <column>` (e.g. `30d after created_at`), where `<column>` must exist on the table and be a timestamp type. A row is eligible once the anchor timestamp is older than the window, regardless of soft-delete state. Kept distinct from `retain` so purging live data always requires this deliberate opt-in. The table must have a primary key, and on SQL Server the anchor cannot be a `timestamp` (rowversion) column; model load fails otherwise. |
 

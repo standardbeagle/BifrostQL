@@ -10,13 +10,13 @@ namespace BifrostQL.Core.Modules.Retention
 {
     /// <summary>
     /// Parsed per-table data-retention configuration. Built from the <c>retain</c> /
-    /// <c>ttl</c> table metadata. A table with neither key returns <see cref="None"/> — there
+    /// <c>ttl</c> / <c>clear-after</c> table metadata. A table with none of them returns <see cref="None"/> — there
     /// is NO implicit default retention window ever, so a table that does not opt in is never
     /// purged. Mirrors the <c>HistoryConfig.FromTable</c> / <c>FtsConfig.FromTable</c> factory
     /// shape: a per-table metadata read, cached by table identity, that fails fast on a config
     /// that would otherwise silently do the wrong thing.
     ///
-    /// The two keys have deliberately different blast radii, and the type reflects it:
+    /// The keys have deliberately different blast radii, and the type reflects it:
     /// <list type="bullet">
     ///   <item><b>retain</b> = HARD-PURGE of rows that are ALREADY soft-deleted, anchored on the
     ///   table's <see cref="MetadataKeys.SoftDelete.Column"/>. Because the anchor is the
@@ -27,26 +27,32 @@ namespace BifrostQL.Core.Modules.Retention
     ///   <item><b>ttl</b> = expiry of LIVE rows, anchored on an EXPLICIT timestamp column named
     ///   with the <c>after &lt;column&gt;</c> clause. Destroying live data is destructive, so it is
     ///   a separate, explicitly-declared key — never an emergent consequence of <c>retain</c>.</item>
+    ///   <item><b>clear-after</b> = the row stays, live or soft-deleted, and loses the values of its
+    ///   <c>clear-columns</c>; anchored like <c>ttl</c>.</item>
     /// </list>
     ///
-    /// This slice establishes the metadata contract + fail-fast validation only; the purge
-    /// scheduler that acts on this config is a later Retention sub-task.
+    /// <see cref="RetentionPurgeEngine"/> acts on this config.
     /// </summary>
     public sealed class RetentionConfig
     {
         /// <summary>The no-retention sentinel returned for tables that do not opt in.</summary>
         public static readonly RetentionConfig None = new(
             retainWindow: null, retainAnchorColumn: null,
-            ttlWindow: null, ttlAnchorColumn: null);
+            ttlWindow: null, ttlAnchorColumn: null,
+            clearWindow: null, clearAnchorColumn: null, clearColumns: Array.Empty<string>());
 
         private RetentionConfig(
             TimeSpan? retainWindow, string? retainAnchorColumn,
-            TimeSpan? ttlWindow, string? ttlAnchorColumn)
+            TimeSpan? ttlWindow, string? ttlAnchorColumn,
+            TimeSpan? clearWindow, string? clearAnchorColumn, IReadOnlyList<string> clearColumns)
         {
             RetainWindow = retainWindow;
             RetainAnchorColumn = retainAnchorColumn;
             TtlWindow = ttlWindow;
             TtlAnchorColumn = ttlAnchorColumn;
+            ClearWindow = clearWindow;
+            ClearAnchorColumn = clearAnchorColumn;
+            ClearColumns = clearColumns;
         }
 
         /// <summary>
@@ -90,11 +96,35 @@ namespace BifrostQL.Core.Modules.Retention
         /// </summary>
         public string? TtlAnchorColumn { get; }
 
-        /// <summary>Whether the table opts into any retention purge at all.</summary>
-        public bool HasRetention => PurgesSoftDeleted || ExpiresLiveRows;
+        /// <summary>
+        /// Whether the table clears columns of rows it keeps (the <c>clear-columns</c> /
+        /// <c>clear-after</c> opt-in).
+        /// </summary>
+        public bool ClearsFields => ClearWindow.HasValue;
 
         /// <summary>
-        /// The keyword separating a <c>ttl</c> duration from its explicit anchor column.
+        /// The <c>clear-after</c> window, measured from the <see cref="ClearAnchorColumn"/> timestamp.
+        /// Null when the table does not opt into <c>clear-after</c>.
+        /// </summary>
+        public TimeSpan? ClearWindow { get; }
+
+        /// <summary>
+        /// The column the <c>clear-after</c> window is measured against, canonicalized to database
+        /// casing. Null when the table does not opt into <c>clear-after</c>.
+        /// </summary>
+        public string? ClearAnchorColumn { get; }
+
+        /// <summary>
+        /// The <c>clear-columns</c>, in declared order and database casing. Empty when the table
+        /// does not opt into <c>clear-after</c>.
+        /// </summary>
+        public IReadOnlyList<string> ClearColumns { get; }
+
+        /// <summary>Whether the table opts into retention at all: a purge of rows or a clear of columns.</summary>
+        public bool HasRetention => PurgesSoftDeleted || ExpiresLiveRows || ClearsFields;
+
+        /// <summary>
+        /// The keyword separating a <c>ttl</c> or <c>clear-after</c> duration from its explicit anchor column.
         /// </summary>
         public const string AfterKeyword = "after";
 
@@ -118,7 +148,8 @@ namespace BifrostQL.Core.Modules.Retention
         /// is set on a table with no <see cref="MetadataKeys.SoftDelete.Column"/> (it would have
         /// no soft-deleted rows to ever purge and must not touch live rows), when <c>ttl</c> omits
         /// its required <c>after &lt;column&gt;</c> anchor, or when either anchor column does not exist
-        /// or is not a timestamp type — each of which would otherwise silently either purge nothing
+        /// or is not a timestamp type, or when only one of <c>clear-columns</c> / <c>clear-after</c> is set or
+        /// a listed column cannot be cleared — each of which would otherwise silently either purge nothing
         /// (a compliance gap) or, worse, be built to purge the wrong rows.
         /// </summary>
         public static RetentionConfig FromTable(IDbTable table)
@@ -136,7 +167,8 @@ namespace BifrostQL.Core.Modules.Retention
 
             var hasRetain = !string.IsNullOrWhiteSpace(retainRaw);
             var hasTtl = !string.IsNullOrWhiteSpace(ttlRaw);
-            if (!hasRetain && !hasTtl)
+            var clear = ParseClear(table);
+            if (!hasRetain && !hasTtl && clear is null)
                 return None;
 
             TimeSpan? retainWindow = null;
@@ -147,10 +179,68 @@ namespace BifrostQL.Core.Modules.Retention
             TimeSpan? ttlWindow = null;
             string? ttlAnchor = null;
             if (hasTtl)
-                (ttlWindow, ttlAnchor) = ParseTtl(table, ttlRaw!);
+                (ttlWindow, ttlAnchor) = ParseAnchoredWindow(table, MetadataKeys.Retention.Ttl, ttlRaw!,
+                    "ttl expires LIVE rows and requires an explicit timestamp anchor column.");
 
-            return new RetentionConfig(retainWindow, retainAnchor, ttlWindow, ttlAnchor);
+            return new RetentionConfig(
+                retainWindow, retainAnchor, ttlWindow, ttlAnchor,
+                clear?.Window, clear?.Anchor, clear?.Columns ?? Array.Empty<string>());
         }
+
+        // clear-columns + clear-after: one declaration in two keys, so one without the other is a
+        // table that reads as cleared and never is.
+        private static (TimeSpan Window, string Anchor, IReadOnlyList<string> Columns)? ParseClear(IDbTable table)
+        {
+            var columnsRaw = table.GetMetadataValue(MetadataKeys.Retention.ClearColumns);
+            var afterRaw = table.GetMetadataValue(MetadataKeys.Retention.ClearAfter);
+            if (columnsRaw is null && afterRaw is null)
+                return null;
+            if (string.IsNullOrWhiteSpace(columnsRaw) || string.IsNullOrWhiteSpace(afterRaw))
+                throw new InvalidOperationException(
+                    $"'{table.TableSchema}.{table.DbName}' must set both '{MetadataKeys.Retention.ClearColumns}' (which columns " +
+                    $"to clear, e.g. 'name, email') and '{MetadataKeys.Retention.ClearAfter}' (when, e.g. '30d {AfterKeyword} closed_at').");
+
+            var (window, anchor) = ParseAnchoredWindow(table, MetadataKeys.Retention.ClearAfter, afterRaw,
+                "the window needs an explicit timestamp anchor column.");
+
+            var columns = new List<string>();
+            foreach (var name in columnsRaw.Split(',', StringSplitOptions.TrimEntries))
+            {
+                var column = ResolveClearable(table, name, anchor);
+                if (!columns.Contains(column, StringComparer.OrdinalIgnoreCase))
+                    columns.Add(column);
+            }
+            return (window, anchor, columns);
+        }
+
+        // The refusals one column's own shape decides. The ones that need the rest of the model (keys,
+        // and the other rules that read the column) are ModelConfigValidator's.
+        private static string ResolveClearable(IDbTable table, string name, string anchor)
+        {
+            InvalidOperationException Refused(string reason) => new(
+                $"'{MetadataKeys.Retention.ClearColumns}' on '{table.TableSchema}.{table.DbName}' names column '{name}', {reason}");
+
+            if (!table.ColumnLookup.TryGetValue(name, out var column))
+                throw Refused("which does not exist on the table.");
+            if (column.IsPrimaryKey)
+                throw Refused("which is part of the primary key; the row stays and must keep its key.");
+            if (string.Equals(column.ColumnName, anchor, StringComparison.OrdinalIgnoreCase))
+                throw Refused($"which is the column '{MetadataKeys.Retention.ClearAfter}' counts from.");
+            if (column.IsIdentity || column.IsComputed)
+                throw Refused("which the database fills, so it cannot be written.");
+            if (!column.IsNullable && !HoldsEmptyText(column))
+                throw Refused($"which is NOT NULL and of type '{column.DataType}': it can hold neither null nor empty text.");
+            return column.ColumnName;
+        }
+
+        private static bool HoldsEmptyText(ColumnDto column)
+            => DeclaredTypeFacts.IsCharacterType(column.DataType) && column.NativeEnumValues is not { Count: > 0 };
+
+        /// <summary>
+        /// What a cleared <paramref name="column"/> holds: null where the column may be null, empty text
+        /// where it may not. The one answer the candidate read and the write both use.
+        /// </summary>
+        internal static object? ClearedValueOf(ColumnDto column) => column.IsNullable ? null : "";
 
         // retain: a BARE duration. Its anchor is fixed to the soft-delete column so it can only
         // ever purge already-soft-deleted rows; an 'after' clause is rejected precisely to keep
@@ -179,20 +269,19 @@ namespace BifrostQL.Core.Modules.Retention
             return (window, anchor);
         }
 
-        // ttl: '<duration> after <column>'. The explicit anchor is REQUIRED — expiring live rows
-        // is destructive, so the config must name exactly which timestamp column authorizes it.
-        private static (TimeSpan Window, string Anchor) ParseTtl(IDbTable table, string raw)
+        // ttl and clear-after: '<duration> after <column>'. The explicit anchor is REQUIRED — what they
+        // do to a live row is destructive, so the config must name exactly which timestamp column authorizes it.
+        private static (TimeSpan Window, string Anchor) ParseAnchoredWindow(IDbTable table, string key, string raw, string why)
         {
             var parts = SplitWords(raw);
             if (parts.Length != 3
                 || !string.Equals(parts[1], AfterKeyword, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException(
-                    $"'{MetadataKeys.Retention.Ttl}' on '{table.TableSchema}.{table.DbName}' must be " +
-                    $"'<duration> {AfterKeyword} <column>' (e.g. '30d {AfterKeyword} created_at'); ttl expires " +
-                    $"LIVE rows and requires an explicit timestamp anchor column.");
+                    $"'{key}' on '{table.TableSchema}.{table.DbName}' must be " +
+                    $"'<duration> {AfterKeyword} <column>' (e.g. '30d {AfterKeyword} created_at'); {why}");
 
-            var window = ParseDuration(table, MetadataKeys.Retention.Ttl, parts[0]);
-            var anchor = ResolveTimestampAnchor(table, MetadataKeys.Retention.Ttl, parts[2]);
+            var window = ParseDuration(table, key, parts[0]);
+            var anchor = ResolveTimestampAnchor(table, key, parts[2]);
             return (window, anchor);
         }
 

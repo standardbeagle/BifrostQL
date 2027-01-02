@@ -3337,6 +3337,10 @@ namespace BifrostQL.Core.Modules.Retention
         public const string AfterKeyword = "after";
         public static readonly BifrostQL.Core.Modules.Retention.RetentionConfig None;
         public static readonly System.Collections.Generic.IReadOnlySet<string> TimestampColumnTypes;
+        public string? ClearAnchorColumn { get; }
+        public System.Collections.Generic.IReadOnlyList<string> ClearColumns { get; }
+        public System.TimeSpan? ClearWindow { get; }
+        public bool ClearsFields { get; }
         public bool ExpiresLiveRows { get; }
         public bool HasRetention { get; }
         public bool PurgesSoftDeleted { get; }

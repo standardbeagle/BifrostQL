@@ -240,6 +240,8 @@ namespace BifrostQL.Core.Model
             // key, but the same fail-fast requirement.
             MetadataKeys.Retention.Retain,
             MetadataKeys.Retention.Ttl,
+            MetadataKeys.Retention.ClearColumns,
+            MetadataKeys.Retention.ClearAfter,
             // Reversible deferred effects (table-level opt-in). A miscased key must be a
             // hard error, never silently leave a declared table outside the undo contract.
             MetadataKeys.Deferred.Deferrable,

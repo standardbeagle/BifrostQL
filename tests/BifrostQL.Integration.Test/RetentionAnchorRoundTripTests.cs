@@ -99,6 +99,27 @@ public abstract class RetentionAnchorRoundTripTestBase : IAsyncLifetime
         outcome.RowsPurged.Should().Be(2 * AnchorTypes.Count);
     }
 
+    [Fact]
+    public async Task ClearAfter_ClearsEveryRow_WhateverTheAnchorType()
+    {
+        Assert.SkipUnless(Available, "test database environment variable not set");
+        var rules = new List<string>();
+        for (var i = 0; i < AnchorTypes.Count; i++)
+        {
+            var (type, literal) = AnchorTypes[i];
+            await ExecAsync($"CREATE TABLE clear_{i} (id {KeyType} PRIMARY KEY, name VARCHAR(50) NOT NULL, age INT NULL, anchor {type} NOT NULL)");
+            await ExecAsync($"INSERT INTO clear_{i} (id, name, age, anchor) VALUES (1, 'ann', 40, '{literal}'), (2, '', 50, '{literal}'), (3, '', NULL, '{literal}')");
+            rules.Add($"{TableSchema}.clear_{i} {{ clear-columns: name, age; clear-after: 1d after anchor }}");
+        }
+
+        var outcome = await PurgeAsync(rules);
+
+        for (var i = 0; i < AnchorTypes.Count; i++)
+            (await CountAsync($"clear_{i} WHERE name = '' AND age IS NULL")).Should().Be(3, $"every row of the {AnchorTypes[i].Type} table stays and is cleared");
+        outcome.RowsCleared.Should().Be(2 * AnchorTypes.Count, "the third row held nothing");
+        outcome.RowsPurged.Should().Be(0);
+    }
+
     private async Task<RetentionPurgeOutcome> PurgeAsync(IReadOnlyList<string> rules)
     {
         var model = await new DbModelLoader(ConnFactory, new MetadataLoader(rules.ToArray())).LoadAsync();

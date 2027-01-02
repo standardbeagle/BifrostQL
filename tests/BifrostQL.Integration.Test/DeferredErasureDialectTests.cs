@@ -765,7 +765,6 @@ public abstract class DeferredErasureDialectTestBase : IAsyncLifetime
         (await CountAsync("change_set_deltas", "inverse_op <> 'erased' AND after_image LIKE '%bronze%'")).Should().Be(1, "a write after the clear can still be undone");
     }
 
-    /// <summary>How many stored texts still name ann, with the control that they did before the pass.</summary>
     [Fact]
     public async Task AClear_LeavesTheHistoryOfARowWhoseKeyDiffersInCaseOnly()
     {
@@ -904,6 +903,7 @@ public abstract class DeferredErasureDialectTestBase : IAsyncLifetime
             .Which.ErrorCode.Should().Be(BifrostExecutionError.AccessDeniedCode, "a caller without the role is refused as before");
     }
 
+    /// <summary>How many stored texts still name ann.</summary>
     private async Task<(long History, long UndoStore)> HeldOfAnnAsync() => (
         await CountAsync("history", $"{Quoted("before")} {HoldsAnn} OR {Quoted("after")} {HoldsAnn}"),
         await CountAsync("change_set_deltas", $"before_image {HoldsAnn} OR after_image {HoldsAnn}"));

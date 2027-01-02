@@ -211,6 +211,7 @@ jobs:
           dotnet pack "src/BifrostQL.Abstractions/BifrostQL.Abstractions.csproj"  --configuration Release --no-build -p:PackageVersion=0.5.${{ github.run_number }}
           dotnet pack "src/BifrostQL.Core/BifrostQL.Core.csproj"  --configuration Release --no-build -p:PackageVersion=0.5.${{ github.run_number }}
           dotnet pack "src/BifrostQL.Server/BifrostQL.Server.csproj"  --configuration Release --no-build -p:PackageVersion=0.5.${{ github.run_number }}
+          dotnet pack "src/BifrostQL.Mcp/BifrostQL.Mcp.csproj"  --configuration Release --no-build -p:PackageVersion=0.5.${{ github.run_number }}
           dotnet pack "src/data/BifrostQL.Ngsql/BifrostQL.Ngsql.csproj"  --configuration Release --no-build -p:PackageVersion=0.5.${{ github.run_number }}
           dotnet pack "src/data/BifrostQL.SqlServer/BifrostQL.SqlServer.csproj"  --configuration Release --no-build -p:PackageVersion=0.5.${{ github.run_number }}
           dotnet pack "src/data/BifrostQL.Sqlite/BifrostQL.Sqlite.csproj"  --configuration Release --no-build -p:PackageVersion=0.5.${{ github.run_number }}
@@ -249,6 +250,15 @@ jobs:
         run: |
           if [ -n "$REPO_NUGET" ]; then
             dotnet nuget push "src/BifrostQL.Server/bin/Release/*.nupkg" --source "github" -k "$REPO_NUGET" --skip-duplicate --no-symbols
+          else
+            echo "REPO_NUGET not set, skipping GitHub Packages publish"
+          fi
+      - name: publish Mcp to repo
+        env:
+          REPO_NUGET: ${{ secrets.REPO_NUGET }}
+        run: |
+          if [ -n "$REPO_NUGET" ]; then
+            dotnet nuget push "src/BifrostQL.Mcp/bin/Release/*.nupkg" --source "github" -k "$REPO_NUGET" --skip-duplicate --no-symbols
           else
             echo "REPO_NUGET not set, skipping GitHub Packages publish"
           fi
@@ -301,6 +311,9 @@ jobs:
       - name: publish to nuget.org
         env:
           NUGET_API_KEY: ${{ steps.nuget-login.outputs.NUGET_API_KEY }}
+        # Mcp goes last: the loop stops at the first refused push, and nuget.org can refuse a
+        # package name it has not seen yet. The other packages are then already out, and
+        # re-running the job publishes the rest under the same version.
         run: |
           for project in \
             src/BifrostQL.Abstractions \
@@ -310,7 +323,8 @@ jobs:
             src/data/BifrostQL.SqlServer \
             src/data/BifrostQL.Sqlite \
             src/data/BifrostQL.MySql \
-            src/BifrostQL.Tool; do
+            src/BifrostQL.Tool \
+            src/BifrostQL.Mcp; do
             dotnet nuget push "$project/bin/Release/*.nupkg" --source "nuget.org" -k "$NUGET_API_KEY" --skip-duplicate --no-symbols
           done
       - name: publish npm packages

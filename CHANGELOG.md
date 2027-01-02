@@ -74,6 +74,10 @@ apply each breaking or behaviour-change step on the way.
 
 ## Unreleased
 
+- **`BifrostQL.Mcp` is a NuGet package.** `dotnet add package BifrostQL.Mcp` adds the MCP server to an ASP.NET Core
+  host; until now it had to be referenced from a clone of the repository. Sign-in is required by default: without
+  a valid identity every tool call is refused. Keep it on the same version as `BifrostQL.Server`.
+
 ## 0.5.0 — 2027-01-02 (table titles, image previews, purges that clear history and undo, internal tables closed by default)
 
 Tag `v0.5.0` · NuGet `0.5.x`.

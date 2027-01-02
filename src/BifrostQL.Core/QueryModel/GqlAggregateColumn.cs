@@ -205,11 +205,12 @@ namespace BifrostQL.Core.QueryModel
         /// </summary>
         private string MeasureSql(ISqlDialect dialect, LinkDirection direction, TableLinkDto link, string operand)
         {
-            if (AggregateType != AggregateOperationType.Avg)
-                return $"{AggregateType}({operand})";
             var destination = direction == LinkDirection.ManyToOne ? link.ParentTable : link.ChildTable;
             destination.ColumnLookup.TryGetValue(FinalColumnName, out var column);
-            return dialect.Average(operand, column?.DataType);
+            operand = NoDate.Value(dialect, column, operand);
+            return AggregateType == AggregateOperationType.Avg
+                ? dialect.Average(operand, column?.DataType)
+                : $"{AggregateType}({operand})";
         }
     }
     public enum LinkDirection

@@ -11,7 +11,7 @@ namespace BifrostQL.Core.Test.Model;
 /// <summary>
 /// A table with a policy key but no <c>policy-actions</c> has an empty allow-list, so every
 /// non-admin caller is denied every action and the table leaves their schema. That is the
-/// documented semantics (guides/authorization.md: a column-deny table with no actions is
+/// documented semantics (guides/authorization.mdx: a column-deny table with no actions is
 /// deny-all), and a demo hit it with <c>policy-write-deny</c> alone: the table vanished
 /// from the desktop UI with nothing saying why. The model load now logs a Warning naming
 /// the table, the keys and the fix. Access is unchanged: the deny fact pins that the

@@ -1,0 +1,128 @@
+WEBVTT
+
+00:00:00.002 --> 00:00:03.560
+Dana wants the $249 trail tent
+
+00:00:03.560 --> 00:00:06.763
+on sale for $229, but typed
+
+00:00:07.063 --> 00:00:10.993
+$22.90. If that request hits SQL Server,
+
+00:00:10.993 --> 00:00:13.744
+customers see a $22.90 tent.
+
+00:00:15.062 --> 00:00:17.551
+This shop writes through BifrostQL,
+
+00:00:17.551 --> 00:00:19.969
+a .NET library that reads your SQL
+
+00:00:19.969 --> 00:00:22.244
+schema and serves a GraphQL API.
+
+00:00:22.244 --> 00:00:25.587
+One line in appsettings.json holds dbo.products
+
+00:00:25.587 --> 00:00:28.289
+changes until a manager approves them.
+
+00:00:28.289 --> 00:00:29.498
+Dana's a manager,
+
+00:00:29.798 --> 00:00:31.404
+but nobody can approve their own.
+
+00:00:32.783 --> 00:00:35.168
+Dana sends it with their sign-in token and gets
+
+00:00:35.468 --> 00:00:36.590
+PENDING_APPROVAL.
+
+00:00:36.590 --> 00:00:39.097
+Since the update's held for a manager,
+
+00:00:39.097 --> 00:00:41.539
+BifrostQL returns an error on purpose
+
+00:00:41.539 --> 00:00:44.112
+so the app won't think the price saved.
+
+00:00:44.112 --> 00:00:45.828
+The tent stays at $249.00.
+
+00:00:47.251 --> 00:00:49.159
+On the right, pending_changes
+
+00:00:49.159 --> 00:00:51.330
+shows Dana's request as number 1.
+
+00:00:51.330 --> 00:00:53.304
+Dana tries approving number 1.
+
+00:00:53.604 --> 00:00:55.719
+BifrostQL refuses: "The requester
+
+00:00:55.719 --> 00:00:57.835
+cannot approve their own change."
+
+00:00:58.185 --> 00:01:00.604
+Even a manager can't wave their own typo through.
+
+00:01:02.788 --> 00:01:04.839
+Priya's the other manager.
+
+00:01:04.839 --> 00:01:06.890
+They query pending_changes
+
+00:01:06.890 --> 00:01:09.178
+and spot Dana's $22.90 price.
+
+00:01:10.307 --> 00:01:13.309
+Priya rejects it and adds a reason:
+
+00:01:13.309 --> 00:01:17.254
+"Did you mean $229?" The tent's still $249.00.
+
+00:01:18.332 --> 00:01:20.063
+Dana sends $229 this time,
+
+00:01:20.063 --> 00:01:21.926
+and that waits as request 2.
+
+00:01:21.926 --> 00:01:24.389
+Since Priya didn't submit it, they're
+
+00:01:24.389 --> 00:01:26.719
+allowed to approve it, and they do.
+
+00:01:28.143 --> 00:01:30.164
+SQL Server lists products again,
+
+00:01:30.164 --> 00:01:31.491
+and the trail tent is
+
+00:01:31.791 --> 00:01:33.758
+$229.00.
+
+00:01:35.784 --> 00:01:38.428
+In pending_changes, both rows stay timestamped:
+
+00:01:38.428 --> 00:01:41.072
+one rejected with Priya's reason, one approved.
+
+00:01:41.072 --> 00:01:42.760
+You create the pending_changes
+
+00:01:42.760 --> 00:01:44.391
+table with SQL from the docs.
+
+00:01:44.691 --> 00:01:46.735
+This only covers BifrostQL writes,
+
+00:01:46.735 --> 00:01:49.561
+so SQL run straight on the database isn't held.
+
+00:01:50.350 --> 00:01:53.141
+Dana's sale price went live, and the typo didn't.
+

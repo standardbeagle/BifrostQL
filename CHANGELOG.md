@@ -76,6 +76,23 @@ apply each breaking or behaviour-change step on the way.
   for "none": WordPress does for every post with no parent, and the grid marked each one "no match" in red. In a
   numeric column it now shows a muted 0 on screen, and text (a form field, an export, a chart) and screen readers
   say `(none)`. The text `0` in a text column, and other keys with no row, keep the mark.
+- **A MySQL or MariaDB zero date (`0000-00-00`) reads as `null`, and its row can be read.** WordPress stores that value
+  in `post_date_gmt` for every draft, and up to NuGet 0.4.1326 one draft made every read of those columns fail. In
+  versions after NuGet 0.4.1326 a date with a zero month or day reads as `null` too, and no connection string option is
+  needed. **Breaking for generated clients:** a `NOT NULL` date column whose declared default is the zero date is now a
+  nullable field in the GraphQL schema and in the schemas of the other protocols, so generate typed clients again. Other
+  date columns keep their type; a zero date in a `NOT NULL` one of those costs that row, with an error naming the field,
+  and not the page. In a column with the zero default, filters, groups, pivots and `ttl` treat the zero date as no date:
+  `_eq: null` finds it and `_lt` does not. An update that leaves the column out keeps the stored value, and writing `null`
+  to the `NOT NULL` column is refused. Where an `undo` would have to store a value the column refuses, such as a zero
+  date in MySQL's strict mode with the binary log off, it lists the row as a conflict with `INVALID_VALUE` and goes on with the other rows.
+  Remove `ConvertZeroDateTime=True` from the connection string if you set it, because it reads these dates as `0001-01-01`.
+- **A column heading's info card no longer covers the first rows of the table.** It opened below the heading, so a
+  pointer that crossed the heading on its way to the first row landed on the card, and the click was lost. It opens above.
+- **A record saves when a field nobody touched is blank in a required column.** The editor's record form and the form
+  runner refused any edit of such a row ("is required"): a WordPress draft, for one, has an empty excerpt and no
+  publishing date. Both forms now check only the fields you changed, and the form runner, like the record form, sends
+  only those, so a save no longer writes old values back over someone else's change.
 - **An enum field reads a value stored in another spelling.** Where the column's collation ignores case (or the
   engine ignores trailing spaces), the foreign key accepts `OPEN` for the lookup value `open`, and the field read
   nothing; it now reads `OPEN`'s member. An enum member in a relationship filter or in a filtered update's `where`
@@ -1204,12 +1221,12 @@ NuGet version ranges: [security advisory GHSA-333q-fqq5-42fm](https://github.com
   starts a write's work, and starts on a new connection, once, when it does not. A write's hooks, operation code and
   statements still run once: a connection that breaks after that answers `DATABASE_ERROR` as before. On PostgreSQL
   this costs one short extra round trip for each write transaction; the other drivers already made it. See
-  [A dead pooled connection](site/src/content/docs/guides/mutations.md#a-dead-pooled-connection).
+  [A dead pooled connection](site/src/content/docs/guides/mutations.mdx#a-dead-pooled-connection).
 - **Changed: on PostgreSQL a write's transaction is open before its own work starts.** `BEGIN` used to reach the server
   with the first statement. If your operation, hook or workflow calls another system before its first query, the
   session now waits idle in transaction during that call: it holds a server connection in a transaction pooler,
   counts against `idle_in_transaction_session_timeout`, and `now()` is the moment the write started. See
-  [One transaction per mutation operation](site/src/content/docs/guides/server-operations.md#one-transaction-per-mutation-operation).
+  [One transaction per mutation operation](site/src/content/docs/guides/server-operations.mdx#one-transaction-per-mutation-operation).
 - **Fixed: `save` and `sync` answer `DATABASE_ERROR` when their transaction cannot start**, as the other writes do.
   They answered "Error trying to resolve field" with the driver's name as the code.
 - **Changed: the packages bring fewer others with them.** `BifrostQL.Server` references the parts of GraphQL.NET and

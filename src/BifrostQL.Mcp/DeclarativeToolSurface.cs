@@ -188,7 +188,7 @@ public static class DeclarativeToolSurface
             : type.Contains("bool") || type == "bit" ? "boolean" : "string";
         return new JsonObject
         {
-            ["type"] = column.IsNullable ? new JsonArray(jsonType, "null") : JsonValue.Create(jsonType),
+            ["type"] = column.ReadsNull ? new JsonArray(jsonType, "null") : JsonValue.Create(jsonType),
         };
     }
 

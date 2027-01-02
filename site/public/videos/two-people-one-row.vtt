@@ -1,0 +1,110 @@
+WEBVTT
+
+00:00:00.001 --> 00:00:01.990
+Dana and Sam both loaded order 1.
+
+00:00:01.990 --> 00:00:04.160
+Dana marks it paid on their console.
+
+00:00:04.160 --> 00:00:07.053
+Sam's screen still says open, so they cancel it.
+
+00:00:07.353 --> 00:00:08.623
+Both saves go through.
+
+00:00:10.111 --> 00:00:11.122
+In SQL Server,
+
+00:00:11.122 --> 00:00:12.566
+order 1 is canceled.
+
+00:00:12.566 --> 00:00:13.866
+The customer paid,
+
+00:00:14.166 --> 00:00:16.828
+and nothing in orders says so: Sam's save
+
+00:00:16.828 --> 00:00:19.360
+wrote over Dana's. Nobody got an error.
+
+00:00:19.360 --> 00:00:21.438
+You've probably chased this bug.
+
+00:00:22.787 --> 00:00:25.552
+Both saves went through BifrostQL, a .NET
+
+00:00:25.552 --> 00:00:28.856
+library serving your SQL schema as a GraphQL API.
+
+00:00:28.856 --> 00:00:32.161
+In appsettings.json, orders had no rule. One line
+
+00:00:32.161 --> 00:00:35.330
+makes the version column the concurrency token.
+
+00:00:35.530 --> 00:00:37.950
+An update must send the version it read.
+
+00:00:38.087 --> 00:00:39.506
+When that matches the row,
+
+00:00:39.506 --> 00:00:41.470
+it's saved and version goes up by 1.
+
+00:00:42.824 --> 00:00:45.980
+With the rule on, it's the same race on order 4.
+
+00:00:45.980 --> 00:00:48.808
+Dana and Sam both read it: open, version 1.
+
+00:00:50.250 --> 00:00:52.518
+Dana marks it paid and sends version 1.
+
+00:00:52.818 --> 00:00:54.832
+It goes through, and SQL Server
+
+00:00:54.832 --> 00:00:56.910
+beside it shows paid, version 2.
+
+00:00:57.977 --> 00:01:00.231
+Sam tries to cancel, sending version 1,
+
+00:01:00.231 --> 00:01:02.022
+but the row's at version 2 now.
+
+00:01:02.372 --> 00:01:05.495
+So BifrostQL refuses it with code CONFLICT,
+
+00:01:05.495 --> 00:01:08.982
+and order 4 stays paid. Nothing got overwritten.
+
+00:01:10.856 --> 00:01:13.410
+Sam reads order 4 again and sees it's paid.
+
+00:01:13.410 --> 00:01:15.073
+Canceling is the wrong move,
+
+00:01:15.073 --> 00:01:17.211
+because the customer needs a refund.
+
+00:01:18.565 --> 00:01:21.054
+Sam sends refund due with version 2.
+
+00:01:21.354 --> 00:01:23.773
+That goes through, and the row's at version 3.
+
+00:01:24.284 --> 00:01:25.746
+Remember, the version only
+
+00:01:25.746 --> 00:01:27.265
+guards the order's own row.
+
+00:01:27.265 --> 00:01:29.346
+If you edit its lines in order_items,
+
+00:01:29.346 --> 00:01:31.371
+BifrostQL doesn't check the version.
+
+00:01:32.150 --> 00:01:35.463
+This time, Sam saw Dana's payment before saving.
+

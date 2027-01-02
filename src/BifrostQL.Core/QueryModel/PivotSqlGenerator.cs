@@ -1,3 +1,5 @@
+using BifrostQL.Core.Model;
+
 namespace BifrostQL.Core.QueryModel;
 
 /// <summary>
@@ -41,16 +43,39 @@ public static class PivotSqlGenerator
         IReadOnlyList<object?> pivotValues,
         ParameterizedSql? filter = null,
         string? valueDataType = null)
+        => GeneratePivot(dialect, config, tableRef, pivotValues, filter, valueDataType, columns: null);
+
+    /// <summary>The SQL a pivot reads <paramref name="column"/> by: the escaped column, NULL where it holds no date.</summary>
+    internal static string ColumnSql(ISqlDialect dialect, string column, IDictionary<string, ColumnDto>? columns)
+        => NoDate.Value(dialect, columns is not null && columns.TryGetValue(column, out var found) ? found : null, dialect.EscapeIdentifier(column));
+
+    /// <summary><see cref="ColumnSql"/> as a selected column, under the column's own name.</summary>
+    private static string SelectedSql(ISqlDialect dialect, string column, IDictionary<string, ColumnDto>? columns)
+    {
+        var (sql, name) = (ColumnSql(dialect, column, columns), dialect.EscapeIdentifier(column));
+        return sql == name ? name : $"{sql} AS {name}";
+    }
+
+    /// <param name="columns">The pivoted table's columns by database name, so a zero date counts as the null it reads as.</param>
+    internal static ParameterizedSql GeneratePivot(
+        ISqlDialect dialect,
+        PivotQueryConfig config,
+        string tableRef,
+        IReadOnlyList<object?> pivotValues,
+        ParameterizedSql? filter,
+        string? valueDataType,
+        IDictionary<string, ColumnDto>? columns)
     {
         if (pivotValues.Count == 0)
-            return GenerateEmptyPivot(dialect, config, tableRef, filter);
+            return GenerateEmptyPivot(dialect, config, tableRef, filter, columns);
 
         string Aggregate(string operand) => config.AggregateFunction == PivotAggregateFunction.Avg
             ? dialect.Average(operand, valueDataType)
             : $"{config.AggregateFunction.ToString().ToUpperInvariant()}({operand})";
-        var groupByCols = string.Join(", ", config.GroupByColumns.Select(c => dialect.EscapeIdentifier(c)));
-        var pivotCol = dialect.EscapeIdentifier(config.PivotColumn);
-        var valueCol = dialect.EscapeIdentifier(config.ValueColumn);
+        var groupByCols = string.Join(", ", config.GroupByColumns.Select(c => ColumnSql(dialect, c, columns)));
+        var selectedCols = string.Join(", ", config.GroupByColumns.Select(c => SelectedSql(dialect, c, columns)));
+        var pivotCol = ColumnSql(dialect, config.PivotColumn, columns);
+        var valueCol = ColumnSql(dialect, config.ValueColumn, columns);
 
         var parameters = new List<SqlParameterInfo>();
         if (filter != null)
@@ -83,7 +108,7 @@ public static class PivotSqlGenerator
         }
 
         var caseColumnsSql = string.Join(", ", caseColumns);
-        var sql = $"SELECT {groupByCols}, {caseColumnsSql} FROM {tableRef}";
+        var sql = $"SELECT {selectedCols}, {caseColumnsSql} FROM {tableRef}";
 
         if (filter != null && !string.IsNullOrEmpty(filter.Sql))
             sql += filter.Sql;
@@ -101,10 +126,12 @@ public static class PivotSqlGenerator
         ISqlDialect dialect,
         PivotQueryConfig config,
         string tableRef,
-        ParameterizedSql? filter)
+        ParameterizedSql? filter,
+        IDictionary<string, ColumnDto>? columns)
     {
-        var groupByCols = string.Join(", ", config.GroupByColumns.Select(c => dialect.EscapeIdentifier(c)));
-        var sql = $"SELECT {groupByCols} FROM {tableRef}";
+        var groupByCols = string.Join(", ", config.GroupByColumns.Select(c => ColumnSql(dialect, c, columns)));
+        var selectedCols = string.Join(", ", config.GroupByColumns.Select(c => SelectedSql(dialect, c, columns)));
+        var sql = $"SELECT {selectedCols} FROM {tableRef}";
 
         if (filter != null && !string.IsNullOrEmpty(filter.Sql))
             sql += filter.Sql;
@@ -135,8 +162,18 @@ public static class PivotSqlGenerator
         string tableRef,
         ParameterizedSql? filter = null,
         int? limit = null)
+        => GenerateDistinctValuesSql(dialect, pivotColumn, tableRef, filter, limit, columns: null);
+
+    /// <param name="columns">As <see cref="GeneratePivot(ISqlDialect, PivotQueryConfig, string, IReadOnlyList{object}, ParameterizedSql, string, IDictionary{string, ColumnDto})"/> takes them.</param>
+    internal static ParameterizedSql GenerateDistinctValuesSql(
+        ISqlDialect dialect,
+        string pivotColumn,
+        string tableRef,
+        ParameterizedSql? filter,
+        int? limit,
+        IDictionary<string, ColumnDto>? columns)
     {
-        var escaped = dialect.EscapeIdentifier(pivotColumn);
+        var escaped = ColumnSql(dialect, pivotColumn, columns);
         var sql = $"SELECT DISTINCT {escaped} FROM {tableRef}";
 
         if (filter != null && !string.IsNullOrEmpty(filter.Sql))

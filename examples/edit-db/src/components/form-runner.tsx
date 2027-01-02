@@ -36,7 +36,7 @@ import {
 } from '../lib/row-id';
 import { assertGraphQlName, buildSingleRowQuery } from '../lib/query-builder';
 import { labelFieldMessage, validateFieldValue } from '../lib/field-validation';
-import { dbSuppliesInsertValue, isFieldRequired } from '../lib/mutation-payload';
+import { changedFields, dbSuppliesInsertValue, isFieldRequired, isUntouched } from '../lib/mutation-payload';
 import { isDateColumn, toDateInputValue } from '../lib/date-input';
 import { isExactScalar, isIntegerScalar } from '../lib/scalar-types';
 import { fkDestinationColumnFor, isComposite, isFkMember } from '../lib/fk';
@@ -493,6 +493,8 @@ export function FormRunnerView({ table, definition: savedDefinition, fieldMetada
     const errs: Record<string, string> = {};
     for (const b of bound) {
       if (!isEditable(b)) continue;
+      // An update sends only what changed, so it judges only that.
+      if (!isNew && isUntouched(draft[b.column.name], baseline[b.column.name])) continue;
       const required = b.field.required || isFieldRequired(b.column, isNew);
       const msg = validateFieldValue(b.column, draft[b.column.name], required);
       if (msg) errs[b.column.name] = msg;
@@ -528,7 +530,10 @@ export function FormRunnerView({ table, definition: savedDefinition, fieldMetada
         setMode('browse');
         setLocation({ kind: 'pk', route: encodePkRoute(pk, table) });
       } else {
-        await mutation.update(detail);
+        const changed = changedFields(detail, detail, baseline);
+        // Nothing changed: there is nothing to write.
+        if (Object.keys(changed).length === 0) return;
+        await mutation.update(changed);
         // The draft is now what the server holds, so drop the dirty guard and let
         // the re-read below re-seed — otherwise the guard would pin the form to a
         // stale draft for the rest of the row's visit.
@@ -541,7 +546,7 @@ export function FormRunnerView({ table, definition: savedDefinition, fieldMetada
       setFieldErrors(mapped.fields);
       setFormError(mapped.form);
     }
-  }, [bound, isEditable, draft, editColumnNames, isNew, mutation, table, columnByName, queryClient, cacheScope]);
+  }, [bound, isEditable, draft, baseline, editColumnNames, isNew, mutation, table, columnByName, queryClient, cacheScope]);
 
   const remove = async () => {
     const pk = pkFilterFor(currentRow, table);

@@ -1,0 +1,110 @@
+WEBVTT
+
+00:00:00.001 --> 00:00:02.920
+Beside a shop's SQL Server invoice report, Sam's
+
+00:00:02.920 --> 00:00:05.718
+GraphQL update sets invoice one back to draft.
+
+00:00:05.968 --> 00:00:09.080
+It was paid. Sam's in sales, and their cleanup
+
+00:00:09.080 --> 00:00:12.056
+script moves 313 dollars from paid to draft.
+
+00:00:12.558 --> 00:00:13.569
+The customer paid,
+
+00:00:13.569 --> 00:00:15.759
+and the report has no paid invoice now.
+
+00:00:15.759 --> 00:00:18.175
+Status is a plain text column with no rule,
+
+00:00:18.175 --> 00:00:19.691
+so the change went through.
+
+00:00:20.979 --> 00:00:23.492
+The shop's screens and scripts already
+
+00:00:23.492 --> 00:00:26.071
+write through BifrostQL, a .NET library
+
+00:00:26.071 --> 00:00:29.047
+that serves your SQL schema as a GraphQL API.
+
+00:00:29.047 --> 00:00:30.568
+It had no invoice rule.
+
+00:00:30.568 --> 00:00:33.611
+Now one line on dbo.invoices lists the states,
+
+00:00:33.611 --> 00:00:35.264
+allowed moves, and roles.
+
+00:00:35.564 --> 00:00:36.938
+Nothing leads out of paid.
+
+00:00:38.239 --> 00:00:40.192
+Ana's in accounts, so they move
+
+00:00:40.192 --> 00:00:42.144
+invoice one to sent, then paid.
+
+00:00:42.144 --> 00:00:44.664
+The report shows 313 dollars paid again.
+
+00:00:45.690 --> 00:00:47.297
+Now Sam's script runs again.
+
+00:00:47.647 --> 00:00:49.628
+BifrostQL refuses the update,
+
+00:00:49.628 --> 00:00:51.608
+and the report doesn't budge.
+
+00:00:51.608 --> 00:00:52.701
+That's a relief.
+
+00:00:53.700 --> 00:00:56.309
+Ana sends Sam's update, and it's refused too.
+
+00:00:56.309 --> 00:00:58.281
+Accounts can mark an invoice paid,
+
+00:00:58.281 --> 00:00:59.904
+yet nobody can take it back.
+
+00:01:01.192 --> 00:01:02.734
+Screens can ask for next
+
+00:01:02.734 --> 00:01:04.468
+moves and offer only those.
+
+00:01:04.468 --> 00:01:06.588
+For Ana, a paid invoice has none.
+
+00:01:06.588 --> 00:01:08.836
+A sent one can become paid or void.
+
+00:01:10.153 --> 00:01:12.723
+This rule only covers BifrostQL writes, though.
+
+00:01:12.973 --> 00:01:14.610
+Direct SQL Server access still
+
+00:01:14.610 --> 00:01:16.356
+lets someone change invoice one.
+
+00:01:16.883 --> 00:01:18.208
+Back on the report,
+
+00:01:18.208 --> 00:01:20.788
+313 dollars is still in the paid row.
+
+00:01:21.683 --> 00:01:23.094
+Invoice one stays paid,
+
+00:01:23.094 --> 00:01:24.811
+even when Sam's script runs.
+

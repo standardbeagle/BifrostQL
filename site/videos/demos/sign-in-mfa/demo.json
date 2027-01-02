@@ -1,6 +1,6 @@
 {
   "name": "sign-in-mfa",
-  "posterAt": 60.0,
+  "posterAt": 45.0,
   "setup": {
     "upstream": "./upstream.mjs",
     "waitFor": "http://127.0.0.1:5566/",
@@ -26,45 +26,45 @@
     "segments": [
       {
         "id": "n1",
-        "text": "This shop's internal tool runs on SQL Server and needs sign-in. Add sessions, lockout, a second factor, recovery codes, and an audit trail, <#0.2#> and you've built an identity system."
+        "text": "This shop has a users table with hashed passwords. Sign-in around it means building sessions, a second factor, and recovery codes. <#0.2#> You don't have to."
       },
       {
         "id": "n2",
-        "text": "BifrostQL reads the shop's SQL database and serves it as a GraphQL API. Two calls in the host add local sign-in to your app_users table."
+        "text": "BifrostQL is a .NET library that serves your SQL database as a GraphQL API. Connected to app_users, it adds local sign-in and auth tables."
       },
       {
         "id": "n3",
-        "text": "The host still brings the users table, the sign-in page, encryption keys, and a /graphql gate. You handle sign-up and password resets too.",
+        "text": "You still write the sign-in page and a check in front of /graphql to block signed-out callers. It also needs an encryption key you keep.",
         "minimax": {
           "emotion": "calm"
         }
       },
       {
         "id": "n4",
-        "text": "Ada Park packs orders for the north region. A second factor is required, so her right password tells her to enroll first, <#0.2#> and orders still gives 401."
+        "text": "Ada packs for the north warehouse. The right password isn't enough: she has to set up a second factor first. <#0.2#> Until then, her orders query gets 401."
       },
       {
         "id": "n5",
-        "text": "Enrolling gives a secret and an otpauth address for the page's QR code. Her authenticator takes it, she types six digits, <#0.2#> and ten recovery codes appear once. She'll want to save those."
+        "text": "She scans the page's QR code with her authenticator app, types six digits, <#0.2#> and she's in. Ten recovery codes appear once. She'll want to save those."
       },
       {
         "id": "n6",
-        "text": "Her sign-in carries her tenant and roles, so orders now returns north's three rows: 1, 3, and 4. Updating order 1 stamps her I.D., 2.",
+        "text": "One rule on orders keeps each warehouse to its own rows. Sign-in tells it Ada's warehouse is north, leaving only orders 1, 3, and 4. <#0.2#> Marking order 1 packed stamps her I.D. in updated_by.",
         "minimax": {
           "emotion": "happy"
         }
       },
       {
         "id": "n7",
-        "text": "She signs out and back in. Her password returns a challenge with no cookie, and reusing her first code gets 401. <#0.2#> The next opens her session."
+        "text": "She signs out and back in. After the password there's no cookie yet, only a question for the code. It's good once, so the code she just used is refused. <#0.2#> The next one works."
       },
       {
         "id": "n8",
-        "text": "Try a copy of her old cookie, <#0.2#> and it gets 401. Each session is a row on the server, so signing out ends every copy."
+        "text": "What if somebody copied her cookie before she signed out? We kept one. Sending it returns <#0.2#> 401, because the session is a server row and logout revoked it."
       },
       {
         "id": "n9",
-        "text": "In SQL Server, Ada's secret is sealed, no recovery code is readable, and the audit table has a line for every step. <#0.2#> GraphQL can't query them.",
+        "text": "In SQL Server, her secret is stored encrypted, recovery codes as hashes, and every sign-in is logged. Ask GraphQL for the sessions table, <#0.2#> and it refuses.",
         "minimax": {
           "emotion": "happy"
         }
@@ -72,7 +72,7 @@
       {
         "id": "n10",
         "at": "card-outro+0.35",
-        "text": "Ada signs in with two factors. You didn't build an identity system."
+        "text": "The shop's users table became a sign-in. Ada has her orders."
       }
     ]
   }

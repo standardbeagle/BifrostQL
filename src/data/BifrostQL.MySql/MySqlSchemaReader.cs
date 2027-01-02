@@ -100,7 +100,10 @@ SELECT
         WHEN c.extra LIKE '%auto_increment%' THEN 1
         WHEN c.extra LIKE '%DEFAULT_GENERATED%' THEN 1
         ELSE 0
-    END AS has_default
+    END AS has_default,
+    -- ColumnDto.MayHoldZeroDate. MariaDB quotes the default.
+    CASE WHEN c.data_type IN ('date', 'datetime', 'timestamp')
+          AND TRIM(BOTH '''' FROM c.column_default) LIKE '0000-00-00%' THEN 1 ELSE 0 END AS zero_date_default
 FROM information_schema.columns c
 WHERE c.table_schema = DATABASE()
 ORDER BY c.table_schema, c.table_name, c.ordinal_position;

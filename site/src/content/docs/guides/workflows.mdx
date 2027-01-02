@@ -1,0 +1,694 @@
+---
+title: "Declarative Workflows in BifrostQL"
+description: "Define multi-step database workflows in JSON that run in one transaction, started manually, on writes, on state transitions, or on a schedule."
+---
+
+import DemoVideo from '../../../components/DemoVideo.astro';
+
+When a customer pays for an order, inserting the payment row and marking the order `paid` have to happen together. If the status change fails, the payment row has to disappear with it.
+
+With BifrostQL workflows, you write those steps in a JSON file, your host loads it at startup, and BifrostQL runs every step in one database transaction. That transaction holds only the workflow's own steps: when a client's write triggers the workflow, that write is already saved and stays saved if the workflow fails (see [Transactions, policies, and cancellation](#transactions-policies-and-cancellation)). Choose the right tool for the job before you start:
+
+| Approach | When to use it |
+| --- | --- |
+| JSON workflow (this page) | The steps are plain reads, writes, and state transitions that you want to edit without recompiling. |
+| [Server operation](/BifrostQL/guides/server-operations/) | The work needs calculations, or clients should call it as a GraphQL field on `/graphql`. |
+| [Workflow mutations](/BifrostQL/guides/workflow-mutations/) (`RunInTransactionAsync`) | Your own endpoint needs procedural C# logic or loops. |
+
+<DemoVideo
+  scene="workflow-steps"
+  title="All the steps, or none"
+  description="Recording a payment and marking an order paid in one transaction, so a second click on Pay can't leave a second payment behind."
+/>
+
+## Pay an order in one transaction
+
+You'll set up four pieces: a table and a rule, a JSON file, a few lines in `Program.cs`, and one request. Bearer sign-in must already work on your host, and you need three things in place:
+
+- Your SQL Server instance runs the [Quickstart](/BifrostQL/getting-started/) `shop` database, where `orders` already holds open order `4` (for `64.50`).
+- Your ASP.NET Core host serves one BifrostQL endpoint with bearer sign-in configured ([Authentication](/BifrostQL/guides/authentication/)).
+- You have a bearer token carrying the `accounts` role.
+
+BifrostQL has no built-in route or GraphQL field that starts a `manual` workflow, so your host maps its own endpoint and decides who may call it and what the answer looks like.
+
+### 1. Add the table and state rule
+
+Create the `payments` table (this DDL uses SQL Server syntax):
+
+```sql
+CREATE TABLE payments (
+  id INT IDENTITY PRIMARY KEY,
+  order_id INT NOT NULL REFERENCES orders(id),
+  amount DECIMAL(10,2) NOT NULL
+);
+```
+
+Add a state-machine rule (table metadata that restricts which values a status column can move between) under `BifrostQL:Metadata` in `appsettings.json`, outside `workflows.json`. This rule lets only callers in the `accounts` role move an `open` order to `paid`; `paid->shipped` has no role in brackets, so any caller who may write `orders` can do it:
+
+```json
+{
+  "BifrostQL": {
+    "Metadata": [
+      "dbo.orders { state-column: status; initial-state: open; states: open,paid,shipped; transitions: open->paid[accounts]|paid->shipped }"
+    ]
+  }
+}
+```
+
+### 2. Define `workflows.json`
+
+Create `workflows.json` in your content root with a `pay-order` workflow that inserts the payment and transitions the order:
+
+```json
+{
+  "workflows": [
+    {
+      "name": "pay-order",
+      "trigger": { "type": "manual" },
+      "inputs": {
+        "type": "object",
+        "required": ["orderId", "amount"]
+      },
+      "steps": [
+        {
+          "name": "payment",
+          "type": "mutation",
+          "payload": {
+            "table": "payments",
+            "action": "insert",
+            "values": {
+              "order_id": "{{ inputs.orderId }}",
+              "amount": "{{ inputs.amount }}"
+            }
+          },
+          "output": "payment"
+        },
+        {
+          "name": "paid",
+          "type": "transition",
+          "payload": {
+            "table": "orders",
+            "id": "{{ inputs.orderId }}",
+            "stateColumn": "status",
+            "from": "open",
+            "to": "paid"
+          },
+          "output": "order"
+        }
+      ]
+    }
+  ]
+}
+```
+
+### 3. Register the workflows and map the endpoint
+
+Add four pieces to `Program.cs`. Start with these `using` directives at the top of the file:
+
+```csharp
+using BifrostQL.Core.Workflows;
+using BifrostQL.Server;
+```
+
+`AddBifrostQL` registers the workflow runner without loading any workflow definitions. Load `workflows.json`, register `IReadOnlyDictionary<string, WorkflowDefinition>`, and register authorization after `AddBifrostQL` and before `builder.Build()`:
+
+```csharp
+var definitions = WorkflowConfigCollector.FromJson(
+    File.ReadAllText(Path.Combine(builder.Environment.ContentRootPath, "workflows.json")));
+builder.Services.AddSingleton<IReadOnlyDictionary<string, WorkflowDefinition>>(definitions);
+builder.Services.AddAuthorization();
+```
+
+This reads `workflows.json` once as the host starts. If the file is missing or its definition is invalid, the host stops right there and reports the reason. That single registration feeds manual runs, event triggers, and scheduled ticks; see [Registered services](#registered-services).
+
+Next, add the middleware and manual endpoint between `builder.Build()` and `app.RunAsync()`. Register authorization with `builder.Services.AddAuthorization()` before `builder.Build()`, as shown above: without it, a route with `RequireAuthorization()` answers HTTP `500`. Then call `app.UseAuthorization();` right after `app.UseBifrostQL();`: `UseBifrostQL` installs BifrostQL's authentication middleware, and without `UseAuthorization` after it, ASP.NET Core runs authorization first and answers `401` even to a valid bearer token.
+
+```csharp
+app.UseBifrostQL();
+app.UseAuthorization();
+
+app.MapPost("/orders/{id:int}/pay", async (
+    int id,
+    PayOrderRequest request,
+    HttpContext http,
+    IWorkflowRunner workflows) =>
+{
+    IDictionary<string, object?> userContext;
+    try
+    {
+        userContext = await http.GetBifrostUserContextAsync();
+    }
+    catch (BifrostIdentityRejectedException)
+    {
+        return Results.StatusCode(StatusCodes.Status403Forbidden);
+    }
+
+    var inputs = new Dictionary<string, object?>
+    {
+        ["orderId"] = id,
+        ["amount"] = request.Amount,
+    };
+
+    var result = await workflows.RunAsync(
+        "pay-order", inputs, userContext, http.RequestAborted);
+
+    if (result.Succeeded)
+        return Results.Ok(result);
+
+    return result.Error?.Code switch
+    {
+        "not_found" or "conflict" => Results.Conflict(result),
+        "invalid_input" => Results.BadRequest(result),
+        _ => Results.Problem(result.Error?.Message ?? "Workflow step failed."),
+    };
+}).RequireAuthorization();
+```
+
+Declare the request type at the very end of `Program.cs`, after `app.RunAsync()`:
+
+```csharp
+record PayOrderRequest(decimal Amount);
+```
+
+A few details matter when you adapt this route for real traffic:
+
+- `GetBifrostUserContextAsync` returns an empty dictionary for an anonymous caller, so keep `RequireAuthorization()` (or an explicit auth check) whenever the workflow requires a signed-in user.
+- Both `not_found` and `conflict` map to `409 Conflict`. The engine returns `not_found` both when no such order exists and when the order isn't `open`, so the route can't tell which happened and answers `409 Conflict` to mean the order can't be paid now. `workflow_not_found` falls through to `Results.Problem` because an unregistered workflow name is a mistake in the host's setup rather than an order that can't be paid.
+- This sample writes whatever `amount` the caller sends. The transaction keeps the payment row and status change together, and it doesn't check that the amount matches the order. Checking the amount in the route before calling `RunAsync` isn't safe on its own because the order can change before the run starts. When the amount must match, use a [server operation](/BifrostQL/guides/server-operations/), which reads and writes in one transaction.
+- On a host with several GraphQL endpoints, a custom route such as `/orders/{id}/pay` needs `Workflows:Endpoint` set in `appsettings.json`; see [Hosts with several GraphQL endpoints](#hosts-with-several-graphql-endpoints).
+
+### 4. Call it once, then click Pay again
+
+Ana works in accounts. They sign in with a bearer token that carries the `accounts` role and pay open order `4`:
+
+```http
+POST /orders/4/pay HTTP/1.1
+Authorization: Bearer <ana-token>
+Content-Type: application/json
+
+{ "amount": 64.50 }
+```
+
+The endpoint answers `200 OK` with `succeeded: true`, both outputs (other columns of the `orders` row are omitted below), and a two-step trace:
+
+```json
+{
+  "succeeded": true,
+  "outputs": {
+    "payment": { "id": 1, "order_id": 4, "amount": 64.50 },
+    "order": { "id": 4, "status": "paid" }
+  },
+  "trace": [
+    { "stepName": "payment", "stepType": "mutation", "succeeded": true, "output": { "id": 1, "order_id": 4, "amount": 64.50 }, "error": null },
+    { "stepName": "paid", "stepType": "transition", "succeeded": true, "output": { "id": 4, "status": "paid" }, "error": null }
+  ],
+  "error": null
+}
+```
+
+In SQL Server, `payments` now has one row for order `4`, and order `4` has `status = 'paid'`.
+
+Now send the exact same request a second time, as if Ana clicked Pay twice. The endpoint answers `409 Conflict`:
+
+```json
+{
+  "succeeded": false,
+  "outputs": {},
+  "trace": [
+    { "stepName": "payment", "stepType": "mutation", "succeeded": true, "output": { "id": 2, "order_id": 4, "amount": 64.50 }, "error": null },
+    { "stepName": "paid", "stepType": "transition", "succeeded": false, "output": null, "error": "Workflow row was not found." }
+  ],
+  "error": {
+    "code": "not_found",
+    "message": "Workflow row was not found.",
+    "stepName": "paid"
+  }
+}
+```
+
+Order `4` still exists, yet `paid` fails with `not_found` because it asks for an `open` order and order `4` is `paid` now, and the route answers `409 Conflict`. The trace still says `payment` succeeded because its row was written during the run; when `paid` failed, that row rolled back with everything else. Identity `2` is skipped, so don't count on ids without gaps.
+
+Check the tables afterwards:
+
+```sql
+SELECT id, order_id, amount FROM payments WHERE order_id = 4;
+SELECT id, status FROM orders WHERE id = 4;
+```
+
+`payments` still holds only that first row, and order `4` is still `paid`. With two separate GraphQL requests, the payment would already be saved when the status change is refused.
+
+### If a call fails
+
+- **A valid bearer token gets `401`**: Confirm that `app.UseAuthorization();` is called right after `app.UseBifrostQL();` so authentication runs before route authorization.
+- **A route with `RequireAuthorization()` gets HTTP `500`**: Confirm that `builder.Services.AddAuthorization();` is called before `builder.Build()` so authorization is registered on the host.
+- **An anonymous request gets `401` or a rejected token gets `403`**: `RequireAuthorization()` blocks unauthenticated callers, and `GetBifrostUserContextAsync` throws `BifrostIdentityRejectedException` when the identity is rejected.
+- **An open order answers `500` with `"Workflow step failed."`**: The sample route returns the full `WorkflowRunResult` only for `400` and `409`; other failures become a `500` carrying only the message. The usual two causes on an open order are a caller without the `accounts` role and a transition the state rule doesn't declare; the [error table](#results-and-errors) lists the rest. Both answer `step_failed` at `paid`, so only the server log tells them apart: BifrostQL writes a warning there with the reason.
+- **`workflows.json` is missing**: Startup stops right away and names the missing path. Place `workflows.json` in your content root before starting the host.
+- **`workflows.json` has broken JSON or an invalid definition**: Startup stops right away when `WorkflowConfigCollector.FromJson` throws `InvalidOperationException` (`Invalid workflow metadata.`). Fix the file before starting the host.
+- **A table metadata rule in `appsettings.json` is invalid**: The web host process still starts, yet BifrostQL serves nothing on that endpoint. Every GraphQL request gets HTTP `200` with one error saying the BifrostQL configuration is invalid and the server log names the problem, and calling `IWorkflowRunner.RunAsync` answers `invalid_configuration` with that same message (quoted in [Results and errors](#results-and-errors)). Check the server log for the table, key, and reason (for example `dbo.products [approval]: 'yes' - 'approval' on 'dbo.products' must be 'enabled'`).
+
+## Pass an inserted key to a later step
+
+An `insert` step returns its resolved `values` dictionary plus the new row's key under its GraphQL field name, so a later step can reference `{{ steps.order.id }}`. A numeric key that the database counts up itself (`IDENTITY`, `SERIAL`, `AUTO_INCREMENT`) comes back on every engine. A key filled by another column default or a trigger, such as a UUID, comes back only on PostgreSQL and only when the key is a single column; on other engines or composite keys, pass the key in `values` yourself.
+
+Here's a workflow that inserts an order and its first line item together. Add this object to the `workflows` array in `workflows.json` next to `pay-order`, and restart the host so it loads the changed file:
+
+```json
+{
+  "name": "create-order-with-line",
+  "trigger": { "type": "manual" },
+  "inputs": {
+    "type": "object",
+    "required": ["customerId", "region", "productId", "quantity"]
+  },
+  "steps": [
+    {
+      "name": "order",
+      "type": "mutation",
+      "payload": {
+        "table": "orders",
+        "action": "insert",
+        "values": {
+          "customer_id": "{{ inputs.customerId }}",
+          "region": "{{ inputs.region }}",
+          "status": "open"
+        }
+      },
+      "output": "order"
+    },
+    {
+      "name": "line",
+      "type": "mutation",
+      "payload": {
+        "table": "order_items",
+        "action": "insert",
+        "values": {
+          "order_id": "{{ steps.order.id }}",
+          "product_id": "{{ inputs.productId }}",
+          "quantity": "{{ inputs.quantity }}"
+        }
+      },
+      "output": "line"
+    }
+  ]
+}
+```
+
+Templates only read existing values, so they can't calculate values (such as `stock - quantity`) or loop over a variable list of lines.
+
+## Templates
+
+Before each step runs, BifrostQL resolves `{{ inputs.name }}` and `{{ steps.output.column }}` templates in the step's payload:
+
+- A string resolves as a template only when its trimmed value starts with `{{` and ends with `}}`. A template embedded inside a larger string (such as `"order {{ inputs.orderId }} done"`) stays literal text instead of concatenating.
+- A resolved template keeps its underlying CLR value instead of converting it to a string, so numbers stay numeric and booleans stay booleans. Literal JSON numbers preserve integer (`long`) or floating-point (`double`) types.
+- Supported roots are `inputs.<name>` for caller inputs (including nested dictionaries such as `inputs.entityKey.id`) and `steps.<output>.<column>` for a field from a prior step that declared `output`. Both roots are case-insensitive.
+- A template resolves to `null` when the named step didn't run (for example, inside an untaken branch) or a key along the path is missing.
+- A template with fewer than two dot-separated segments (such as `{{ inputs }}`) or an unknown root (such as `{{ input.orderId }}`) writes a warning to the server log and fails the step with `step_failed`.
+
+## Transactions, policies, and cancellation
+
+- Every data step (`query`, `mutation`, `transition`, and `audit`) runs through the same BifrostQL executor as direct GraphQL requests, so tenant filters, authorization policies, state-machine validation, and audit behavior still apply (with the `audit_log` insert exception under [`audit`](#audit)).
+- Runs from every trigger type use that single database transaction. Depending on your database engine, a written row can block other writers until the run ends, so keep runs short; when a triggered workflow fails, only the server log records the failure.
+- A write to an [approval-gated](/BifrostQL/guides/approval-workflows/) table fails the run with `step_failed` because approval writes queue a pending change instead of applying it; nothing is queued in `pending_changes`, and earlier steps roll back. A write to a table with `operation-id: required` (which tracks idempotent client writes) fails the run too.
+- A host that replaces `IWorkflowDataExecutor` gets one transaction per run only if that implementation also implements `ITransactionalWorkflowExecutor`.
+
+### Cancellation
+
+`IWorkflowRunner.RunAsync` and every `IWorkflowDataExecutor` method (`QuerySingleAsync`, `InsertAsync`, `UpdateAsync`, `TransitionAsync`) accept an optional `CancellationToken`. Canceling the token stops the run with `OperationCanceledException` instead of returning a failed `WorkflowRunResult`, and rolls back the transaction. Pass `HttpContext.RequestAborted` from manual HTTP endpoints so a client disconnect stops in-flight queries and writes. `WorkflowScheduler.TickAsync` forwards its token to scheduled runs, while `on-mutation` and `on-state-transition` runs pass `CancellationToken.None` and aren't cancelable.
+
+### Hosts with several GraphQL endpoints
+
+A run started by a write (`on-mutation` or `on-state-transition`), and the audit row of a state transition, always use the endpoint where that write happened. That holds whether the write arrived through GraphQL, gRPC, pgwire, or RESP, whatever the request path or `Workflows:Endpoint` says. A request whose path names a GraphQL endpoint uses that endpoint.
+
+`Workflows:Endpoint` applies only to runs that no write started: your own routes such as `/orders/{id}/pay`, scheduled runs, and background services. On a host with one endpoint, those runs use that endpoint when the setting is omitted, yet if `Workflows:Endpoint` names an endpoint that isn't registered, your own routes and background runs are refused even on a single-endpoint host. Because BifrostQL never guesses a database, a host with several endpoints refuses any run that no write started unless `Workflows:Endpoint` is set in `appsettings.json`:
+
+```json
+{ "Workflows": { "Endpoint": "/graphql/sales" } }
+```
+
+On your own route, `IPolicyGateAccessor` checks policies against the same database that a workflow started there uses.
+
+## Triggers
+
+Workflows support four trigger types. Non-manual triggers put their matching keys inside a `payload` object, and loading the configuration with `WorkflowConfigCollector` refuses any trigger that lacks its required keys.
+
+### `manual`
+
+Application code or an HTTP endpoint starts the workflow explicitly via `IWorkflowRunner.RunAsync`:
+
+```json
+{ "type": "manual" }
+```
+
+### `on-mutation`
+
+BifrostQL runs the workflow after a matching generated mutation succeeds. Both `payload.table` and `payload.action` are required, and `payload.action` must be `"insert"`, `"update"`, or `"delete"` (case-insensitive):
+
+```json
+{
+  "type": "on-mutation",
+  "payload": {
+    "table": "dbo.orders",
+    "action": "insert"
+  }
+}
+```
+
+### `on-state-transition`
+
+BifrostQL runs the workflow after a matching state-machine transition succeeds. `payload.table`, `payload.from`, and `payload.to` are all required, and `payload.from` and `payload.to` match case-insensitively. If you register custom state-transition observers ([Metadata-Defined State Machines](/BifrostQL/guides/state-machines/)), keep `WorkflowTriggerHost` in that registration so `on-state-transition` workflows still fire:
+
+```json
+{
+  "type": "on-state-transition",
+  "payload": {
+    "table": "dbo.orders",
+    "from": "open",
+    "to": "paid"
+  }
+}
+```
+
+### `scheduled`
+
+BifrostQL doesn't call `TickAsync` on a timer, so your host runs scheduled workflows by calling `WorkflowScheduler.TickAsync`. The trigger requires either `payload.runOnTick` set to `true` or a positive whole number in `payload.intervalSeconds`. A `runOnTick` workflow runs on every call. An `intervalSeconds` workflow runs on its first call and then on the first call at least `intervalSeconds` after its last run started; a call inside the interval skips it.
+
+```json
+{
+  "type": "scheduled",
+  "payload": {
+    "runOnTick": true
+  }
+}
+```
+
+Call `TickAsync` from a background service in your host:
+
+```csharp
+using BifrostQL.Core.Workflows;
+
+public sealed class WorkflowTimer(WorkflowScheduler scheduler) : BackgroundService
+{
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(30));
+        while (await timer.WaitForNextTickAsync(stoppingToken))
+            await scheduler.TickAsync(DateTimeOffset.UtcNow, cancellationToken: stoppingToken);
+    }
+}
+```
+
+Register it with `builder.Services.AddHostedService<WorkflowTimer>()`. A scheduled workflow that fails doesn't throw here; check the server log for the reason. The sample above passes no user context, so its runs have no identity and a table with a tenant filter refuses them; pass a user context as `TickAsync`'s second argument to run as somebody.
+
+`WorkflowScheduler` keeps last-run times in memory, so a restart runs every interval workflow on its first tick again. Because the built-in scheduler is in-process and single-instance, use it for local automation and samples; for durable or multi-instance scheduling, invoke `IWorkflowRunner.RunAsync` from an external job runner.
+
+### Trigger identity, table names, and recursion
+
+`on-mutation` and `on-state-transition` runs act as the caller whose write started them, carrying that caller's tenant and identity claims, so their steps need that caller's permissions. That also holds when BifrostQL wrote the row itself, such as a row in `audit_log`: a workflow on `audit_log` needs the caller to have the actions its steps use in `policy-actions` on the tables those steps write.
+
+The `table` field of an `on-mutation` or `on-state-transition` trigger names one table. Write it schema-qualified (for example `"dbo.orders"` or `"public.members"`) to match exactly that table. A bare name (`"orders"`) matches only while it is unique across the model. If two schemas define that table, the workflow matches neither: BifrostQL logs one warning naming the workflow per loaded model and skips it on every write, while other matching workflows still run. Nothing checks this at startup, so qualify the name on any database with more than one schema.
+
+Mutations and transitions executed by a triggered workflow (`on-mutation` or `on-state-transition`) start no other workflows, so chains can't loop. Put any follow-up work inside the first workflow. A client's own write or transition, or one executed by a `manual` workflow, does start matching triggered workflows.
+
+### Trigger inputs
+
+| Trigger | Input | Value |
+| --- | --- | --- |
+| `on-mutation` | `table` | The schema-qualified table name, such as `dbo.orders`. |
+| `on-mutation` | `action` | The mutation action: `insert`, `update`, or `delete`. |
+| `on-mutation` | `result` | The value the GraphQL field answers: the new key for an insert or a changed row, or a count for a delete. |
+| `on-mutation` | `data` | The written columns by their database names, so a step reads `{{ inputs.data.region }}`. |
+| `on-state-transition` | `entity` | The schema-qualified table name, such as `dbo.orders`. |
+| `on-state-transition` | `entityKey` | The row's full primary key mapping column names to values (for example `{ "id": 4 }`), including every column of a composite key. |
+| `on-state-transition` | `from`, `to`, `actor`, `eventName` | The transition states, actor, and event name. |
+| `scheduled` | `scheduledAt` | The ISO 8601 timestamp passed to `WorkflowScheduler.TickAsync`. |
+
+Read a key column inside a step template as `{{ inputs.entityKey.id }}`.
+
+Here is a small `on-mutation` workflow that inserts a row into `order_log` whenever an order is inserted. Create `order_log` first (SQL Server syntax):
+
+```sql
+CREATE TABLE order_log (
+  id INT IDENTITY PRIMARY KEY,
+  order_id INT NOT NULL REFERENCES orders(id),
+  note NVARCHAR(200) NOT NULL
+);
+```
+
+Then add this workflow to the `workflows` array in `workflows.json`:
+
+```json
+{
+  "name": "log-new-order",
+  "trigger": {
+    "type": "on-mutation",
+    "payload": {
+      "table": "dbo.orders",
+      "action": "insert"
+    }
+  },
+  "steps": [
+    {
+      "name": "log",
+      "type": "mutation",
+      "payload": {
+        "table": "dbo.order_log",
+        "action": "insert",
+        "values": {
+          "order_id": "{{ inputs.result }}",
+          "note": "Order created"
+        }
+      },
+      "output": "log"
+    }
+  ]
+}
+```
+
+## Workflow definition
+
+Property names in workflow JSON are camelCase and case-sensitive. Each workflow in the root `workflows` array declares a unique `name` (matched case-insensitively), a `trigger`, optional `inputs`, and a non-empty `steps` array with unique step names. A run's `Outputs` dictionary comes from each step's `output` name.
+
+In `inputs`, only `required` is checked: before any step runs, `IWorkflowRunner.RunAsync` verifies that every listed input key is present and not `null`, or fails the run with `invalid_input`. `"type"` and other JSON Schema keywords are ignored, so validate input types and ranges yourself before calling `RunAsync`.
+
+Calling `WorkflowConfigCollector.FromJson` or `WorkflowConfigCollector.FromOverlay` throws `InvalidOperationException` with `Invalid workflow metadata.` when JSON is broken or when a workflow has a missing or duplicate name, an unsupported trigger or step type, an empty `steps` list, a duplicate step name, or missing required step payload fields. Loading the configuration also refuses any non-manual trigger that lacks its required payload keys (or gives an invalid `action` or `intervalSeconds` value), with `Invalid workflow metadata.` and a detail that names the workflow and the key. Because those checks run only in `WorkflowConfigCollector`, a definition you build in C# and register without it isn't checked, and a trigger missing its required keys then never starts. If a host loads workflow definitions lazily and loading fails, every GraphQL request and protocol adapter call returns the invalid-configuration error without writing anything, and `RunAsync` returns `invalid_configuration`.
+
+### Registered services
+
+`AddBifrostQL` registers `IBifrostWorkflowExecutor`, `IWorkflowDataExecutor`, `IWorkflowRunner`, `WorkflowTriggerHost`, `WorkflowScheduler`, and an empty `IReadOnlyDictionary<string, WorkflowDefinition>` by default.
+
+If you keep workflows inside an [App Metadata Overlay](/BifrostQL/concepts/app-metadata-overlay/) file (the JSON file layered over your database schema), `AddBifrostAppMetadata` reads `workflows` onto `AppMetadataModel` while the app-metadata HTTP endpoint always serves `workflows: []`. Nothing loads those definitions into the runner on its own: pass the `AppMetadataModel` to `WorkflowConfigCollector.FromOverlay` and register the result as `IReadOnlyDictionary<string, WorkflowDefinition>` after `AddBifrostQL`.
+
+## Step types
+
+A step's `table` can be a bare name such as `orders` when only one schema has it, or schema-qualified such as `dbo.orders`. On a database with several schemas, qualify it, as with triggers.
+
+| Type | Required payload fields | Optional payload fields | Output |
+| --- | --- | --- | --- |
+| `query` | `table`, `id` (`table` checked at load; `id` checked at runtime) | `required` (`bool`, default `false`) | The row dictionary, or `null`. |
+| `mutation` | `table`, `values` | `action` (`"insert"` or `"update"`, default `"update"`), `required` (`bool`, default `false`; updates only, ignored on inserts) | The resolved `values` dictionary, plus the new row's key on `"insert"`. |
+| `transition` | `table`, `id`, `stateColumn`, `from`, `to` (`table`, `from`, `to` checked at load; `id`, `stateColumn` checked at runtime) | None | A copy of the row with `stateColumn` set to `to`. |
+| `policy-check` | `table`, `action` | `allowed` (`bool`) | `true`. |
+| `audit` | `action`, `entityType`, `entityId` | `summary`, `tenantId`, `actorUserId`, `createdAt` | The inserted `audit_log` dictionary. |
+| `branch` | `condition` | `then` (step array), `else` (step array) | The last inline step's output, or `null`. |
+| `parallel` | `steps` (step array) | None | An array of branch outputs in definition order. |
+
+### `query`
+
+A `query` step reads one row by primary key through `IWorkflowDataExecutor.QuerySingleAsync`. If `required` is `true` and no row is returned, the step fails with `not_found`.
+
+```json
+{
+  "name": "order",
+  "type": "query",
+  "payload": {
+    "table": "orders",
+    "id": "{{ inputs.orderId }}",
+    "required": true
+  },
+  "output": "order"
+}
+```
+
+### `mutation`
+
+A `mutation` step inserts or updates a row through the generated GraphQL mutation pipeline. `action` accepts `"insert"` or `"update"` (case-insensitive) and defaults to `"update"` when omitted; any other value (including `"delete"`) fails with `step_failed`.
+
+For an update, include the primary key in `values` alongside the columns you want to change. Without `"required": true`, an update whose target row is gone (or outside the caller's write scope) succeeds and changes nothing, and the run continues. Set `"required": true` when the row must exist so the step fails with `not_found` and rolls back the run. `required` has no effect on an insert.
+
+```json
+{
+  "name": "move-order-region",
+  "type": "mutation",
+  "payload": {
+    "table": "orders",
+    "action": "update",
+    "values": {
+      "id": "{{ inputs.orderId }}",
+      "region": "{{ inputs.region }}"
+    },
+    "required": true
+  },
+  "output": "order"
+}
+```
+
+### `transition`
+
+A `transition` step reads the current row, checks that `stateColumn` holds `from` (case-insensitive), and writes only the key and state column through `IWorkflowDataExecutor.TransitionAsync` so the state-machine validator decides whether the transition is allowed.
+
+- **Row missing or in another state**: The step fails with `not_found` and writes nothing.
+- **Another write moved the row in between**: The `UPDATE` matches only while the row still holds `from`, so nothing is written and the step fails with `conflict`.
+- **The state rule or the caller's role refuses the move**: The step fails with `step_failed`.
+
+The table needs a single-column primary key.
+
+```json
+{
+  "name": "paid",
+  "type": "transition",
+  "payload": {
+    "table": "orders",
+    "id": "{{ inputs.orderId }}",
+    "stateColumn": "status",
+    "from": "open",
+    "to": "paid"
+  },
+  "output": "order"
+}
+```
+
+### `policy-check`
+
+A `policy-check` step puts a fixed yes or no in your workflow JSON, so you can switch a workflow off without removing it or mark a point in the trace. It verifies that `table` and `action` strings are present, fails with `step_failed` when `"allowed": false` is set, and otherwise returns `true`.
+
+It never checks the caller or your table policies, so it can't block unauthorized callers on its own. Table and column policies still run on every `query`, `mutation`, `transition`, and `audit` step. To reject a workflow up front before any write runs, check permissions in C# with `IPolicyGateAccessor` before calling `IWorkflowRunner.RunAsync` ([Authorization Policies](/BifrostQL/guides/authorization/)).
+
+```json
+{
+  "name": "check-payment-intent",
+  "type": "policy-check",
+  "payload": {
+    "table": "payments",
+    "action": "insert",
+    "allowed": true
+  }
+}
+```
+
+### `audit`
+
+An `audit` step inserts a row into `audit_log` through `IWorkflowDataExecutor.InsertAsync`. `action`, `entityType`, and `entityId` map to `action`, `entity_type`, and `entity_id` (converted to a string). Optional `summary`, `tenantId`, `actorUserId`, and `createdAt` map to `summary`, `tenant_id`, `actor_user_id`, and `created_at`, writing `NULL` for `actor_user_id` when `actorUserId` is omitted. BifrostQL writes this row directly on the workflow's behalf while keeping the caller's tenant and identity claims, skipping the `audit_log` policy's action allow-list. The step writes its row even when callers have no access to `audit_log` at all. In versions after NuGet `0.4.1326`, `audit_log` is closed to API callers on a host where any table has a `state-column`, until a base rule that names it lists `read` or `create` (see [Scope and lock down the audit log](/BifrostQL/guides/workflow-mutations/#scope-and-lock-down-the-audit-log)). If `audit_log` has a `tenant-filter`, that filter still applies, so a caller without a tenant fails the step and rolls back the run.
+
+```json
+{
+  "name": "audit",
+  "type": "audit",
+  "payload": {
+    "action": "payment.recorded",
+    "entityType": "payments",
+    "entityId": "{{ steps.payment.id }}",
+    "summary": "{{ inputs.summary }}",
+    "tenantId": "{{ inputs.tenantId }}",
+    "actorUserId": "{{ inputs.actorUserId }}",
+    "createdAt": "{{ inputs.createdAt }}"
+  },
+  "output": "audit"
+}
+```
+
+### `branch`
+
+A `branch` step runs inline steps from `then` or `else` based on `condition`. `condition` accepts either a JSON boolean (`true` or `false`) or an object of the form `{ "equals": { "left": <value>, "right": <value> } }`. `left` and `right` resolve templates and are compared as text, where uppercase and lowercase count (a boolean `true` becomes `"True"`). Any other condition shape fails with `step_failed`.
+
+If the selected branch (`then` or `else`) is omitted, the step succeeds and returns `null`. Inline steps share the run's named outputs and appear in its trace before the `branch` entry. If an inline step fails, execution stops and the `branch` step fails with that step's error code and message.
+
+In the example below, `recordAudit` must arrive as a JSON boolean; the text `"true"` takes the `else` steps. The `audit` step writes to `audit_log` (see [Workflow Mutations and Audit Trail](/BifrostQL/guides/workflow-mutations/#the-audit-log) for its columns):
+
+```json
+{
+  "name": "maybe-audit-payment",
+  "type": "branch",
+  "payload": {
+    "condition": {
+      "equals": {
+        "left": "{{ inputs.recordAudit }}",
+        "right": true
+      }
+    },
+    "then": [
+      {
+        "name": "audit",
+        "type": "audit",
+        "payload": {
+          "action": "payment.recorded",
+          "entityType": "payments",
+          "entityId": "{{ steps.payment.id }}"
+        }
+      }
+    ],
+    "else": []
+  }
+}
+```
+
+### `parallel`
+
+A `parallel` step starts every inline step in `steps` together. Because their reads and writes share the run's single transaction, database operations reach the database one at a time. Each branch receives a copy of the prior named outputs, and named outputs written inside a branch don't propagate to sibling branches or later steps.
+
+The trace lists the inner steps before the `parallel` entry in definition order. If any branch fails, the runner waits for all branches to finish and fails the `parallel` step with `step_failed`. Any inner step that didn't run because another one had already failed still appears in the trace with `Workflow step did not run, because another step failed.`.
+
+```json
+{
+  "name": "load-records",
+  "type": "parallel",
+  "payload": {
+    "steps": [
+      {
+        "name": "order",
+        "type": "query",
+        "payload": { "table": "orders", "id": "{{ inputs.orderId }}", "required": true }
+      },
+      {
+        "name": "customer",
+        "type": "query",
+        "payload": { "table": "customers", "id": "{{ inputs.customerId }}", "required": true }
+      }
+    ]
+  },
+  "output": "records"
+}
+```
+
+## Results and errors
+
+`WorkflowRunResult` exposes four properties:
+
+- `Succeeded` is `true` when every step completed.
+- `Outputs` holds the named outputs from steps that declared `output`, or an empty dictionary on failure.
+- `Trace` holds ordered `WorkflowStepTrace` entries (`StepName`, `StepType`, `Succeeded`, `Output`, `Error`) through the last step that ran, and also lists a `parallel` step's inner steps that didn't run because another one had failed.
+- `Error` holds a `WorkflowRunError` (`Code`, `Message`, `StepName`) when `Succeeded` is `false`.
+
+| Error code | `Error.Message` | `Error.StepName` | Cause |
+| --- | --- | --- | --- |
+| `invalid_configuration` | `The server's BifrostQL configuration is invalid; an operator must correct it. The server log names the problem.` | `null` | Table metadata is invalid, or workflow configuration failed to load into the model. The server log names the offending table rule or workflow. |
+| `workflow_not_found` | `Workflow was not found.` | `null` | `name` isn't registered. Passing a null or whitespace name throws `ArgumentException`. |
+| `invalid_input` | `Invalid workflow input.` | `null` | A key listed in `inputs.required` is missing or `null`. |
+| `not_found` | `Workflow row was not found.` | Failing step | A `query` step with `"required": true` returned no row, an update step with `"required": true` changed no row, or a `transition` step found no row or a state other than `from`. |
+| `conflict` | `Workflow step failed.` | Failing step | A concurrent write moved a `transition` row, an executor call threw `BifrostExecutionError` with code `CONFLICT`, or the database reported a unique-key violation. |
+| `step_failed` | `Workflow step failed.` | Failing step | Any other step failure: missing runtime payload field, unsupported `mutation` action, `"allowed": false` on `policy-check`, invalid `branch` condition, failed `parallel` child step, malformed template, denied policy or transition, write to an approval-gated or `operation-id: required` table, or another executor exception. |
+
+When an executor call or template resolution throws, BifrostQL writes a warning to the server log (for example `Workflow step 'stock' (mutation) failed as step_failed.`), while the run's trace carries only the fixed error message. Only `OperationCanceledException` and `ArgumentException` for a null or blank workflow name propagate out of `RunAsync`. Every other exception ends the run with `step_failed`, including an `ArgumentException` from the executor such as a `mutation` whose `values` names an unknown column or a `transition` on a table without a single-column primary key.
+
+## Earlier versions
+
+The endpoint routing rules, required trigger checks, and `schema.name` table names in steps apply to versions after NuGet `0.4.1326`. In versions up to `0.4.1326`, a trigger missing its required keys loads without an error or warning and never runs, and a step can't name its table as `schema.name`. In those versions, a custom route on a host with several endpoints is always refused, and a run started by a write outside HTTP GraphQL uses the `Workflows:Endpoint` database. The caller's permissions apply to workflows started by rows BifrostQL wrote itself from the version after `0.4.1326`.
+
+## Related
+
+- [Workflow Mutations and Audit Trail](/BifrostQL/guides/workflow-mutations/): sidecar C# workflow endpoints, `IBifrostWorkflowExecutor`, `RunInTransactionAsync`, and the `audit_log` table convention.
+- [Server Operations](/BifrostQL/guides/server-operations/): application-defined GraphQL fields that run multiple reads and writes in one transaction.
+- [Metadata-Defined State Machines](/BifrostQL/guides/state-machines/): lifecycle rules enforced by `transition` steps and events that fire `on-state-transition` triggers.
+- [App Metadata Overlay](/BifrostQL/concepts/app-metadata-overlay/): the standalone JSON file format that holds `entities` and `workflows`.
+- [Authorization Policies](/BifrostQL/guides/authorization/): table and column policies enforced on data steps and checked pre-flight with `IPolicyGateAccessor`.

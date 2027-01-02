@@ -1,0 +1,392 @@
+---
+title: "Request Profiles: Multiple APIs from One Endpoint"
+description: "Serve separate GraphQL schemas from one BifrostQL endpoint using request profiles with metadata overlays, role gates, and application modules."
+---
+
+import DemoVideo from '../../../components/DemoVideo.astro';
+
+Suppose your shop runs one SQL Server database for a partner storefront and a staff back office. A BifrostQL request profile is a named version of your API that a caller picks with a header or query parameter. Each profile can layer metadata rules over the base configuration, require a role, and toggle custom C# modules.
+
+Leaving the header off gives the base API unless `?profile=` names one, so keep the base closed to anything you don't want every signed-in caller to reach. Here the base denies every read and write; `products` and its public columns stay visible in the schema, while sensitive tables and columns are hidden. If callers share one schema shape and only need row or column filtering, use policy rules in [Metadata Key Reference](/BifrostQL/reference/metadata-keys/) instead.
+
+<DemoVideo
+  scene="two-apis-profiles"
+  title="One database, two APIs with request profiles"
+  description="Serving a storefront view and a role-gated back-office view over the same shop database from one BifrostQL host."
+/>
+
+## Serve a storefront and a back office
+
+Before step 1, prepare three pieces:
+
+- **A SQL Server database**: Create a fresh database, run the `suppliers` and `products` SQL below (it replaces the Quickstart `products` table with extra `cost`, `tier`, and `supplier_id` columns), then add `customers`, `orders`, and `order_items` from the [Quickstart](/BifrostQL/getting-started/). `tier` is used later in [Modules](#modules).
+- **A BifrostQL host**: Connect a host using `BindStandardConfig` ([Configuration Reference](/BifrostQL/reference/configuration/)) to that database on `http://localhost:5000`.
+- **Bearer auth and two JWT tokens**: Enable [Authentication](/BifrostQL/guides/authentication/) and export `$SAM_TOKEN` (`sam`, no roles) and `$DANA_TOKEN` (`dana`, role `staff`) in your shell.
+
+```sql
+CREATE TABLE suppliers (
+    id INT IDENTITY PRIMARY KEY,
+    name NVARCHAR(100) NOT NULL,
+    contact_mail NVARCHAR(200) NOT NULL
+);
+
+CREATE TABLE products (
+    id INT IDENTITY PRIMARY KEY,
+    name NVARCHAR(100) NOT NULL,
+    price DECIMAL(10, 2) NOT NULL,
+    cost DECIMAL(10, 2) NOT NULL,
+    tier NVARCHAR(20) NOT NULL,
+    supplier_id INT NOT NULL REFERENCES suppliers(id)
+);
+
+INSERT INTO suppliers (name, contact_mail) VALUES
+    ('Northwind Canvas', 'sales@northwind.example'),
+    ('Ember Metalworks', 'orders@ember.example');
+
+INSERT INTO products (name, price, cost, tier, supplier_id) VALUES
+    ('Trail tent', 249.00, 131.00, 'retail', 1),
+    ('Camp stove', 64.50, 28.75, 'retail', 2),
+    ('Headlamp', 32.00, 11.20, 'trade', 2);
+```
+
+### 1. Close the base and add two profiles
+
+Add `BifrostQL:Metadata` and `BifrostQL:Profiles` to `appsettings.json`, then restart the host:
+
+```json
+{
+  "BifrostQL": {
+    "Metadata": [
+      ":root { policy-default: deny }",
+      "dbo.products.cost { visibility: hidden }",
+      "dbo.products.supplier_id { visibility: hidden }",
+      "dbo.suppliers { visibility: hidden }",
+      "dbo.customers { visibility: hidden }",
+      "dbo.orders { visibility: hidden }",
+      "dbo.order_items { visibility: hidden }"
+    ],
+    "Profiles": {
+      "storefront": {
+        "allowWidening": true,
+        "metadata": [ "dbo.products { policy-actions: read }" ]
+      },
+      "back-office": {
+        "requireRole": "staff",
+        "allowWidening": true,
+        "metadata": [
+          "dbo.products { policy-actions: read, update }",
+          "dbo.products.cost { visibility: visible }",
+          "dbo.products.supplier_id { visibility: visible }",
+          "dbo.suppliers { visibility: visible; policy-actions: read }",
+          "dbo.customers { visibility: visible; policy-actions: read }"
+        ]
+      }
+    }
+  }
+}
+```
+
+`:root { policy-default: deny }` denies reads and writes on every table unless a table rule grants actions. `storefront` has no role gate, so every signed-in caller can select it and read public `products` columns. `back-office` requires `staff` and reveals `cost`, `supplier_id`, `suppliers`, and `customers`. It allows reading `suppliers` and `customers` and reading or updating every column of `products`, while `dbo.orders` and `dbo.order_items` stay hidden.
+
+Even without a base rule on `dbo.products`, `:root { policy-default: deny }` closes it, so adding `policy-actions` loosens the base and requires `allowWidening: true`. That flag lifts the entire overlay guard for that profile, covering every protected setting as well as `policy-actions`, so pair it with `requireRole` when opening non-public data ([What a profile cannot change](#what-a-profile-cannot-change)). Without `allowWidening: true`, the host stays up while the endpoint fails to load: every request gets the invalid-configuration error in [Errors](#errors), and the server log names the profile and every blocked rule.
+
+### 2. Query the storefront view
+
+Query `products` as `sam` with `X-BifrostQL-Profile: storefront`:
+
+```bash
+curl -sS -X POST http://localhost:5000/graphql \
+  -H 'Content-Type: application/json' \
+  -H "Authorization: Bearer $SAM_TOKEN" \
+  -H 'X-BifrostQL-Profile: storefront' \
+  -d '{"query":"{ products(sort: [id_asc]) { data { id name price } } }"}'
+```
+
+BifrostQL returns HTTP 200 with the three public products. Prices come back as text (`"249.00"`) because SQL decimals serialize as strings:
+
+```json
+{
+  "data": {
+    "products": {
+      "data": [
+        {"id": 1, "name": "Trail tent", "price": "249.00"},
+        {"id": 2, "name": "Camp stove", "price": "64.50"},
+        {"id": 3, "name": "Headlamp", "price": "32.00"}
+      ]
+    }
+  }
+}
+```
+
+Adding `cost` answers HTTP 200 with `Cannot query field 'cost' on type 'products'.` (`FIELDS_ON_CORRECT_TYPE`). Querying `{ customers { data { name email } } }` returns `Cannot query field 'customers' on type 'database'.` because `customers` stays hidden in the base.
+
+### 3. Read costs and update prices through the back office
+
+Query `products` and linked `suppliers` as `dana` (`staff`) with `X-BifrostQL-Profile: back-office`:
+
+```bash
+curl -sS -X POST http://localhost:5000/graphql \
+  -H 'Content-Type: application/json' \
+  -H "Authorization: Bearer $DANA_TOKEN" \
+  -H 'X-BifrostQL-Profile: back-office' \
+  -d '{"query":"{ products(sort: [id_asc]) { data { name cost suppliers { name contact_mail } } } }"}'
+```
+
+`back-office` returns `cost` and the linked supplier for each product:
+
+```json
+{
+  "data": {
+    "products": {
+      "data": [
+        {"name": "Trail tent", "cost": "131.00", "suppliers": {"name": "Northwind Canvas", "contact_mail": "sales@northwind.example"}},
+        {"name": "Camp stove", "cost": "28.75", "suppliers": {"name": "Ember Metalworks", "contact_mail": "orders@ember.example"}},
+        {"name": "Headlamp", "cost": "11.20", "suppliers": {"name": "Ember Metalworks", "contact_mail": "orders@ember.example"}}
+      ]
+    }
+  }
+}
+```
+
+Update the headlamp price as `dana` through `back-office` (mutations accept a number even though queries return decimals as text):
+
+```bash
+curl -sS -X POST http://localhost:5000/graphql \
+  -H 'Content-Type: application/json' \
+  -H "Authorization: Bearer $DANA_TOKEN" \
+  -H 'X-BifrostQL-Profile: back-office' \
+  -d '{"query":"mutation { products(update: { id: 3, price: 29.50 }) }"}'
+```
+
+The mutation returns `{"data":{"products":3}}` (the updated primary key). Querying product 3 through `storefront` as `sam` returns `{"name":"Headlamp","price":"29.50"}` right away. `SELECT id, name, price, cost FROM products ORDER BY id;` shows row 3 as `3  Headlamp  29.50  11.20`: only `price` changed, and both profiles read the same row.
+
+### 4. Verify the profile boundaries
+
+Run three checks to confirm the profile, closed base, and role gate each hold:
+
+1. **`dana` updates through `storefront`**:
+
+   ```bash
+   curl -sS -X POST http://localhost:5000/graphql \
+     -H 'Content-Type: application/json' \
+     -H "Authorization: Bearer $DANA_TOKEN" \
+     -H 'X-BifrostQL-Profile: storefront' \
+     -d '{"query":"mutation { products(update: { id: 3, price: 1 }) }"}'
+   ```
+
+   This returns `Access denied by authorization policy.` (`ACCESS_DENIED`), because the selected profile governs `staff` too.
+
+2. **`dana` sends no profile**:
+
+   ```bash
+   curl -sS -X POST http://localhost:5000/graphql \
+     -H 'Content-Type: application/json' \
+     -H "Authorization: Bearer $DANA_TOKEN" \
+     -d '{"query":"{ products { data { name price } } }"}'
+   ```
+
+   This returns `Access denied by authorization policy.` (`ACCESS_DENIED`), because the request falls back to the closed base.
+
+3. **`sam` asks for `back-office`**:
+
+   ```bash
+   curl -sS -X POST http://localhost:5000/graphql \
+     -H 'Content-Type: application/json' \
+     -H "Authorization: Bearer $SAM_TOKEN" \
+     -H 'X-BifrostQL-Profile: back-office' \
+     -d '{"query":"{ products { data { name cost } } }"}'
+   ```
+
+   Without `staff`, BifrostQL returns HTTP 200 with `{"errors":[{"message":"Profile requires an additional role."}]}` and never names the role.
+
+## Selecting a profile
+
+Clients pick a profile on each GraphQL request with a header or query parameter:
+
+| Where | Example |
+| --- | --- |
+| Header (checked first) | `X-BifrostQL-Profile: storefront` |
+| Query string | `POST /graphql?profile=storefront` |
+
+When both are sent, the header wins; a blank header falls back to the query string. Values are trimmed and matched case-insensitively.
+
+Requests without a profile, and all requests on hosts without profiles, use the system default profile (`.default`): base `BifrostQL:Metadata`, built-in security modules on, and named application modules off.
+
+Headers and query strings work on HTTP GraphQL (`UseBifrostQL`, `UseBifrostEndpoints`, `UseBifrostGraphQL`, `UseBifrostFrontend`) and binary WebSocket (`UseBifrostBinary`). On a binary WebSocket, BifrostQL reads the profile once at the upgrade and holds it for every message on that connection (BifrostQL doesn't generate a GraphQL subscription type).
+
+Non-GraphQL front doors (pgwire, RESP, LDAP, gRPC, OData, S3, MCP, LLM chat) ignore headers and query strings. They run under a profile only when assigned by `IBifrostAuthContextFactory` or a pinned mount (`BifrostChatOptions.Profile` for [LLM chat](/BifrostQL/guides/llm-chat/#pin-a-profile), `McpAuthOptions.Profile` for [MCP](/BifrostQL/guides/mcp-server/)), whose overlay governs every read and write; otherwise they use `.default`.
+
+## Declaring profiles
+
+`BindStandardConfig` loads `BifrostQL:Profiles` automatically. Manual or code-based setups call `BindProfiles(section)` or `AddProfile(profile)` on `BifrostSetupOptions` or `BifrostMultiDbOptions`:
+
+```csharp
+builder.Services.AddBifrostQL(o => o
+    .BindStandardConfig(builder.Configuration)
+    .AddProfile(new BifrostProfile
+    {
+        Name = "reporting",
+        RequireRole = "analyst",
+        Modules = Array.Empty<string>(),
+        AllowWidening = true,
+        Metadata = new[] { "dbo.orders { visibility: visible; policy-actions: read }" },
+    }));
+```
+
+Configuration accepts only the five keys in [Profile settings](#profile-settings). Any other key stops startup so a typo can't disable a role gate:
+
+```text
+Profile 'partner' in BifrostQL:Profiles has unknown setting(s) 'requireRol'; a profile accepts only 'modules', 'requireRole', 'label', 'metadata', 'allowWidening'.
+```
+
+`requireRole` checks token or cookie role claims with `ClaimsPrincipal.IsInRole` before building the user context, so roles added later by a `user-context-function` or grant resolver won't unlock a profile. Passing `requireRole` only lets the caller select the profile; grants and policies still govern row and column access.
+
+<details>
+<summary>Naming edge cases: reserved names, duplicates, and a literal "default" profile</summary>
+
+- **Reserved names**: Names starting with `.` are reserved for BifrostQL. Registering one throws an `ArgumentException` at startup (`'.partner' is system-reserved; '.'-prefixed profile names are not registrable.`), and requesting one returns `Unknown profile '.default'.`. Registration imposes no other character restrictions.
+- **Duplicate names**: Registering the same name twice (case-insensitively) overwrites the earlier entry (last registration wins).
+- **Literal `default` profile**: Registering a profile named `default` (including a C# `BifrostProfile` whose `Name` stays at its `"default"` default) leaves `.default` unchanged when no profile is sent. It runs only on an explicit `X-BifrostQL-Profile: default` or `?profile=default`; if unregistered, that request returns `Unknown profile 'default'.`.
+
+</details>
+
+## Modules
+
+Built-in security and data-integrity modules (tenant filtering, authorization policy, soft delete, state machine) sit below priority 200 and always run regardless of `modules`. Query observers are never filtered by profile.
+
+`modules` filters only custom modules implementing `IModuleNamed` (`ModuleName`) at priority 200 or higher (the application band). Unnamed application modules run on every request, including `.default`. See [Module System](/BifrostQL/guides/modules/) to build them.
+
+Named profiles handle `modules` in three ways:
+
+- **Omitted (`null`)**: BifrostQL runs every registered named application module, unlike `.default`.
+- **Empty list**: `"modules": []` in JSON or `Modules = Array.Empty<string>()` in C# turns all named application modules off.
+- **Specific names**: BifrostQL runs only the listed modules. If a name isn't registered, BifrostQL logs a startup warning naming the profile, the unknown names, and the registered modules, and the profile still runs without it.
+
+To filter `products` by pricing tier, merge these additions into step 1's config: append `"dbo.products { x-pricing-tier: tier }"` to base `BifrostQL:Metadata`, add `"modules": []` to `storefront` and `back-office`, and add a `partner` profile listing `"my-pricing-module"`:
+
+```json
+{
+  "BifrostQL": {
+    "Metadata": [
+      "dbo.products { x-pricing-tier: tier }"
+    ],
+    "Profiles": {
+      "storefront": {
+        "modules": []
+      },
+      "back-office": {
+        "modules": []
+      },
+      "partner": {
+        "allowWidening": true,
+        "modules": [ "my-pricing-module" ],
+        "metadata": [ "dbo.products { policy-actions: read }" ]
+      }
+    }
+  }
+}
+```
+
+`"modules": []` on `storefront` and `back-office` is required if they shouldn't run `PricingTierFilter`, because omitting `modules` runs every named application module. In this example, the filter is a view the caller chooses: any signed-in caller can still pick `storefront` and see all three rows. To enforce the filter, keep `products` closed in the base (`.default` leaves named application modules off) and give every profile that reads `products` either the filter or a `requireRole`.
+
+Implement `PricingTierFilter` on `SingleColumnFilterTransformerBase` (`IFilterTransformer` and `IModuleNamed`) and register it with `.AddFilterTransformer<PricingTierFilter>()`:
+
+```csharp
+public sealed class PricingTierFilter : SingleColumnFilterTransformerBase
+{
+    public PricingTierFilter() : base("x-pricing-tier", priority: 200) { }
+    public override string ModuleName => "my-pricing-module";
+
+    protected override TableFilter BuildFilter(IDbTable table, string columnName, QueryTransformContext context)
+    {
+        context.UserContext.TryGetValue("pricing_tier", out var raw);
+        var tier = raw is string[] { Length: 1 } one ? one[0] : raw as string ?? "retail";
+        return TableFilterFactory.Equals(table, columnName, tier);
+    }
+}
+```
+
+Token claims arrive in `context.UserContext` as `string[]`, while `TableFilterFactory.Equals` needs one value, so passing the array directly fails with `DATABASE_ERROR` when the parameter is bound. Taking the single element with `TryGetValue` and defaulting to `"retail"` handles both the array shape and a missing claim (which otherwise fails with `KEY_NOT_FOUND`).
+
+When `pat` (JWT claim `pricing_tier: trade`) queries `{ products { data { name tier } } }` with `X-BifrostQL-Profile: partner`, BifrostQL returns `{"name": "Headlamp", "tier": "trade"}`. Callers without `pricing_tier` default to `retail` (`Trail tent` and `Camp stove`). Under `storefront` or `back-office` (`"modules": []`), the filter stays off and returns all three rows.
+
+## Metadata overlays
+
+A profile appends its `metadata` rules after base `BifrostQL:Metadata` and builds its own `IDbModel` and `ISchema`. The host reads the database schema once and shares it. Profiles are registered at startup, so adding a new one needs a restart. Each profile builds lazily on its first request and stays cached until the host stops, so register a fixed set of profiles.
+
+A [schema reload](/BifrostQL/concepts/schema-generation/#reloading-the-schema) rebuilds already-built profiles before swapping the cache while unbuilt profiles stay lazy; `BifrostSetupOptions.ResetSchema` drops the cache outright. Introspection (such as `{ __type(name: "products") { fields { name } } }`) and codegen see the overlaid schema, so send the same `X-BifrostQL-Profile` header during codegen as at runtime.
+
+- **Hiding versus denying a column**: `visibility: hidden` removes the field (`Cannot query field 'cost' on type 'products'.`). A policy rule like `dbo.products { policy-read-deny: price }` keeps the field and refuses queries naming it with `The query references a field that is not permitted by authorization policy.` (`ACCESS_DENIED`).
+- **Root-only rules**: `mutation-forms` works only on `:root`. On a table rule it fails the profile load as an unknown key, and changing it in an overlay requires `allowWidening: true`.
+
+Overlay guard checks run at endpoint load ([What a profile cannot change](#what-a-profile-cannot-change)). Other overlay errors surface on the profile's first request: BifrostQL logs the detail, evicts the failed build so later requests retry, and returns `The requested profile failed to load.`, while other profiles keep serving.
+
+Validate your configuration before deploying with the `bifrost` CLI ([CLI tool](/BifrostQL/getting-started/#cli-tool)), passing a file such as `bifrostql.json` that holds the `BifrostQL` section:
+
+```bash
+bifrost config-validate --config bifrostql.json --connection-string "$BIFROST_CONN"
+```
+
+Always pass `--connection-string`. Without it, `config-validate` only parses JSON (a misspelled setting exits `1`, while a bad metadata key or disallowed overlay exits `0`). With it, BifrostQL builds every profile against the base and exits `1` on model or overlay errors, naming the profile.
+
+## What a profile cannot change
+
+Built-in security modules always run ([Modules](#modules)), and BifrostQL checks every `metadata` overlay at endpoint load so a profile can't weaken base rules. Only the changes below are allowed without `allowWidening: true`:
+
+| Area | Permitted without `allowWidening` | Keys and limits |
+| --- | --- | --- |
+| Presentation and refusal wording | Free to set or change | `label`, `description`, `display-format`, `display-format-preview`, `chat-tool-description`, `write-requires-message`, `write-scope-message`, `policy-write-when-code`, and `fk-requires-code`. |
+| Visibility and policy tightening | Only stricter than the base | `visibility: hidden`, extra schemas in `schema-excluded`, extra columns in `policy-read-deny`, `policy-write-deny`, or `policy-self-deny`, fewer (non-empty) actions in `policy-actions` (the actions kept can't get a wider role list than in the base), and `policy-default: deny`. |
+| Tenant, soft-delete, and concurrency | Add only where the base sets none | `tenant-filter`, `auto-filter`, `concurrency-token`, and `soft-delete` (excluded on tables with `history` or `emit-events`). |
+| Policy scopes and requirements | Add only where the base sets none | `policy-row-scope`, `policy-write-scope`, `read-requires`, `write-requires`, `writable-values`, `policy-write-when` (and `policy-write-when-actions`), `fk-requires`, and `policy-actions` on a table with neither its own policy nor an inherited `:root { policy-default: deny }`. |
+| Links and chat | Add only where the base sets none | `polymorphic-*` links over columns that are neither hidden nor encrypted, and chat table or connector keys where no `chat-connector` is set. |
+| gRPC writes | Turn off only | `grpc-write` can be set to any value other than `enabled` (such as `disabled`) to close gRPC write methods to the profile's callers. A profile can't open them, even with `allowWidening: true`; the base rules must enable the table too. |
+
+Every other key (`deny-mode`, audit, history, approval, encryption, raw SQL, row ceilings, mutation forms, storage, and `x-*` keys) must keep its base value. Changing any of them, even to a stricter value, blocks endpoint load without `allowWidening: true`. See [Metadata Key Reference](/BifrostQL/reference/metadata-keys/) for the full list.
+
+On refusal, the server log names the profile and every disallowed change (`webhook-secret` and `x-*` values are omitted). For example, on a configuration where the base allows `read` on `dbo.products` and hides `dbo.products.cost`, an overlay for `partner` that adds `update` and shows `cost` without `allowWidening: true` logs:
+
+```text
+Profile 'partner' metadata widens the base rules: dbo.products 'policy-actions' changes from 'read' to 'read, update'; dbo.products.cost is hidden in the base and published by the profile. A profile overlay may set labels, descriptions and other presentation keys, add links and chat tables, and tighten tenant, soft-delete, visibility and policy rules; every other key must keep its base value. Remove the change, or set 'allowWidening: true' on the profile to allow it.
+```
+
+`allowWidening: true` lifts this entire check for that profile. Because every signed-in caller can pick an ungated profile, use it without `requireRole` only for public data (like `storefront`). For wider access (like `back-office`), pair it with `requireRole` or assign the profile via `IBifrostAuthContextFactory` (which headers can't override).
+
+## Profile settings
+
+| Setting | `BifrostProfile` property | Type | Default | Meaning |
+| --- | --- | --- | --- | --- |
+| `modules` | `Modules` | `string[]?` | `null` | `null` runs every registered named application module on a named profile, `[]` turns them all off, and a list runs only the named modules ([Modules](#modules)). |
+| `requireRole` | `RequireRole` | `string?` | `null` (no gate) | The caller must hold this role claim to select the profile ([Declaring profiles](#declaring-profiles)). |
+| `label` | `Label` | `string?` | `null` | Host code and tools can read this display name; BifrostQL never sends it in responses. |
+| `metadata` | `Metadata` | `string[]` (JSON) / `IReadOnlyList<string>?` (C#) | `null` (base schema) | BifrostQL appends these rules to `BifrostQL:Metadata` when building this profile's schema. |
+| `allowWidening` | `AllowWidening` | `bool` | `false` | When `true`, BifrostQL lifts the overlay guard so the profile can relax or change protected base rules ([What a profile cannot change](#what-a-profile-cannot-change)). |
+
+In JSON, the property key under `BifrostQL:Profiles` supplies the profile name. In C#, `BifrostProfile.Name` (`string`, default `"default"`) sets it; leaving `Name` at `"default"` registers a literal `default` profile instead of replacing `.default` (see naming edge cases in [Declaring profiles](#declaring-profiles)).
+
+## Errors
+
+Profile errors stop a request before execution and return HTTP `200 OK` (`Content-Type: application/json`) with one `errors` entry and no `extensions.code`. Most GraphQL mounts omit `data`, while `UseBifrostGraphQL` and `UseBifrostFrontend` write `"data":null`:
+
+```json
+{"errors":[{"message":"Profile requires an additional role."}]}
+```
+
+| Situation | `message` |
+| --- | --- |
+| The profile isn't registered | `Unknown profile 'wholesale'.` (echoed only for 1 to 64 letters, digits, `.`, `_`, or `-`; otherwise `Unknown profile.`) |
+| `requireRole` is set and an unauthenticated caller reaches the endpoint | `Profile requires authentication.` |
+| The caller is authenticated and lacks the role | `Profile requires an additional role.` |
+| The profile's metadata overlay fails to load on first request | `The requested profile failed to load.` |
+| A profile violates the overlay rules at endpoint load without `allowWidening: true` | `The server's BifrostQL configuration is invalid; an operator must correct it. The server log names the problem.` |
+
+When authentication is enabled, anonymous requests stop with an empty HTTP `401` before profiles run. `Profile requires authentication.` appears only on a host that doesn't require sign-in, where anonymous callers can still reach profiles with no `requireRole`.
+
+Except for echoing a valid unknown profile name, these messages never reveal internal details or the required role. Clients should treat them as configuration or permission errors and shouldn't retry them.
+
+## Related
+
+- [Module System](/BifrostQL/guides/modules/): Learn how to write custom application-band transformers, pick priority bands, and configure observers.
+- [Metadata Key Reference](/BifrostQL/reference/metadata-keys/): Look up every visibility, policy, tenant, and `:root` key an overlay can use.
+- [Configuration Reference](/BifrostQL/reference/configuration/): Read the full `BifrostQL` configuration section and host options.
+- [Authentication](/BifrostQL/guides/authentication/): Configure JWT bearer tokens and role claims for `requireRole`.

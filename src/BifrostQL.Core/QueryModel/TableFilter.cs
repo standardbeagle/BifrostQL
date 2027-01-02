@@ -288,7 +288,14 @@ namespace BifrostQL.Core.QueryModel
         /// <paramref name="Collation"/> for <see cref="ISqlDialect.PlanTextComparison"/>)
         /// that were previously threaded as separate arguments.
         /// </summary>
-        internal readonly record struct FilterColumnRef(string? Table, string Field, string? ColumnType, string? Collation = null);
+        internal readonly record struct FilterColumnRef(string? Table, string Field, string? ColumnType, string? Collation = null)
+        {
+            /// <summary>The model column, where the caller has it: decides whether a zero date counts as null (<see cref="NoDate"/>).</summary>
+            public ColumnDto? Column { get; private init; }
+
+            public static FilterColumnRef Of(string? table, ColumnDto column)
+                => new(table, column.DbName, column.ParameterDataType, column.Collation) { Column = column };
+        }
 
         /// <summary>Coarse operator families used to dispatch a single predicate.</summary>
         private enum OperatorKind { WildcardLike, RawLike, InList, Between, Comparison }
@@ -332,9 +339,9 @@ namespace BifrostQL.Core.QueryModel
 
             // Handle NULL comparisons (no parameters needed)
             if (op == FilterOperators.Eq && value == null)
-                return new ParameterizedSql($"{columnRef} IS NULL", Array.Empty<SqlParameterInfo>());
+                return new ParameterizedSql(NoDate.IsNull(dialect, column.Column, columnRef), Array.Empty<SqlParameterInfo>());
             if (op == FilterOperators.Neq && value == null)
-                return new ParameterizedSql($"{columnRef} IS NOT NULL", Array.Empty<SqlParameterInfo>());
+                return new ParameterizedSql(NoDate.IsNotNull(dialect, column.Column, columnRef), Array.Empty<SqlParameterInfo>());
 
             // The schema-advertised `_null: Boolean` operator: `_null: true` tests
             // for NULL, `_null: false` for NOT NULL. It never binds a parameter and
@@ -343,9 +350,17 @@ namespace BifrostQL.Core.QueryModel
             {
                 var wantsNull = value is not bool b || b;
                 return new ParameterizedSql(
-                    $"{columnRef} IS {(wantsNull ? "" : "NOT ")}NULL", Array.Empty<SqlParameterInfo>());
+                    wantsNull ? NoDate.IsNull(dialect, column.Column, columnRef) : NoDate.IsNotNull(dialect, column.Column, columnRef),
+                    Array.Empty<SqlParameterInfo>());
             }
 
+            var comparison = CompareWithValue(dialect, parameters, column, columnRef, op, value);
+            return new ParameterizedSql(NoDate.Compared(dialect, column.Column, columnRef, comparison.Sql), comparison.Parameters);
+        }
+
+        private static ParameterizedSql CompareWithValue(
+            ISqlDialect dialect, SqlParameterCollection parameters, FilterColumnRef column, string columnRef, string op, object? value)
+        {
             // Handle FieldRef (column-to-column comparison, no parameters)
             if (value is FieldRef fieldRef)
             {
@@ -623,8 +638,9 @@ namespace BifrostQL.Core.QueryModel
                 // holding a character the collation ignores must not match the value without it.
                 var scoped = Table is not null && Table.ColumnLookup.TryGetValue(ColumnName, out var found) ? found : null;
                 return GetSingleFilterParameterized(
-                    dialect, parameters, table: null, field: ColumnName, op: Next.RelationName, value: Next.Value,
-                    columnType: scoped?.ParameterDataType, columnCollation: scoped?.Collation);
+                    dialect, parameters,
+                    scoped is null ? new FilterColumnRef(null, ColumnName, null) : FilterColumnRef.Of(null, scoped),
+                    Next.RelationName, Next.Value);
             }
 
             throw new BifrostExecutionError(
@@ -717,7 +733,7 @@ namespace BifrostQL.Core.QueryModel
                     : table.ColumnLookup.TryGetValue(ColumnName, out var byDb) ? byDb
                     : throw new BifrostExecutionError(
                         $"Filter references unknown column '{ColumnName}' on table '{TableName}'.");
-                var leaf = GetSingleFilterParameterized(dialect, parameters, alias ?? TableName, column.DbName, Next.RelationName, Next.Value, column.ParameterDataType, column.Collation);
+                var leaf = GetSingleFilterParameterized(dialect, parameters, FilterColumnRef.Of(alias ?? TableName, column), Next.RelationName, Next.Value);
                 return new FilterParts("", leaf.Sql, leaf.Parameters.ToList());
             }
 
@@ -979,7 +995,7 @@ namespace BifrostQL.Core.QueryModel
                         }
                         else
                         {
-                            var filterResult = GetSingleFilterParameterized(dialect, parameters, link.ParentTable.DbName, parentColumn.DbName, filter.Next!.RelationName, filter.Next.Value, parentColumn.ParameterDataType, parentColumn.Collation);
+                            var filterResult = GetSingleFilterParameterized(dialect, parameters, FilterColumnRef.Of(link.ParentTable.DbName, parentColumn), filter.Next!.RelationName, filter.Next.Value);
                             return (
                                 RelationshipSubquery(link, dialect, scope.Joins, new[] { filterResult.Sql, scope.Where }),
                                 filterResult.Parameters.Concat(scope.Parameters).ToList());
@@ -1026,7 +1042,7 @@ namespace BifrostQL.Core.QueryModel
                 // render correctly and receive dialect casts (see ResolveRelationshipColumn).
                 var parentColumn = ResolveRelationshipColumn(link, filter.ColumnName);
                 return GetSingleFilterParameterized(
-                    dialect, parameters, link.ParentTable.DbName, parentColumn.DbName, rel.RelationName, rel.Value, parentColumn.ParameterDataType, parentColumn.Collation);
+                    dialect, parameters, FilterColumnRef.Of(link.ParentTable.DbName, parentColumn), rel.RelationName, rel.Value);
             }
 
             throw new BifrostExecutionError(

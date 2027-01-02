@@ -1,0 +1,101 @@
+WEBVTT
+
+00:00:00.000 --> 00:00:02.540
+Here's a shop's orders table in SQL Server.
+
+00:00:02.540 --> 00:00:04.312
+Sam meant to cancel order one,
+
+00:00:04.612 --> 00:00:07.588
+but their request cancels one, four, and five.
+
+00:00:09.061 --> 00:00:11.206
+There's no Control Z for a saved row.
+
+00:00:11.206 --> 00:00:13.236
+Normally you'd dig through a backup
+
+00:00:13.236 --> 00:00:15.555
+or write old values back. We'll undo it.
+
+00:00:16.960 --> 00:00:19.496
+The shop's screens write through BifrostQL,
+
+00:00:19.496 --> 00:00:21.030
+a .NET library that serves
+
+00:00:21.030 --> 00:00:22.976
+your SQL schema as a GraphQL API.
+
+00:00:22.976 --> 00:00:25.453
+This rule keeps changes to orders undoable
+
+00:00:25.453 --> 00:00:28.284
+for ninety days, bumping the version every save.
+
+00:00:29.686 --> 00:00:32.084
+BifrostQL logged change set one inside Sam's
+
+00:00:32.084 --> 00:00:34.318
+transaction: each row's before and after,
+
+00:00:34.318 --> 00:00:36.552
+in tables you add with SQL from the docs.
+
+00:00:36.852 --> 00:00:38.949
+Only BifrostQL writes are logged,
+
+00:00:38.949 --> 00:00:40.792
+so a direct SQL update isn't.
+
+00:00:42.296 --> 00:00:43.856
+Before Sam notices,
+
+00:00:44.206 --> 00:00:46.714
+Dana refunds order four in the shop's app.
+
+00:00:46.714 --> 00:00:48.744
+Putting every old value back would
+
+00:00:48.744 --> 00:00:51.072
+wipe out the refund. That's two messes.
+
+00:00:52.612 --> 00:00:55.025
+Sam sends undo for change set one. It only
+
+00:00:55.025 --> 00:00:57.898
+changes rows still at version two from Sam's save,
+
+00:00:57.898 --> 00:00:59.966
+but Dana bumped order four to three.
+
+00:01:00.316 --> 00:01:01.990
+Two rows revert, with order
+
+00:01:01.990 --> 00:01:03.664
+four flagged as a conflict.
+
+00:01:04.160 --> 00:01:06.038
+One and five are open again,
+
+00:01:06.038 --> 00:01:07.714
+and four stayed refunded.
+
+00:01:07.714 --> 00:01:09.726
+Undo left Dana's change alone.
+
+00:01:11.511 --> 00:01:13.307
+Now Sam cancels only order
+
+00:01:13.307 --> 00:01:14.964
+one, the one they meant.
+
+00:01:15.462 --> 00:01:17.027
+That leaves one order canceled,
+
+00:01:17.027 --> 00:01:18.996
+and Dana's refund is still right there.
+
+00:01:19.750 --> 00:01:22.355
+If a mistake gets saved, you can take it back.
+

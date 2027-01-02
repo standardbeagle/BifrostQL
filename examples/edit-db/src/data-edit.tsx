@@ -17,7 +17,7 @@ import { tableWriteAccess } from "./lib/table-access";
 import { isComposite } from "./lib/fk";
 import { isDateColumn, isDateTimeColumn, toDateInputValue, preserveUntouchedDateValues } from "./lib/date-input";
 import { useReportUnsavedEdits } from "./hooks/useUnsavedEdits";
-import { dbSuppliesInsertValue, isFieldRequired, offersExplicitNull, restoreBlankNulls } from "./lib/mutation-payload";
+import { dbSuppliesInsertValue, isFieldRequired, isUntouched, offersExplicitNull, restoreBlankNulls } from "./lib/mutation-payload";
 import { matchesLabel } from "./lib/label-match";
 import { useFkSearch } from "./hooks/useFkSearch";
 import { FkSearchBox, cutListText } from "./components/fk-list-search";
@@ -84,10 +84,14 @@ export function guardSelectClear(onChange: (val: string) => void): (val: string)
 /**
  * Shared onSubmit/onBlur validators for a form field — client and server enforce
  * identical rules through validateFieldValue, and blur gives per-field feedback
- * before the user hits Save.
+ * before the user hits Save. An update judges only the fields it would send
+ * (changedFields); an insert judges them all.
  */
-function fieldValidators(column: Column, isRequired: boolean) {
-    const validate = ({ value }: { value: unknown }) => validateFieldValue(column, value, isRequired);
+function fieldValidators(column: Column, isRequired: boolean, isInsert: boolean) {
+    const validate = ({ value, fieldApi }: { value: unknown; fieldApi: AnyFieldApi }) =>
+        !isInsert && isUntouched(value, fieldApi.form.options.defaultValues?.[column.name])
+            ? undefined
+            : validateFieldValue(column, value, isRequired);
     // As the reader types, a value the column cannot take ("12abc" in a number)
     // reads as an error at once, as the grid's inline edit refuses it (R1-06).
     // An empty field waits for blur or submit, so a required field does not
@@ -793,15 +797,16 @@ function EditField({ column, join, fkRole, form, schema, isInsert = false }: Edi
                 column={column}
                 form={form}
                 isRequired={isRequired}
+                isInsert={isInsert}
             />
         );
     }
 
     if (join && schema) {
         if (fkRole === 'anchor-composite') {
-            return <CompositeParentField column={column} join={join} form={form} schema={schema} isRequired={isRequired} />;
+            return <CompositeParentField column={column} join={join} form={form} schema={schema} isRequired={isRequired} isInsert={isInsert} />;
         }
-        return <ParentField column={column} join={join} form={form} schema={schema} isRequired={isRequired} />;
+        return <ParentField column={column} join={join} form={form} schema={schema} isRequired={isRequired} isInsert={isInsert} />;
     }
 
     // Determine input type based on schema metadata or paramType. Datetime columns get a
@@ -822,7 +827,7 @@ function EditField({ column, join, fkRole, form, schema, isInsert = false }: Edi
     return (
         <form.Field
             name={name}
-            validators={fieldValidators(column, isRequired)}
+            validators={fieldValidators(column, isRequired, isInsert)}
             children={(field: AnyFieldApi) => {
                 const { ariaProps } = fieldA11y(field, errorId);
                 const explicitNull = offersExplicitNull(column);
@@ -885,9 +890,10 @@ interface EnumFieldProps {
     column: Column;
     form: AnyReactFormApi;
     isRequired: boolean;
+    isInsert: boolean;
 }
 
-function EnumField({ column, form, isRequired }: EnumFieldProps) {
+function EnumField({ column, form, isRequired, isInsert }: EnumFieldProps) {
     const name = column.name;
     const enumValues = column.enumValues || [];
     // Same trust rule as grid cells: labels only when they line up 1:1.
@@ -898,7 +904,7 @@ function EnumField({ column, form, isRequired }: EnumFieldProps) {
     return (
         <form.Field
             name={name}
-            validators={fieldValidators(column, isRequired)}
+            validators={fieldValidators(column, isRequired, isInsert)}
             children={(field: AnyFieldApi) => {
                 const { ariaProps } = fieldA11y(field, errorId);
                 return (
@@ -1039,7 +1045,7 @@ function ContentField({ column, form, isInsert = false }: { column: Column; form
     return (
         <form.Field
             name={name}
-            validators={fieldValidators(column, isRequired)}
+            validators={fieldValidators(column, isRequired, isInsert)}
             children={(field: AnyFieldApi) => {
                 const { hasError } = fieldA11y(field, errorId);
                 return (
@@ -1144,9 +1150,10 @@ interface ParentFieldProps {
     form: AnyReactFormApi;
     schema: SchemaContextValue;
     isRequired: boolean;
+    isInsert: boolean;
 }
 
-function ParentField({ column, join, form, schema, isRequired }: ParentFieldProps) {
+function ParentField({ column, join, form, schema, isRequired, isInsert }: ParentFieldProps) {
     const name = column.name;
     const destColumn = join.destinationColumnNames[0];
     const { search, setSearch, debounced, open, onOpenChange } = useFkSearch();
@@ -1189,7 +1196,7 @@ function ParentField({ column, join, form, schema, isRequired }: ParentFieldProp
     return (
         <form.Field
             name={name}
-            validators={fieldValidators(column, isRequired)}
+            validators={fieldValidators(column, isRequired, isInsert)}
             children={(field: AnyFieldApi) => (
                 <FkSelectShell
                     field={field}
@@ -1230,6 +1237,7 @@ interface CompositeParentFieldProps {
     form: AnyReactFormApi;
     schema: SchemaContextValue;
     isRequired: boolean;
+    isInsert: boolean;
 }
 
 /**
@@ -1237,7 +1245,7 @@ interface CompositeParentFieldProps {
  * column); selecting a parent row writes every `join.sourceColumnNames[i]` on the
  * form to the matching destination column value. Member columns render no input.
  */
-function CompositeParentField({ column, join, form, schema, isRequired }: CompositeParentFieldProps) {
+function CompositeParentField({ column, join, form, schema, isRequired, isInsert }: CompositeParentFieldProps) {
     const sourceCols = useMemo(() => join.sourceColumnNames ?? [], [join.sourceColumnNames]);
     const destCols = useMemo(() => join.destinationColumnNames ?? [], [join.destinationColumnNames]);
 
@@ -1297,7 +1305,7 @@ function CompositeParentField({ column, join, form, schema, isRequired }: Compos
     return (
         <form.Field
             name={column.name}
-            validators={fieldValidators(column, isRequired)}
+            validators={fieldValidators(column, isRequired, isInsert)}
             children={(field: AnyFieldApi) => (
                 <FkSelectShell
                     field={field}

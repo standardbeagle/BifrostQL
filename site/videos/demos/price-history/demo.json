@@ -1,6 +1,6 @@
 {
   "name": "price-history",
-  "posterAt": 45.0,
+  "posterAt": 51.0,
   "setup": {
     "upstream": "./upstream.mjs",
     "waitFor": "http://127.0.0.1:5541/",
@@ -18,57 +18,57 @@
     },
     {
       "id": "card-outro",
-      "title": "Track API changes in one table",
-      "sub": "BifrostQL reads your SQL database, serves it as a GraphQL API, and can log opted-in table edits to a history table."
+      "title": "Keep a history of API changes",
+      "sub": "BifrostQL is a .NET library that serves your SQL database as a GraphQL API and can keep a history of who changed which column."
     }
   ],
   "narration": {
     "segments": [
       {
         "id": "n1",
-        "text": "This is the shop's products table. Dana runs the shop, and the trail tent was 249 yesterday. <#0.2#> Now it's 219, and the row only keeps the new price. She can't tell who changed it."
+        "text": "This is Dana's products table. She saw the trail tent at 249 yesterday, <#0.2#> and now it's 219. The row only keeps the new price. Next time, how does she know who changed the price and when?"
       },
       {
         "id": "n2",
-        "text": "To keep a trail, we add one __history table. BifrostQL reads the shop's SQL database and serves it as a GraphQL API. Two rules set __history and the sign-in key, then track name and price on products."
+        "text": "BifrostQL serves this SQL database as a GraphQL API. We add a history table and two rules. One says where the history goes and that the signed-in user is recorded. The other tracks name and price."
       },
       {
         "id": "n3",
-        "text": "Dana lowers the tent to 199. Then Sam, who sells for the shop, raises it to 219. Both API updates return 1, the product key."
+        "text": "The price was set back to 249 before the history starts. Now Dana and Sam each change it once: Dana lowers it to 199, and Sam raises it to 219. Their names come from their sign-in."
       },
       {
         "id": "n4",
-        "text": "Dana queries productsHistory for product 1. <#0.2#> Two rows return with timestamps: Dana moved it from 249 to 199, and Sam moved it from 199 to 219.",
+        "text": "We query productsHistory for product 1. <#0.2#> There are two rows, each with a timestamp: Dana from 249 to 199, then Sam from 199 to 219.",
         "minimax": {
           "emotion": "happy"
         }
       },
       {
         "id": "n5",
-        "text": "Stock edits write no row, since only name and price opted in. Sending 219 again adds nothing. <#0.15#> You'll appreciate that when stock moves all day."
+        "text": "Nobody wants a row per sale. A stock change saves either way. Only the history has no row for it, because the rule tracks name and price. Sending 219 again saves too, <#0.2#> so we still have two rows."
       },
       {
         "id": "n6",
-        "text": "Sam tries to blame Dana, sending 218 with actor set to Dana. <#0.2#> He gets \"Unknown field.\" The server won't take his word for it. That name comes from the sign-in.",
+        "text": "Can someone fake the name? Sam sends 218 with actor set to Dana. <#0.2#> The API rejects it with \"In field 'actor': Unknown field.\" A request can't put another name on a change.",
         "minimax": {
           "emotion": "happy"
         }
       },
       {
         "id": "n7",
-        "text": "Here's the limit. Someone sets the tent to 1 in SQL Server. <#0.25#> A change made directly in SQL leaves no row, so productsHistory still has two.",
+        "text": "Here's the limit. Someone sets the tent to 1 in SQL Server. <#0.25#> Direct SQL leaves no row, so productsHistory still has two.",
         "minimax": {
           "emotion": "calm"
         }
       },
       {
         "id": "n8",
-        "text": "Dana fixes it through the API, so a third row logs Dana from 1 to 249. <#0.2#> No earlier row ended at 1, so the gap shows, though the trail can't say who made it."
+        "text": "Dana sets it back to 249 through the API, so row three goes from 1 to 249. <#0.2#> Row two ended at 219. The gap only shows once the next API change comes, and direct SQL has no name."
       },
       {
         "id": "n9",
         "at": "card-outro+0.35",
-        "text": "Now Dana can see who changed the price through the API."
+        "text": "Tracked API changes record who and when. Direct SQL has no name."
       }
     ]
   }

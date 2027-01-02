@@ -2638,11 +2638,9 @@ namespace BifrostQL.Core.Model
             /// own pending change (when they also hold the <see cref="ApproverRole"/>).
             /// Defaults to <c>true</c>. Accepts <c>true</c>, <c>yes</c>, <c>on</c>, <c>1</c>,
             /// <c>enabled</c> or <c>false</c>, <c>no</c>, <c>off</c>, <c>0</c>, <c>disabled</c>
-            /// (case-insensitive); any other value refuses model load.
-            /// <para>
-            /// Also read with <c>hold-events: until-approved</c>, where it covers approving and
-            /// rejecting the held change. Refused at model load on a table that has neither key.
-            /// </para>
+            /// (case-insensitive); any other value refuses model load. It also covers approving and
+            /// rejecting a change held by <c>hold-events: until-approved</c>, and is refused at model
+            /// load on a table with neither <c>approval: enabled</c> nor that hold.
             /// <para>The tokens are <see cref="TrueValues"/> and <see cref="FalseValues"/>.</para>
             /// </summary>
             public const string SelfApprove = "self-approve";

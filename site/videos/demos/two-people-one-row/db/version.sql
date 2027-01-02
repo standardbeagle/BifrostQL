@@ -1,0 +1,1 @@
+ALTER TABLE orders ADD version INT NOT NULL DEFAULT 1;

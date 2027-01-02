@@ -559,6 +559,8 @@ namespace BifrostQL.Core.Resolvers
 
             var tableRef = dialect.TableReference(table.TableSchema, table.DbName);
 
+            var columns = table.ColumnLookup;
+
             // (1) Discover the distinct pivot-column values WITHIN scope, then guard
             // cardinality — a hard error above the cap, never a silent truncation. The
             // discovery query is bounded to MaxPivotColumns + 1 rows so a high-cardinality
@@ -566,7 +568,7 @@ namespace BifrostQL.Core.Resolvers
             // millions of values — into memory before the cardinality guard below runs; the
             // +1 keeps the over-limit case distinguishable so the guard still fires.
             var distinctSql = PivotSqlGenerator.GenerateDistinctValuesSql(
-                dialect, config.PivotColumn, tableRef, filter, limit: request.MaxPivotColumns + 1);
+                dialect, config.PivotColumn, tableRef, filter, request.MaxPivotColumns + 1, columns);
             var (_, distinctRows) = await ExecuteRawAsync(connFactory, distinctSql, cancellationToken);
             if (distinctRows.Count > request.MaxPivotColumns)
                 throw new BifrostExecutionError(
@@ -614,8 +616,8 @@ namespace BifrostQL.Core.Resolvers
             // truncation sentinel), and a page past the ceiling is dropped and reported as
             // `truncated`.
             var window = RowProbeWindow.For(_dbModel, request.Limit ?? -1);
-            var rowKeyOrder = config.GroupByColumns.Select(dialect.EscapeIdentifier).ToList();
-            var pivotSql = PivotSqlGenerator.GeneratePivot(dialect, config, tableRef, pivotValues, filter, table.ColumnLookup[config.ValueColumn].DataType)
+            var rowKeyOrder = config.GroupByColumns.Select(c => PivotSqlGenerator.ColumnSql(dialect, c, columns)).ToList();
+            var pivotSql = PivotSqlGenerator.GeneratePivot(dialect, config, tableRef, pivotValues, filter, table.ColumnLookup[config.ValueColumn].DataType, columns)
                 .Append(dialect.Pagination(rowKeyOrder, offset: null, limit: window.Fetch));
             var (pivotIndex, pivotRows) = await ExecuteRawAsync(connFactory, pivotSql, cancellationToken);
             var truncated = window.HasMore(pivotRows.Count);

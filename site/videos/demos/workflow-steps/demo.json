@@ -1,0 +1,81 @@
+{
+  "name": "workflow-steps",
+  "posterAt": 45.0,
+  "setup": {
+    "upstream": "./upstream.mjs",
+    "waitFor": "http://127.0.0.1:5491/",
+    "upstreamReadyMs": 180000
+  },
+  "segments": [
+    {
+      "id": "film",
+      "type": "browser",
+      "raw": true,
+      "contentFrame": "app",
+      "url": "http://127.0.0.1:5491/",
+      "script": "./segments/film.mjs",
+      "keep": [
+        [
+          "mark:open",
+          "end"
+        ]
+      ],
+      "endAt": "mark:tagline-0.7"
+    },
+    {
+      "id": "card-outro",
+      "title": "All the steps, or none",
+      "sub": "BifrostQL is a .NET library that serves your SQL schema as a GraphQL API and runs multi-step workflows in one database transaction."
+    }
+  ],
+  "narration": {
+    "segments": [
+      {
+        "id": "n1",
+        "text": "In this shop's SQL Server, order 5 is paid, <#0.2#> and it has two payments in the table."
+      },
+      {
+        "id": "n2",
+        "text": "Ana in accounts pressed Pay twice because nothing seemed to happen. Payment and status were separate requests, so the second press saved another payment."
+      },
+      {
+        "id": "n3",
+        "text": "BifrostQL is a .NET library that serves your SQL schema as a GraphQL API. It also runs the steps in workflows.json as one transaction. Step one writes the payment. Step two moves the order from open to paid."
+      },
+      {
+        "id": "n4",
+        "text": "In Program.cs, the app's own route for the Pay button starts the workflow."
+      },
+      {
+        "id": "n5",
+        "text": "Ana pays order 4, which is still open. The route answers <#0.2#> 200, and the order's paid, with one payment.",
+        "minimax": {
+          "emotion": "happy"
+        }
+      },
+      {
+        "id": "n6",
+        "text": "Ana presses Pay again. Step one writes another payment, but step two can't find an open order, so the route returns <#0.25#> 409."
+      },
+      {
+        "id": "n7",
+        "text": "Order 4 still has <#0.2#> one payment. SQL Server did issue payment number 4, yet no row has it. When step two failed, step one rolled back.",
+        "minimax": {
+          "emotion": "happy"
+        }
+      },
+      {
+        "id": "n8",
+        "text": "Here's one limit: this workflow writes the amount it's given. To work it out in code, write a server operation in C#.",
+        "minimax": {
+          "emotion": "calm"
+        }
+      },
+      {
+        "id": "n9",
+        "at": "card-outro+0.35",
+        "text": "Ana pressed Pay twice, and order 4 has one payment."
+      }
+    ]
+  }
+}

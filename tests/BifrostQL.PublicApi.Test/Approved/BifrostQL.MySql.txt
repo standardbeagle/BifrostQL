@@ -63,6 +63,7 @@ namespace BifrostQL.MySql
         public override string TextContainsExactly(string textExpression, string parameterReference) { }
         public override string UtcNowPlusSecondsSql(int seconds) { }
         public override BifrostQL.Core.Resolvers.RawSqlValidationResult ValidateReadOnlySql(string sql) { }
+        public override string? ZeroDatePredicate(string columnReference, string dataType) { }
     }
     public sealed class MySqlSchemaReader : BifrostQL.Core.Model.ISchemaReader, BifrostQL.Core.Model.ITableGrantReader
     {

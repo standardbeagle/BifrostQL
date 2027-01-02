@@ -746,10 +746,10 @@ SQL Server:
 
 ```sql
 CREATE TABLE operation_ids (
-    tenant       NVARCHAR(200)  NOT NULL,
-    caller       NVARCHAR(200)  NOT NULL,
-    operation_id NVARCHAR(200)  NOT NULL,
-    field_name   NVARCHAR(128)  NOT NULL,
+    tenant       NVARCHAR(200) COLLATE Latin1_General_100_BIN2 NOT NULL,
+    caller       NVARCHAR(200) COLLATE Latin1_General_100_BIN2 NOT NULL,
+    operation_id NVARCHAR(200) COLLATE Latin1_General_100_BIN2 NOT NULL,
+    field_name   NVARCHAR(128) COLLATE Latin1_General_100_BIN2 NOT NULL,
     table_name   NVARCHAR(256)  NOT NULL,
     action       NVARCHAR(16)   NOT NULL,
     target_key   NVARCHAR(400)  NOT NULL,
@@ -778,7 +778,62 @@ CREATE TABLE operation_ids (
 );
 ```
 
-On MySQL, the composite key must fit InnoDB's 3072-byte limit (768 `utf8mb4` characters across all four columns), for example `VARCHAR(200)` for `tenant`, `caller`, and `operation_id`, and `VARCHAR(128)` for `field_name`.
+MySQL:
+
+```sql
+CREATE TABLE operation_ids (
+    tenant       VARCHAR(200) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+    caller       VARCHAR(200) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+    operation_id VARCHAR(200) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+    field_name   VARCHAR(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+    table_name   VARCHAR(256) NOT NULL,
+    action       VARCHAR(16)  NOT NULL,
+    target_key   TEXT         NOT NULL,
+    input_hash   VARCHAR(128) NOT NULL,
+    result       LONGTEXT     NULL,
+    created_at   DATETIME(6)  NOT NULL,
+    PRIMARY KEY (tenant, caller, operation_id, field_name)
+);
+```
+
+The composite key must fit InnoDB's 3072-byte limit (768 `utf8mb4` characters across all four columns).
+
+A recorded result answers only the exact key it was written under: tenant, caller, operation id, and field name, character for character. In versions after NuGet `0.4.1326`, a write whose key differs from a recorded one only in a way the store's collation ignores is refused with `OPERATION_ID_REUSED` and writes nothing. The server logs a warning when that happens, and at startup when the collation's name shows that it ignores case or accents. With the binary collations above, keys that differ in case or accents each get their own record. SQL Server and MySQL ignore trailing spaces under these collations too, so there such a write is refused.
+
+<details>
+<summary>Change an existing SQL Server or MySQL store</summary>
+
+Stop writes that carry operation ids first. Existing records stay.
+
+SQL Server:
+
+```sql
+SET XACT_ABORT ON;
+BEGIN TRANSACTION;
+DECLARE @drop NVARCHAR(MAX) = (
+    SELECT N'ALTER TABLE dbo.operation_ids DROP CONSTRAINT ' + QUOTENAME(name)
+    FROM sys.key_constraints
+    WHERE parent_object_id = OBJECT_ID(N'dbo.operation_ids') AND type = 'PK');
+EXEC (@drop);
+ALTER TABLE dbo.operation_ids ALTER COLUMN tenant       NVARCHAR(200) COLLATE Latin1_General_100_BIN2 NOT NULL;
+ALTER TABLE dbo.operation_ids ALTER COLUMN caller       NVARCHAR(200) COLLATE Latin1_General_100_BIN2 NOT NULL;
+ALTER TABLE dbo.operation_ids ALTER COLUMN operation_id NVARCHAR(200) COLLATE Latin1_General_100_BIN2 NOT NULL;
+ALTER TABLE dbo.operation_ids ALTER COLUMN field_name   NVARCHAR(128) COLLATE Latin1_General_100_BIN2 NOT NULL;
+ALTER TABLE dbo.operation_ids ADD PRIMARY KEY NONCLUSTERED (tenant, caller, operation_id, field_name);
+COMMIT;
+```
+
+MySQL:
+
+```sql
+ALTER TABLE operation_ids
+    MODIFY tenant       VARCHAR(200) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+    MODIFY caller       VARCHAR(200) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+    MODIFY operation_id VARCHAR(200) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+    MODIFY field_name   VARCHAR(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL;
+```
+
+</details>
 
 Next, point `operation-id-store` at the table, hide the store with `visibility: hidden` (it holds write results across all tenants), and opt `orders` in:
 
@@ -902,6 +957,7 @@ Every protocol that accepts an operation id writes to the same store, so retries
 | Blank id, or id longer than 200 characters | `INVALID_VALUE`, nothing written |
 | `Idempotency-Key` header sent more than once | HTTP 400 (`The Idempotency-Key header must carry exactly one value.`) |
 | Known id sent with a different table, verb, target key, or arguments | `OPERATION_ID_REUSED` (`This operation id was already used for a different write.`), nothing written or replayed |
+| Id, caller, tenant, or field name that differs from a recorded key only in a way the store's collation ignores | `OPERATION_ID_REUSED`, nothing written or replayed |
 | Retry of a write that affected zero rows | Recorded answer (`0`), nothing written |
 | Id sent on `sync`, `delta`, or `updateWhere` | `OPERATION_ID_UNSUPPORTED` (`This mutation cannot record an operation id.`), nothing written |
 | Id sent on a `save` whose tree reaches an `approval` table | `OPERATION_ID_UNSUPPORTED`, nothing written |

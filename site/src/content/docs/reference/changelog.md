@@ -25,6 +25,11 @@ their fixes are in the full changelog.
 
 ### Changed
 
+- **An operation id record answers only the exact key it was written under:** tenant, caller, operation id and field
+  name, character for character. A write whose key differs from a recorded one only in a way the store's collation
+  ignores is refused with `OPERATION_ID_REUSED` and writes nothing. The server logs a warning then, and at startup
+  when the collation's name shows that it ignores case or accents. Hosts need no change. The [operation id guide](/BifrostQL/guides/mutations/#operation-ids)
+  now creates the SQL Server and MySQL tables with binary collations, and has the statements for an existing table.
 - **A foreign key of 0 that names no row reads as no link in the editor.** A database without constraints often stores 0
   for "none": WordPress does for every post with no parent, and the grid marked each one "no match" in red. In a
   numeric column it now shows a muted 0 on screen, and text (a form field, an export, a chart) and screen readers

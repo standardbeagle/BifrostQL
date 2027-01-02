@@ -5,6 +5,7 @@ using System.Data.Common;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using BifrostQL.Core.Auth;
 using BifrostQL.Core.Model;
 using BifrostQL.Core.Modules;
 using BifrostQL.Core.Modules.Approval;
@@ -57,7 +58,10 @@ namespace BifrostQL.Core.Modules.Retention
     /// of which something is left: a value in one of the columns, or, in a row someone emptied by hand, a
     /// value of one in its history or its undo records (<see cref="KeptValues"/>). No state is stored about
     /// what was cleared. The two are separate sweeps with a row limit and a resume position each, so the
-    /// rows that hold a value never wait behind the empty ones that have to be looked up.</para>
+    /// rows that hold a value never wait behind the empty ones that have to be looked up. Its read and its
+    /// write hold a <see cref="CallerRuleExemption"/>: the configuration orders the clear, so the rules
+    /// about who may read or change the row are not asked. A purge holds none, and a policy that
+    /// limits the delete refuses it.</para>
     ///
     /// <para><b>Bounded, throttled, resumable.</b> Each pass reads at most
     /// <see cref="DefaultBatchSize"/> expired keys per (table, tenant, mode); each delete or clear commits
@@ -335,9 +339,7 @@ namespace BifrostQL.Core.Modules.Retention
                     {
                         // A failed expired-row read skips this (table, tenant) only: later tenants and
                         // tables still purge. Row-level failures never reach here.
-                        _logger?.LogError(ex, "Retention purge of '{Schema}.{Table}' failed for one tenant; continuing with the rest.",
-                            table.TableSchema, table.DbName);
-                        tally.SweepsFailed++;
+                        ReportFailedSweep(ex, table, tally);
                     }
                 }
             }
@@ -350,6 +352,13 @@ namespace BifrostQL.Core.Modules.Retention
                 SweepsFailed = tally.SweepsFailed,
                 RowsCleared = tally.RowsCleared,
             };
+        }
+
+        private void ReportFailedSweep(Exception ex, IDbTable table, PassTally tally)
+        {
+            _logger?.LogError(ex, "Retention purge of '{Schema}.{Table}' failed for one tenant; continuing with the rest.",
+                table.TableSchema, table.DbName);
+            tally.SweepsFailed++;
         }
 
         /// <summary>
@@ -475,11 +484,20 @@ namespace BifrostQL.Core.Modules.Retention
 
             var sweep = new TableSweep(model, table, config, tenantColumn, tenantValue, endpoint, now);
 
-            if (config.PurgesSoftDeleted)
-                purged += await SweepExpiredAsync(sweep, RetainMode(sweep), dryRun, candidates, tally, cancellationToken);
+            try
+            {
+                if (config.PurgesSoftDeleted)
+                    purged += await SweepExpiredAsync(sweep, RetainMode(sweep), dryRun, candidates, tally, cancellationToken);
 
-            if (config.ExpiresLiveRows)
-                purged += await SweepExpiredAsync(sweep, TtlMode(sweep, waiting), dryRun, candidates, tally, cancellationToken);
+                if (config.ExpiresLiveRows)
+                    purged += await SweepExpiredAsync(sweep, TtlMode(sweep, waiting), dryRun, candidates, tally, cancellationToken);
+            }
+            catch (Exception ex) when (config.ClearsFields && ex is not OperationCanceledException)
+            {
+                // A policy can refuse the purge's read and not the clear's (CallerRuleExemption), so the clear
+                // does not go down with it.
+                ReportFailedSweep(ex, table, tally);
+            }
 
             // After the purges, which take the row with its values where they apply.
             if (config.ClearsFields)
@@ -579,6 +597,7 @@ namespace BifrostQL.Core.Modules.Retention
                 {
                     Due = Compare(table, config, FilterType.Or, FilterOperators.Neq),
                     AlsoRead = token,
+                    CallerRuleExemption = CallerRuleExemption.Granted,
                 },
                 row =>
                 {
@@ -600,6 +619,7 @@ namespace BifrostQL.Core.Modules.Retention
                         Endpoint = sweep.Endpoint,
                         HiddenTableAccess = HiddenTableAccess.Granted,
                         Clear = clear,
+                        CallerRuleExemption = CallerRuleExemption.Granted,
                     };
                 });
         }
@@ -817,6 +837,7 @@ namespace BifrostQL.Core.Modules.Retention
                 UserContext = read.Context,
                 Endpoint = endpoint,
                 HiddenTableAccess = HiddenTableAccess.Granted,
+                CallerRuleExemption = read.CallerRuleExemption,
             }, cancellationToken);
 
             var keys = new List<ExpiredRow>(result.Rows.Count);
@@ -944,6 +965,7 @@ namespace BifrostQL.Core.Modules.Retention
         {
             public TableFilter? Due { get; init; }
             public string? AlsoRead { get; init; }
+            public CallerRuleExemption? CallerRuleExemption { get; init; }
         }
 
         // What sets one mode apart in SweepExpiredAsync: its read, the write one expired row gets, and

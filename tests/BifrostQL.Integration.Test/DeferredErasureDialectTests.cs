@@ -70,6 +70,8 @@ public abstract class DeferredErasureDialectTestBase : IAsyncLifetime
             $"CREATE TABLE clients (id INT PRIMARY KEY, account_id {ShortText} NOT NULL, name {ShortText} NOT NULL, email {ShortText} NULL, tier {ShortText} NULL, closed_at {Time} NULL, deleted_at {Time} NULL, version INT NOT NULL DEFAULT 1)",
             // No token and no audit column: a clear of a row whose columns are empty already changes nothing here.
             $"CREATE TABLE guests (id INT PRIMARY KEY, code CHAR(10) NOT NULL, email {ShortText} NULL, tier {ShortText} NULL, closed_at {Time} NULL)",
+            $"CREATE TABLE patrons (id INT PRIMARY KEY, account_id {ShortText} NULL, name {ShortText} NOT NULL, email {ShortText} NULL, tier {ShortText} NULL, closed_at {Time} NULL)",
+            $"CREATE TABLE subscribers (id INT PRIMARY KEY, account_id {ShortText} NULL, name {ShortText} NOT NULL, email {ShortText} NULL, tier {ShortText} NULL, closed_at {Time} NULL, version INT NOT NULL DEFAULT 1)",
             // A household keeps no history itself. Its rows go with it over two levels, one way through a keyless hidden table.
             $"CREATE TABLE households (id INT PRIMARY KEY, label {ShortText} NOT NULL, expires_at {Time} NOT NULL)",
             // An index, not a constraint: a foreign key may reference either.
@@ -102,6 +104,10 @@ public abstract class DeferredErasureDialectTestBase : IAsyncLifetime
             $"{Schema}.visits {{ {deferrable}; soft-delete: deleted_at; ttl: 1d after expires_at }}",
             $"{Schema}.clients {{ {deferrable}; hold-events: until-approved; approver-role: manager; emit-events: update; tenant-filter: account_id; soft-delete: deleted_at; clear-columns: name, email; clear-after: 30d after closed_at }}",
             $"{Schema}.guests {{ history: enabled; emit-events: update; clear-columns: code, email; clear-after: 30d after closed_at }}",
+            $"{Schema}.patrons {{ history: enabled; policy-actions: read, update[manager], delete[manager]; clear-columns: name, email; clear-after: 30d after closed_at }}",
+            $"{Schema}.patrons.email {{ read-requires: manager }}",
+            $"{Schema}.subscribers {{ {deferrable}; tenant-filter: account_id; policy-actions: read, update[manager], delete[manager]; clear-columns: name, email; clear-after: 30d after closed_at }}",
+            $"{Schema}.subscribers.email {{ read-requires: manager }}",
             $"{Schema}.notes {{ {deferrable}; tenant-filter: account_id; policy-actions: read, create[editor], update[editor], delete[editor] }}",
             $"{Schema}.notes.stage {{ writable-values: open,closed }}",
             $"{Schema}.notes.salary {{ write-requires: payroll }}",
@@ -749,6 +755,32 @@ public abstract class DeferredErasureDialectTestBase : IAsyncLifetime
     }
 
     /// <summary>How many stored texts still name ann, with the control that they did before the pass.</summary>
+    /// <summary>Only managers read the email and change a row: the rule is about callers, and the clear has none.</summary>
+    [Theory]
+    [InlineData("patrons", 0)]
+    [InlineData("subscribers", 1)]
+    public async Task ATableOnlyManagersMayChange_IsClearedAllTheSame(string table, int changeSets)
+    {
+        Assert.SkipUnless(Available, "test database environment variable not set");
+        Dictionary<string, object?> As(params string[] roles) => new() { ["user_id"] = "ed", ["tenant_id"] = "acme", ["roles"] = roles };
+        Task ChangeAsync(Dictionary<string, object?> caller, int version) => WriteAsync(MutationIntentAction.Update, table,
+            table == "patrons" ? new() { ["id"] = 1, ["email"] = "ann2@example.com" } : new() { ["id"] = 1, ["email"] = "ann2@example.com", ["version"] = version }, caller);
+        await ExecAsync($"INSERT INTO {table} (id, account_id, name, email, tier, closed_at) VALUES (1, 'acme', 'ann', 'ann@example.com', 'gold', '2000-01-01 00:00:00')");
+        await ExecAsync($"INSERT INTO {table} (id, account_id, name, email, tier, closed_at) VALUES (2, 'globex', 'annika', 'annika@example.com', 'gold', '2000-01-01 00:00:00')");
+        await ChangeAsync(As("manager"), version: 1);
+        (await HeldOfAnnAsync()).Should().Be((1, changeSets), "control: the records held the values");
+
+        (await PassAsync()).Should().BeEquivalentTo(new { RowsCleared = 2, RowsFailed = 0, SweepsFailed = 0 });
+
+        (await CountAsync(table, "name = '' AND email IS NULL AND tier = 'gold' AND closed_at IS NOT NULL")).Should().Be(2);
+        (await HeldOfAnnAsync()).Should().Be((0, 0));
+        (await CountAsync("history", "op = 'clear' AND actor IS NULL")).Should().Be(2);
+        (await CountAsync("history", "op = 'clear' AND account_id = 'globex'")).Should().Be(changeSets, "the entry is its own tenant's, where there are tenants");
+        (await PassAsync()).RowsCleared.Should().Be(0, "nothing is left to clear");
+        (await FluentActions.Awaiting(() => ChangeAsync(As("clerk"), version: 3)).Should().ThrowAsync<BifrostExecutionError>())
+            .Which.ErrorCode.Should().Be(BifrostExecutionError.AccessDeniedCode, "a caller without the role is refused as before");
+    }
+
     private async Task<(long History, long UndoStore)> HeldOfAnnAsync() => (
         await CountAsync("history", $"{Quoted("before")} {HoldsAnn} OR {Quoted("after")} {HoldsAnn}"),
         await CountAsync("change_set_deltas", $"before_image {HoldsAnn} OR after_image {HoldsAnn}"));
@@ -911,7 +943,7 @@ public abstract class DeferredErasureDialectTestBase : IAsyncLifetime
     {
         var reader = new QueryIntentExecutor(_endpoints, new QueryTransformerService(new FilterTransformersWrap
         {
-            Transformers = [new TenantFilterTransformer(), new SoftDeleteFilterTransformer()],
+            Transformers = [new TenantFilterTransformer(), new PolicyFilterTransformer(), new SoftDeleteFilterTransformer()],
         }));
         var engine = new RetentionPurgeEngine(reader, _mutations, _endpoints, clock: () => Now);
         return await engine.PurgeOnceAsync(_model, _connections, EndpointPath, CancellationToken.None, dryRun);

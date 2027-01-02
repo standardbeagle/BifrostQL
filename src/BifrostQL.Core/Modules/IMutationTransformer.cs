@@ -749,10 +749,13 @@ public sealed class MutationTransformersWrap : IMutationTransformers
         SelfDenyRule? selfDeny = null;
         var nothingToSet = false;
 
+        // An engine's own write that no caller makes: the rules below that judge the caller stand aside.
+        var hasCaller = !CallerRuleExemption.IsHeldBy(context.MutationState);
+
         // A link object (link-read) is closed to a write its own policy lines do not open, whatever
         // chain the host composed: the read twin is decided in LinkRead.TryScope at the read funnel.
         // A chain that carries the policy transformer judges it there, with the same function.
-        if (Auth.LinkRead.ColumnFor(table) is not null && !_transformers.Any(t => t is PolicyMutationTransformer)
+        if (hasCaller && Auth.LinkRead.ColumnFor(table) is not null && !_transformers.Any(t => t is PolicyMutationTransformer)
             && PolicyMutationTransformer.Refuse(table, context.Model.TypeMapper, currentType, currentData, context.UserContext, context.MutationState) is { } linkRefusal)
             return linkRefusal;
 
@@ -761,6 +764,8 @@ public sealed class MutationTransformersWrap : IMutationTransformers
         {
             if (context.SkipsApplicationBand && transformer.Priority >= BifrostProfile.ApplicationPriorityFloor)
                 break;
+            if (!hasCaller && CallerRuleExemption.Lifts(transformer))
+                continue;
             MutationTransformResult result;
             context.WatchReadsOf(transformer, table);
             try
@@ -852,7 +857,7 @@ public sealed class MutationTransformersWrap : IMutationTransformers
         // A refusal by an earlier transformer is re-judged when it is not already an access
         // denial: a state-machine refusal of a row the caller may not write at all (the scoped
         // state load found nothing) answers ACCESS_DENIED like every other out-of-scope write.
-        if (WriteScope.Binds(table, context.UserContext)
+        if (hasCaller && WriteScope.Binds(table, context.UserContext)
             && (errors.Length == 0
                 || (errorCode != Resolvers.BifrostExecutionError.AccessDeniedCode && mutationType != MutationType.Insert)))
         {

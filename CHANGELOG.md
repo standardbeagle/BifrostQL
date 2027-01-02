@@ -15,7 +15,8 @@ by that tag.
 
 | Tag | Date | NuGet build |
 |-----|------|-------------|
-| v0.5.0 | 2027-01-02 | 0.5.x |
+| v0.5.1 | 2027-01-02 | 0.5.x |
+| v0.5.0 | 2027-01-02 | 0.5.1815 |
 | v0.4.63 | 2026-12-31 | 0.4.1326 |
 | v0.4.62 | 2026-12-29 | 0.4.1293 |
 | v0.4.61 | 2026-12-27 | 0.4.1245 |
@@ -74,9 +75,17 @@ apply each breaking or behaviour-change step on the way.
 
 ## Unreleased
 
+## 0.5.1 — 2027-01-02 (the MCP server is a NuGet package)
+
+Tag `v0.5.1` · NuGet `0.5.x`.
+
+- **`BifrostQL.Mcp` is now on NuGet.** `dotnet add package BifrostQL.Mcp` lets AI assistants such as Claude Code query
+  your database through your own ASP.NET Core host. Sign-in is required by default, and every call follows the same
+  tenant filters and access policies as the GraphQL API. Keep it on the same version as `BifrostQL.Server`.
+
 ## 0.5.0 — 2027-01-02 (table titles, image previews, purges that clear history and undo, internal tables closed by default)
 
-Tag `v0.5.0` · NuGet `0.5.x`.
+Tag `v0.5.0` · NuGet `0.5.1815`.
 
 - **A user id of digits leaves its audit row when the audit column is text.** After a transition, `state-audit: after-commit`
   (the default) took a user id or tenant such as `42` or `007` for a number whatever the column was, so a text

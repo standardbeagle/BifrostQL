@@ -694,6 +694,8 @@ A row can read `null` for its token, for example when a nullable token column wa
 
 `delete` isn't token-guarded; passing `version` in a `delete` input acts only as a narrowing filter (a wrong value returns `0`). The token guards only the `orders` row itself, so editing `order_items` directly neither checks nor increments the order's `version`. A `sync` with an unchanged order header leaves `version` alone unless you send a stale token (see [Tree syncs on token tables](#tree-syncs-on-token-tables)). Because `save` requires setting a column on the order header, routing line edits through `save` checks and increments the order's `version`.
 
+The [embedded editor](/BifrostQL/guides/embedded-editor/) and the desktop app send the token for you in versions after NuGet `0.4.1326`, and older ones can't save an update on a token table. When a save is refused, they say that someone else changed the row, keep what was typed, and offer to load the current row. Your own client finds the token column in `_dbSchema`, as the table's `concurrency-token` [metadata entry](/BifrostQL/reference/db-schema/).
+
 ### Supported token types
 
 | Token type | On each write |

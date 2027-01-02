@@ -1,4 +1,5 @@
 using System.Reflection;
+using BifrostQL.Core.Auth;
 using BifrostQL.Core.Crypto;
 using BifrostQL.Core.Model;
 using BifrostQL.Core.Modules;
@@ -6,6 +7,7 @@ using BifrostQL.Core.Modules.Cdc;
 using BifrostQL.Core.Modules.Crypto;
 using BifrostQL.Core.Modules.History;
 using BifrostQL.Core.Modules.Retention;
+using BifrostQL.Core.QueryModel;
 using BifrostQL.Core.Resolvers;
 using BifrostQL.Core.Schema;
 using BifrostQL.Model;
@@ -20,8 +22,9 @@ using Xunit;
 namespace BifrostQL.Core.Test.Sqlite;
 
 /// <summary>
-/// The <c>clear-after</c> pass beside the table's other rules: each either lets the update without a caller
-/// through, or refuses the row, which is counted and logged and leaves it and its history as they were.
+/// The <c>clear-after</c> pass, and the purges, beside the table's other rules. A rule that judges the caller is
+/// asked for neither; any other rule either lets the clear through or refuses the row, which is counted and
+/// logged and leaves it and its history as they were.
 /// The deferred store and the four engines are <c>DeferredErasureDialectTests</c>.
 /// </summary>
 public sealed class ClearColumnsTests : IAsyncLifetime
@@ -36,6 +39,9 @@ public sealed class ClearColumnsTests : IAsyncLifetime
     private IDbModel _model = null!;
     private IDbConnFactory _connections = null!;
     private MutationIntentExecutor _writer = null!;
+    private QueryIntentExecutor _reader = null!;
+    private PathCache<Inputs> _endpoints = null!;
+    private readonly SetsOff _setsOff = new();
     private EnvelopeKeyManager _keys = null!;
 
     public async ValueTask InitializeAsync()
@@ -49,7 +55,7 @@ public sealed class ClearColumnsTests : IAsyncLifetime
                 ssn TEXT NOT NULL DEFAULT '', ssn_index TEXT NULL,
                 status TEXT NOT NULL DEFAULT 'open', owner TEXT NULL,
                 changed_at DATETIME NULL, changed_by TEXT NULL,
-                version INTEGER NULL DEFAULT 1, closed_at DATETIME NULL);
+                version INTEGER NULL DEFAULT 1, closed_at DATETIME NULL, deleted_at DATETIME NULL);
             CREATE TABLE history (
                 id INTEGER PRIMARY KEY, entity TEXT NOT NULL, entity_id TEXT NOT NULL, op TEXT NOT NULL, actor TEXT NULL,
                 changed_at TEXT NOT NULL, before TEXT NULL, after TEXT NULL, changed_columns TEXT NULL, owner TEXT NULL);
@@ -80,7 +86,7 @@ public sealed class ClearColumnsTests : IAsyncLifetime
         _connections = new SqliteDbConnFactory(_connString);
         _model = await new DbModelLoader(_connections, new MetadataLoader(
             [":root { history-table: main.history; outbox-table: main.outbox; user-audit-key: user_id }", $"main.clients {{ {rule} }}", .. moreRules])).LoadAsync();
-        var endpoints = new PathCache<Inputs>();
+        var endpoints = _endpoints = new PathCache<Inputs>();
         endpoints.AddLoader(EndpointPath, () => Task.FromResult(new Inputs(new Dictionary<string, object?>
         {
             ["model"] = _model, ["dbSchema"] = DbSchema.FromModel(_model), ["connFactory"] = _connections,
@@ -89,21 +95,21 @@ public sealed class ClearColumnsTests : IAsyncLifetime
         var services = new ServiceCollection()
             .AddSingleton(_keys)
             .AddSingleton(new BeforeCommitMutationHooks(new IBeforeCommitMutationHook[] { history }))
-            .AddSingleton(new InTransactionMutationHooks(new IInTransactionMutationHook[] { history, new OutboxMutationHook() }))
+            .AddSingleton(new InTransactionMutationHooks(new IInTransactionMutationHook[] { history, new OutboxMutationHook(), _setsOff }))
             .BuildServiceProvider();
         _writer = new MutationIntentExecutor(endpoints, new MutationTransformersWrap
         {
             Transformers =
             [
-                new PolicyMutationTransformer(), new AutoFilterMutationTransformer(), new SoftDeleteMutationTransformer(), new AuditMutationTransformer(),
+                new PolicyMutationTransformer(), new TenantMutationTransformer(), new AutoFilterMutationTransformer(), new SoftDeleteMutationTransformer(), new AuditMutationTransformer(),
                 new StateMachineMutationTransformer(), new ConcurrencyMutationTransformer(), new EncryptOnWriteMutationTransformer(),
             ],
         }, services);
-        var reader = new QueryIntentExecutor(endpoints, new QueryTransformerService(new FilterTransformersWrap
+        _reader = new QueryIntentExecutor(endpoints, new QueryTransformerService(new FilterTransformersWrap
         {
-            Transformers = [new AutoFilterTransformer(), new PolicyFilterTransformer(), new SoftDeleteFilterTransformer(), new EncryptedColumnReadGuard(), new BlindIndexColumnGuard()],
+            Transformers = [new TenantFilterTransformer(), new AutoFilterTransformer(), new PolicyFilterTransformer(), new SoftDeleteFilterTransformer(), new EncryptedColumnReadGuard(), new BlindIndexColumnGuard()],
         }));
-        return new RetentionPurgeEngine(reader, writer?.Invoke(_writer) ?? _writer, endpoints, () => Now, _log, batchSize: batchSize, maxRowsPerPass: maxRows);
+        return new RetentionPurgeEngine(_reader, writer?.Invoke(_writer) ?? _writer, endpoints, () => Now, _log, batchSize: batchSize, maxRowsPerPass: maxRows);
     }
 
     private static Task<RetentionPurgeOutcome> PassAsync(RetentionPurgeEngine engine) => engine.PurgeEndpointsOnceAsync(CancellationToken.None);
@@ -304,31 +310,219 @@ public sealed class ClearColumnsTests : IAsyncLifetime
         (await ClearedAsync("changed_by IS NULL AND changed_at > '2020-01-01'")).Should().Be(2);
     }
 
+    private const string NoHistory = "clear-columns: name, email; clear-after: 30d after closed_at";
+
+    // Each rule refuses a caller who holds nothing the read, the update or both, which is the control: without
+    // the exemption the pass would meet the same refusal. A row scope and a link-read load beside no history.
     [Theory]
-    [InlineData("policy-actions: read,update")]
-    [InlineData("policy-actions: read,update; policy-write-deny: name,email")]
-    [InlineData("policy-actions: read,update; policy-read-deny: name,email")]
-    [InlineData("policy-write-when: status <> 'done'; policy-write-when-code: DONE")]
-    public async Task APolicyThatLetsAnyoneUpdateTheRow_LetsTheClearThrough(string policy)
+    [InlineData("policy-actions: read, update[manager], delete[manager]", Clear, false, true, "email { read-requires: manager }")]
+    [InlineData("policy-actions: read[manager], update[manager]", Clear, true, true)]
+    [InlineData("policy-actions: read", Clear, false, true)]
+    [InlineData("policy-actions: create", Clear, true, true)]
+    [InlineData("policy-actions: read,update; policy-write-deny: version; concurrency-token: version", Clear, false, true)]
+    [InlineData("policy-actions: read,update; concurrency-token: version", Clear, false, true, "version { write-requires: manager }")]
+    [InlineData("policy-actions: read,update; policy-self-deny: version; policy-self-column: owner; concurrency-token: version", Clear, false, true)]
+    [InlineData("policy-actions: read,update; policy-read-deny: id,closed_at", Clear, true, false)]
+    [InlineData("policy-actions: read,update; deny-mode: refuse", Clear, true, false, "closed_at { read-requires: manager }")]
+    [InlineData("policy-actions: read,update; policy-write-scope: owner = {user_id}", Clear, false, true)]
+    [InlineData("policy-actions: read,update; policy-row-scope: owner = {user_id}", NoHistory, true, true)]
+    [InlineData("auto-filter: owner:user_id", Clear, true, true)]
+    [InlineData("link-read: owner", NoHistory, true, true)]
+    public async Task ARuleAboutTheCaller_RefusesTheCaller_AndNotTheClear(
+        string rule, string clear, bool refusesTheRead, bool refusesTheUpdate, string? columnRule = null)
     {
-        (await PassAsync(await EngineAsync($"{policy}; {Clear}"))).Should().BeEquivalentTo(new { RowsCleared = 2, RowsFailed = 0, SweepsFailed = 0 });
+        var engine = await EngineAsync($"{rule}; {clear}", moreRules: columnRule is null ? [] : [$"main.clients.{columnRule}"]);
+        (await IsRefusedAsync(() => ReadAsync(new()))).Should().Be(refusesTheRead);
+        (await IsRefusedAsync(() => UpdateAsync(new()))).Should().Be(refusesTheUpdate);
+
+        (await PassAsync(engine)).Should().BeEquivalentTo(new { RowsCleared = 2, RowsFailed = 0, SweepsFailed = 0 });
+
         (await ClearedAsync()).Should().Be(2);
+        if (clear == Clear)
+            (await CountAsync("history", "before LIKE '%ann%' OR after LIKE '%ann%' OR after LIKE '%bob%'")).Should().Be(0);
+        (await IsRefusedAsync(() => ReadAsync(new()))).Should().Be(refusesTheRead, "the clear leaves nothing open behind it");
+        (await IsRefusedAsync(() => UpdateAsync(new()))).Should().Be(refusesTheUpdate);
+    }
+
+    [Fact]
+    public async Task AModelThatIsClosedByDefault_IsClearedToo()
+    {
+        var engine = await EngineAsync(Clear, moreRules: [":root { policy-default: deny }"]);
+        (await IsRefusedAsync(() => ReadAsync(new()))).Should().BeTrue();
+
+        (await PassAsync(engine)).Should().BeEquivalentTo(new { RowsCleared = 2, RowsFailed = 0, SweepsFailed = 0 });
+    }
+
+    // The readers of an auto-filtered table see its history by the same claim, so the entry has to carry the value.
+    [Fact]
+    public async Task TheEntryOfAnAutoFilteredRow_CarriesTheRowsOwnValue()
+    {
+        await ExecAsync("UPDATE clients SET owner = 'flo' WHERE id = 2");
+
+        (await PassAsync(await EngineAsync($"auto-filter: owner:user_id; {Clear}"))).RowsCleared.Should().Be(2);
+
+        (await CountAsync("history", "op = 'clear' AND entity_id = '{\"id\":1}' AND owner = 'ed'")).Should().Be(1);
+        (await CountAsync("history", "op = 'clear' AND entity_id = '{\"id\":2}' AND owner = 'flo'")).Should().Be(1);
+    }
+
+    // policy-write-when and a state are about the stored row, whoever writes it.
+    [Theory]
+    [InlineData("status <> 'done'", 2)]
+    [InlineData("status <> 'open'", 0)]
+    public async Task ARuleAboutTheRow_StillDecidesTheClear(string condition, int cleared)
+    {
+        var outcome = await PassAsync(await EngineAsync($"policy-write-when: {condition}; policy-write-when-code: CLOSED; {Clear}"));
+
+        outcome.Should().BeEquivalentTo(new { RowsCleared = cleared, RowsFailed = 2 - cleared, SweepsFailed = 0 });
+        if (cleared == 0)
+            await ShouldHaveRefusedAsync(outcome);
+    }
+
+    private const string Ttl = "ttl: 30d after closed_at";
+    private const string TtlOnSoftDelete = "soft-delete: deleted_at; ttl: 30d after closed_at";
+    private const string Retain = "soft-delete: deleted_at; soft-delete-hard-role: purger; retain: 30d";
+
+    // Each rule refuses a caller who holds nothing the read, the delete or both.
+    public static TheoryData<string, string, bool, bool, string?> RulesAndPurges()
+    {
+        var rows = new TheoryData<string, string, bool, bool, string?>();
+        foreach (var purge in new[] { Ttl, TtlOnSoftDelete, Retain })
+        {
+            const string history = "history: enabled";
+            rows.Add($"policy-actions: read, update[manager], delete[manager]; {history}", purge, false, true, "email { read-requires: manager }");
+            rows.Add($"policy-actions: read[manager], delete[manager]; {history}", purge, true, true, null);
+            rows.Add($"policy-actions: read; {history}", purge, false, true, null);
+            rows.Add($"policy-actions: read,delete; policy-write-deny: closed_at,deleted_at; {history}", purge, false, true, null);
+            rows.Add($"policy-actions: read,delete; policy-read-deny: id,closed_at,deleted_at; {history}", purge, true, false, null);
+            rows.Add($"policy-actions: read,delete; policy-write-scope: owner = {{user_id}}; {history}", purge, false, true, null);
+            rows.Add("policy-actions: read,delete; policy-row-scope: owner = {user_id}", purge, true, true, null);
+            rows.Add($"auto-filter: owner:user_id; {history}", purge, true, true, null);
+            rows.Add("link-read: owner", purge, true, true, null);
+        }
+        return rows;
     }
 
     [Theory]
-    [InlineData("policy-actions: read")]
-    [InlineData("policy-actions: read,update[editor]")]
-    [InlineData("policy-actions: read,update; policy-write-scope: owner = {user_id}")]
-    [InlineData("policy-write-when: status <> 'open'; policy-write-when-code: OPEN")]
-    [InlineData("auto-filter: owner:user_id")]
-    public async Task ARuleThatNeedsACallerOrForbidsTheUpdate_RefusesTheClear(string rule)
-        => await ShouldHaveRefusedAsync(await PassAsync(await EngineAsync($"{rule}; {Clear}")));
+    [MemberData(nameof(RulesAndPurges))]
+    public async Task ARuleAboutTheCaller_RefusesTheCaller_AndNotThePurge(
+        string rule, string purge, bool refusesTheRead, bool refusesTheDelete, string? columnRule)
+    {
+        if (purge == Retain)
+            await ExecAsync("UPDATE clients SET deleted_at = '2000-01-01' WHERE id < 3");
+        var engine = await EngineAsync($"{rule}; {purge}", moreRules: columnRule is null ? [] : [$"main.clients.{columnRule}"]);
+        (await IsRefusedAsync(() => ReadAsync(new()))).Should().Be(refusesTheRead);
+        if (refusesTheDelete)
+            await ShouldRefuseDeletesAsync();
 
-    // A row scope does not load beside a history, so its rule is tried on a table without one.
+        (await PassAsync(engine)).Should().BeEquivalentTo(new { RowsPurged = 2, RowsFailed = 0, SweepsFailed = 0 });
+
+        if (purge == TtlOnSoftDelete)
+            (await CountAsync("clients", "id < 3 AND deleted_at IS NOT NULL")).Should().Be(2);
+        else
+            (await CountAsync("clients", "id < 3")).Should().Be(0);
+        if (purge != TtlOnSoftDelete && rule.Contains("history"))
+        {
+            (await CountAsync("history", "op = 'erase'")).Should().Be(2);
+            (await CountAsync("history", "before IS NOT NULL OR after IS NOT NULL")).Should().Be(0);
+        }
+        (await IsRefusedAsync(() => ReadAsync(new()))).Should().Be(refusesTheRead, "the purge leaves nothing open behind it");
+        if (refusesTheDelete)
+            await ShouldRefuseDeletesAsync();
+
+        async Task ShouldRefuseDeletesAsync()
+        {
+            (await IsRefusedAsync(() => DeleteAsync(new(), hard: false))).Should().BeTrue();
+            (await IsRefusedAsync(() => DeleteAsync(new() { ["roles"] = new[] { "purger" } }, hard: true))).Should().BeTrue("the role for hard deletes is not the right to delete");
+        }
+    }
+
+    [Theory]
+    [InlineData("status <> 'done'", 2)]
+    [InlineData("status <> 'open'", 0)]
+    public async Task ARuleAboutTheRow_StillDecidesThePurge(string condition, int purged)
+        => (await PassAsync(await EngineAsync($"policy-write-when: {condition}; policy-write-when-code: CLOSED; history: enabled; {Ttl}")))
+            .Should().BeEquivalentTo(new { RowsPurged = purged, RowsFailed = 2 - purged, SweepsFailed = 0 });
+
     [Fact]
-    public async Task ARowScopeThatNeedsACaller_RefusesTheClear()
-        => await ShouldHaveRefusedAsync(await PassAsync(await EngineAsync(
-            "policy-actions: read,update; policy-row-scope: owner = {user_id}; clear-columns: name, email; clear-after: 30d after closed_at")));
+    public async Task APurgeUnderAPolicy_StaysWithinTheTenantItRunsFor()
+    {
+        await ExecAsync("UPDATE clients SET owner = 'flo' WHERE id = 2");
+        var intents = new List<MutationIntent>();
+        var engine = await EngineAsync($"tenant-filter: owner; policy-actions: read[manager], delete[manager]; history: enabled; {Ttl}",
+            writer => new BeforeEachWrite(writer, () => Task.CompletedTask, intents));
+
+        (await PassAsync(engine)).Should().BeEquivalentTo(new { RowsPurged = 2, RowsFailed = 0, SweepsFailed = 0 });
+
+        intents.Select(intent => intent.UserContext["tenant_id"]).Should().BeEquivalentTo(new[] { "ed", "flo" });
+        await ExecAsync("INSERT INTO clients (id, name, owner, closed_at) VALUES (1, 'ann', 'ed', '2000-01-01')");
+        var ofAnn = intents.Single(intent => Equals(intent.UserContext["tenant_id"], "ed"));
+        (await AgainAsync(new() { ["tenant_id"] = "flo" })).Should().Be(0);
+        (await CountAsync("clients", "id = 1")).Should().Be(1);
+        (await IsRefusedAsync(() => AgainAsync(new()))).Should().BeTrue();
+        (await AgainAsync(new() { ["tenant_id"] = "ed" })).Should().Be(1, "control: its own tenant reaches it");
+
+        async Task<int?> AgainAsync(Dictionary<string, object?> context) => (await _writer.ExecuteAsync(new MutationIntent
+        {
+            Table = ofAnn.Table, Action = ofAnn.Action, Data = ofAnn.Data, PrimaryKey = ofAnn.PrimaryKey, Endpoint = ofAnn.Endpoint,
+            UserContext = context, CallerRuleExemption = ofAnn.CallerRuleExemption,
+        })).AffectedRows;
+    }
+
+    [Fact]
+    public async Task APurgeThatCannotBeRead_DoesNotStopTheClearOfItsTable()
+    {
+        var engine = await EngineAsync($"{Ttl}; {Clear}");
+
+        var outcome = await PassAsync(new RetentionPurgeEngine(new FailsOnce(_reader), _writer, _endpoints, () => Now, _log));
+
+        outcome.Should().BeEquivalentTo(new { RowsPurged = 0, RowsCleared = 2, RowsFailed = 0, SweepsFailed = 1 });
+        (await PassAsync(engine)).RowsPurged.Should().Be(2, "control: the purge takes the same rows when it can read them");
+    }
+
+    [Fact]
+    public async Task AClearUnderAPolicy_StaysWithinTheTenantItRunsFor()
+    {
+        await ExecAsync("UPDATE clients SET owner = 'flo' WHERE id = 2");
+        var intents = new List<MutationIntent>();
+        var engine = await EngineAsync($"tenant-filter: owner; policy-actions: read[manager], update[manager]; {Clear}",
+            writer => new BeforeEachWrite(writer, () => Task.CompletedTask, intents));
+
+        (await PassAsync(engine)).Should().BeEquivalentTo(new { RowsCleared = 2, RowsFailed = 0, SweepsFailed = 0 });
+
+        intents.Select(intent => intent.UserContext["tenant_id"]).Should().BeEquivalentTo(new[] { "ed", "flo" }, "each row under its own tenant");
+        (await CountAsync("history", "op = 'clear' AND (entity_id = '{\"id\":1}' AND owner = 'ed' OR entity_id = '{\"id\":2}' AND owner = 'flo')")).Should().Be(2);
+
+        // The same exempt write and read, under another tenant and under none.
+        await ExecAsync("UPDATE clients SET name = 'ann' WHERE id = 1");
+        var ofAnn = intents.Single(intent => Equals(intent.UserContext["tenant_id"], "ed"));
+        (await AgainAsync(new() { ["tenant_id"] = "flo" })).Should().Be(0);
+        (await CountAsync("clients", "id = 1 AND name = 'ann'")).Should().Be(1);
+        (await IsRefusedAsync(() => AgainAsync(new()))).Should().BeTrue();
+        (await ReadAsync(new() { ["tenant_id"] = "flo" }, CallerRuleExemption.Granted)).Should().Be(1, "flo's own row alone");
+        (await IsRefusedAsync(() => ReadAsync(new(), CallerRuleExemption.Granted))).Should().BeTrue();
+        (await AgainAsync(new() { ["tenant_id"] = "ed" })).Should().Be(1, "control: its own tenant reaches it");
+
+        async Task<int?> AgainAsync(Dictionary<string, object?> context) => (await _writer.ExecuteAsync(new MutationIntent
+        {
+            Table = ofAnn.Table, Action = ofAnn.Action, Data = ofAnn.Data, PrimaryKey = ofAnn.PrimaryKey, Endpoint = ofAnn.Endpoint,
+            UserContext = context, Clear = ofAnn.Clear, CallerRuleExemption = ofAnn.CallerRuleExemption,
+        })).AffectedRows;
+    }
+
+    // What a write sets off runs under the user context that its hooks see. SQLite locks out a second
+    // connection while the clear is open, so the follow-up writes run after it.
+    [Fact]
+    public async Task WhatAClearSetsOff_IsJudgedByThePolicy()
+    {
+        (await PassAsync(await EngineAsync($"policy-actions: read[manager],update[manager]; {Clear}"))).RowsCleared.Should().Be(2);
+
+        _setsOff.Contexts.Should().HaveCount(2);
+        foreach (var context in _setsOff.Contexts)
+        {
+            (await IsRefusedAsync(() => UpdateAsync(context))).Should().BeTrue();
+            (await IsRefusedAsync(() => ReadAsync(context))).Should().BeTrue();
+        }
+    }
 
     [Fact]
     public async Task AHistoryWriterThatCannotClear_RefusesTheClear()
@@ -401,12 +595,81 @@ public sealed class ClearColumnsTests : IAsyncLifetime
         (await CountAsync("history", "id = 1 AND after LIKE '%ann@example.com%'")).Should().Be(1, "and the trail stays");
     }
 
-    [Fact]
-    public void TheMarker_IsNotReachableFromThePublicSurface()
+    // The privileges themselves as values, under their own keys and under any other.
+    [Theory]
+    [InlineData("policy-actions: read[manager],update[manager]")]
+    [InlineData("auto-filter: owner:user_id")]
+    public async Task AUserContextEntry_OfAnyNameAndValue_LiftsNoRule(string rule)
     {
-        typeof(FieldClear).IsVisible.Should().BeFalse();
-        typeof(MutationIntent).GetProperty("Clear", BindingFlags.Public | BindingFlags.Instance).Should().BeNull("an intent from outside Core cannot carry one");
-        typeof(MutationIntent).GetProperty("Clear", BindingFlags.NonPublic | BindingFlags.Instance).Should().NotBeNull("control: the property is there");
+        await EngineAsync($"{rule}; {Clear}");
+        string[] names =
+        [
+            "bifrost.caller-rules.exempt", "bifrost.retention.clear", "bifrost.approval.replay", HistoryErasure.ContextKey, PolicyIdentity.EngineContextKey,
+            "callerRuleExemption", "HiddenTableAccess", "Clear", "exempt", "engine", "system",
+        ];
+        var clear = new FieldClear(_model.GetTableFromDbName("clients"), ["name", "email"], TableFilterFactory.Equals(_model.GetTableFromDbName("clients"), "id", 1));
+        foreach (var value in new object[] { true, "true", "Granted", CallerRuleExemption.Granted, clear, HistoryErasure.Marker })
+        {
+            Dictionary<string, object?> Forged() => names.ToDictionary<string, string, object?>(name => name, _ => value);
+            (await IsRefusedAsync(() => UpdateAsync(Forged()))).Should().BeTrue($"{value} is an entry like any other");
+            (await IsRefusedAsync(() => ReadAsync(Forged()))).Should().BeTrue($"{value} is an entry like any other");
+        }
+
+        var allowed = new Dictionary<string, object?> { ["user_id"] = "ed", ["roles"] = new[] { "manager" } };
+        (await UpdateAsync(allowed)).Should().Be(1, "control: the rule lets its own callers through");
+        (await ReadAsync(allowed)).Should().Be(3);
+    }
+
+    [Theory]
+    [InlineData(typeof(FieldClear), typeof(MutationIntent), "Clear")]
+    [InlineData(typeof(CallerRuleExemption), typeof(MutationIntent), "CallerRuleExemption")]
+    [InlineData(typeof(CallerRuleExemption), typeof(QueryIntent), "CallerRuleExemption")]
+    public void AnEnginePrivilege_IsNotReachableFromThePublicSurface(Type privilege, Type intent, string property)
+    {
+        privilege.IsVisible.Should().BeFalse();
+        intent.GetProperty(property, BindingFlags.Public | BindingFlags.Instance).Should().BeNull("an intent from outside Core cannot carry one");
+        intent.GetProperty(property, BindingFlags.NonPublic | BindingFlags.Instance)!.PropertyType.Should().Be(privilege, "control: the property is there");
+    }
+
+    private async Task<int?> UpdateAsync(Dictionary<string, object?> caller) => (await _writer.ExecuteAsync(new MutationIntent
+    {
+        Table = "clients", Action = MutationIntentAction.Update, UserContext = caller, Endpoint = EndpointPath,
+        Data = new Dictionary<string, object?> { ["id"] = 3, ["email"] = "cat2@example.com", ["version"] = 1 },
+    })).AffectedRows;
+
+    private async Task<int?> DeleteAsync(Dictionary<string, object?> caller, bool hard) => (await _writer.ExecuteAsync(new MutationIntent
+    {
+        Table = "clients", Action = MutationIntentAction.Delete, UserContext = caller, Endpoint = EndpointPath,
+        Data = new Dictionary<string, object?> { ["id"] = 3, ["closed_at"] = null },
+        ModuleArguments = hard ? new Dictionary<string, object?> { [SoftDeleteModuleApi.HardDeleteKey] = true } : new Dictionary<string, object?>(),
+    })).AffectedRows;
+
+    private async Task<int> ReadAsync(Dictionary<string, object?> caller, CallerRuleExemption? exemption = null)
+    {
+        var table = _model.GetTableFromDbName("clients");
+        var query = new GqlObjectQuery
+        {
+            DbTable = table, SchemaName = table.TableSchema, TableName = table.DbName, GraphQlName = table.GraphQlName, Path = table.GraphQlName,
+        };
+        query.ScalarColumns.Add(new GqlObjectColumn("id"));
+        query.ScalarColumns.Add(new GqlObjectColumn("closed_at"));
+        return (await _reader.ExecuteAsync(new QueryIntent
+        {
+            Query = query, UserContext = caller, Endpoint = EndpointPath, CallerRuleExemption = exemption,
+        })).Rows.Count;
+    }
+
+    private static async Task<bool> IsRefusedAsync<T>(Func<Task<T>> request)
+    {
+        try
+        {
+            await request();
+            return false;
+        }
+        catch (BifrostExecutionError refusal) when (refusal.ErrorCode == BifrostExecutionError.AccessDeniedCode)
+        {
+            return true;
+        }
     }
 
     private async Task WriteAsync(Dictionary<string, object?> data, Dictionary<string, object?>? caller = null)
@@ -415,16 +678,44 @@ public sealed class ClearColumnsTests : IAsyncLifetime
             Table = "clients", Action = MutationIntentAction.Update, Data = data, UserContext = caller ?? new(), Endpoint = EndpointPath,
         })).AffectedRows.Should().Be(1);
 
-    private sealed class BeforeEachWrite(IMutationIntentExecutor inner, Func<Task> first) : IMutationIntentExecutor
+    private sealed class BeforeEachWrite(IMutationIntentExecutor inner, Func<Task> first, List<MutationIntent>? seen = null) : IMutationIntentExecutor
     {
         public async Task<MutationIntentResult> ExecuteAsync(MutationIntent intent, CancellationToken cancellationToken = default)
         {
             await first();
+            seen?.Add(intent);
             return await inner.ExecuteAsync(intent, cancellationToken);
         }
 
         public Task<MutationBatchIntentResult> ExecuteBatchAsync(MutationBatchIntent intent, CancellationToken cancellationToken = default)
             => inner.ExecuteBatchAsync(intent, cancellationToken);
+    }
+
+    private sealed class FailsOnce(IQueryIntentExecutor inner) : IQueryIntentExecutor
+    {
+        private bool _failed;
+
+        public Task<IDbModel> GetModelAsync(string? endpoint = null) => inner.GetModelAsync(endpoint);
+
+        public Task<QueryIntentResult> ExecuteAsync(QueryIntent intent, CancellationToken cancellationToken = default)
+        {
+            if (_failed)
+                return inner.ExecuteAsync(intent, cancellationToken);
+            _failed = true;
+            throw new BifrostExecutionError("The read is failed on purpose.");
+        }
+    }
+
+    /// <summary>Keeps the user context of each write as a hook of it sees it.</summary>
+    private sealed class SetsOff : IInTransactionMutationHook
+    {
+        public List<Dictionary<string, object?>> Contexts { get; } = new();
+
+        public ValueTask AfterWriteInTransactionAsync(MutationObserverContext context)
+        {
+            Contexts.Add(new(context.UserContext));
+            return ValueTask.CompletedTask;
+        }
     }
 
     // Written before IHistoryWriter.ClearAsync existed.

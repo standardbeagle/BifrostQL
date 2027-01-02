@@ -135,11 +135,12 @@ public static class DeferredErasedRows
         var rows = new HashSet<string>(StringComparer.Ordinal);
         await foreach (var (_, _, _, delta) in ReadDeltasAsync(connection, null, dialect, deltaTable, tableName, withImages: true, cancellationToken))
         {
-            if (!(delta.BeforeImage is { } before && holds(before)) && !(delta.AfterImage is { } after && holds(after)))
+            var images = new[] { delta.BeforeImage, delta.AfterImage }.OfType<string>().ToArray();
+            if (!images.Any(holds))
                 continue;
             var named = RowKey.Of(model, table, tableName, delta.Pk);
             rows.Add(named.Exact);
-            var stored = RowKey.Of(model, table, tableName, (delta.BeforeImage ?? delta.AfterImage)!);
+            var stored = RowKey.Of(model, table, tableName, images[0]);
             if (stored.Folded == named.Folded)
                 rows.Add(stored.Exact);
         }

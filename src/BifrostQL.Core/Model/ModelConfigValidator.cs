@@ -1014,9 +1014,8 @@ namespace BifrostQL.Core.Model
                 if (table.GetMetadataValue(key) is { } value && !string.IsNullOrWhiteSpace(value))
                     yield return (value.Trim(), key);
 
-            foreach (var column in table.Columns)
-                if (!string.IsNullOrWhiteSpace(column.GetMetadataValue(MetadataKeys.AutoPopulate.Marker)))
-                    yield return (column.ColumnName, MetadataKeys.AutoPopulate.Marker);
+            foreach (var stamped in table.Columns.Where(c => !string.IsNullOrWhiteSpace(c.GetMetadataValue(MetadataKeys.AutoPopulate.Marker))))
+                yield return (stamped.ColumnName, MetadataKeys.AutoPopulate.Marker);
 
             var retention = Modules.Retention.RetentionConfig.FromTable(table);
             if (retention.TtlAnchorColumn is { } ttlAnchor)

@@ -17,13 +17,13 @@ export function isUnchangedCellValue(originalValue: unknown, value: unknown): bo
 }
 
 /**
- * Whether the grid edits a column in its cell: a writable, non-key column whose
- * value fits a one-line editor. Binary values and large values (MySQL TEXT,
+ * Whether the grid edits a column in its cell: a writable column, not a key and
+ * not the row's version, whose value fits a one-line editor. Binary values and large values (MySQL TEXT,
  * blobs) are edited in the row form or the content panel instead. A SQL Server
  * nvarchar(max) is not a large value (`isLargeValue` false): schemas declare
  * ordinary short text that way, and its cells stay editable.
  */
 export function isInlineEditableColumn(column: Column): boolean {
-    return !column.isReadOnly && !column.isIdentity && !column.isPrimaryKey
+    return !column.isReadOnly && !column.isIdentity && !column.isPrimaryKey && !column.isConcurrencyToken
         && !isBinaryDbType(column.dbType) && !isLargeValueColumn(column);
 }

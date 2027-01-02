@@ -164,6 +164,11 @@ public sealed class MutationIntent
     internal Modules.Retention.FieldClear? Clear { get; init; }
 
     /// <summary>
+    /// Set on an engine's own write that no caller makes, see <see cref="Auth.CallerRuleExemption"/>.
+    /// </summary>
+    internal Auth.CallerRuleExemption? CallerRuleExemption { get; init; }
+
+    /// <summary>
     /// The caller's operation id for this write, as the adapter's wire carried it (gRPC
     /// <c>idempotency-key</c> metadata, an MCP write tool's <c>operation_id</c> argument), or null.
     /// On a table that declares <c>operation-id</c> the write runs as a GraphQL write with an id
@@ -326,6 +331,13 @@ public sealed class MutationIntentExecutor : IMutationIntentExecutor
     private Task<MutationIntentResult> MeasuredAsync(EngineMetrics metrics, MutationIntent intent, CancellationToken cancellationToken)
         => EngineWriteMeasurement.MeasureAsync(metrics, () => ExecuteIntentAsync(intent, cancellationToken));
 
+    // The privileges an intent holds for its one write, which starts its own state with them.
+    private static IReadOnlyDictionary<string, object?>? InitialStateOf(MutationIntent intent)
+    {
+        var state = intent.ApprovedReplay?.ToMutationState() ?? intent.Clear?.ToMutationState();
+        return intent.CallerRuleExemption?.AddTo(state) ?? state;
+    }
+
     private async Task<MutationIntentResult> ExecuteIntentAsync(MutationIntent intent, CancellationToken cancellationToken)
     {
         if (intent is null) throw new ArgumentNullException(nameof(intent));
@@ -381,7 +393,7 @@ public sealed class MutationIntentExecutor : IMutationIntentExecutor
             RestoreHardDeleted = restore is { IsSoftDeleted: false },
             // Only BifrostQL's own engines hold these capabilities (see the refusal above).
             EnginePredicate = intent.HiddenColumnWrite is not null || intent.HiddenTableAccess is not null,
-            InitialMutationState = intent.ApprovedReplay?.ToMutationState() ?? intent.Clear?.ToMutationState(),
+            InitialMutationState = InitialStateOf(intent),
             WriteScope = writeScope,
             RecordsOperationId = writeScope is not null && !ReferenceEquals(writeScope, ambient),
             CancellationToken = cancellationToken,

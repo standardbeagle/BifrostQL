@@ -203,13 +203,9 @@ namespace BifrostQL.Core.Modules.Retention
             var (window, anchor) = ParseAnchoredWindow(table, MetadataKeys.Retention.ClearAfter, afterRaw,
                 "the window needs an explicit timestamp anchor column.");
 
-            var columns = new List<string>();
-            foreach (var name in columnsRaw.Split(',', StringSplitOptions.TrimEntries))
-            {
-                var column = ResolveClearable(table, name, anchor);
-                if (!columns.Contains(column, StringComparer.OrdinalIgnoreCase))
-                    columns.Add(column);
-            }
+            var columns = columnsRaw.Split(',', StringSplitOptions.TrimEntries)
+                .Select(name => ResolveClearable(table, name, anchor))
+                .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
             return (window, anchor, columns);
         }
 

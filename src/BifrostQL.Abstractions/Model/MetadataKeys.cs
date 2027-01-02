@@ -1211,7 +1211,10 @@ namespace BifrostQL.Core.Model
             /// window. Presence of this key opts the table into retention purging. It takes NO
             /// <c>after</c> clause — live-row expiry is the separate <see cref="Ttl"/> key. The
             /// purge is a hard delete, so the table must also set <c>soft-delete-hard-role</c>
-            /// and have a primary key; model load fails otherwise.
+            /// and have a primary key; model load fails otherwise. The purge has no caller, so the rules that
+            /// judge who the caller is do not stop it: <c>policy-actions</c>, also with a role on <c>delete</c>, the
+            /// rules on single columns, the row and write scopes, <c>auto-filter</c> and <c>link-read</c>. The tenant
+            /// filter and <c>policy-write-when</c> do apply. Up to NuGet <c>0.4.1326</c> those rules refused the purge.
             /// </summary>
             public const string Retain = "retain";
 
@@ -1224,7 +1227,7 @@ namespace BifrostQL.Core.Model
             /// soft-delete state. Kept distinct from <see cref="Retain"/> so purging live data
             /// always requires this deliberate opt-in. The table must have a primary key, and on
             /// SQL Server the anchor cannot be a <c>timestamp</c> (rowversion) column; model load
-            /// fails otherwise.
+            /// fails otherwise. As for <see cref="Retain"/>, the rules that judge who the caller is do not stop it.
             /// </summary>
             public const string Ttl = "ttl";
 
@@ -1247,7 +1250,10 @@ namespace BifrostQL.Core.Model
             /// value, and also when they are empty but its change history or undo records still hold one, as
             /// after someone emptied them by hand; the history of a custom <c>history-writer</c> is not
             /// looked at for that. A value entered after the clear is cleared again by the next pass, and a row
-            /// whose timestamp is null is left alone. Cannot be combined with
+            /// whose timestamp is null is left alone. The rules that judge who the caller is do not stop a clear,
+            /// which has no caller: <c>policy-actions</c>, the rules on reading and writing single columns, the row and
+            /// write scopes, <c>auto-filter</c> and <c>link-read</c>. The tenant filter does apply, and so does
+            /// <c>policy-write-when</c>, which judges the row: a row it closes is not cleared. Cannot be combined with
             /// <c>approval: enabled</c>. In versions after NuGet <c>0.4.1326</c>.
             /// </summary>
             public const string ClearAfter = "clear-after";

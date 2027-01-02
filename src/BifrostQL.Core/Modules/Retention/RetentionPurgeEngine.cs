@@ -5,6 +5,7 @@ using System.Data.Common;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using BifrostQL.Core.Auth;
 using BifrostQL.Core.Model;
 using BifrostQL.Core.Modules;
 using BifrostQL.Core.Modules.Approval;
@@ -29,8 +30,8 @@ namespace BifrostQL.Core.Modules.Retention
     /// <para><b>Cross-tenant purge is impossible BY CONSTRUCTION, not by remembering to
     /// filter.</b> A background purge carries no caller identity, so for a tenant-scoped table
     /// the engine synthesizes a PER-TENANT system <c>UserContext</c> and runs every delete under
-    /// it: <see cref="TenantMutationTransformer"/> (and <see cref="PolicyMutationTransformer"/>)
-    /// narrow the write to that tenant, so an out-of-scope primary key matches ZERO rows — the
+    /// it: <see cref="TenantMutationTransformer"/>
+    /// narrows the write to that tenant, so an out-of-scope primary key matches ZERO rows — the
     /// pipeline enforces isolation, the engine never builds a WHERE clause of its own. The one
     /// legitimate cross-tenant read is <see cref="EnumerateTenantsAsync"/>, which reads ONLY the
     /// set of distinct tenant identifiers (never row data) so the engine can fan out one scoped
@@ -58,6 +59,11 @@ namespace BifrostQL.Core.Modules.Retention
     /// value of one in its history or its undo records (<see cref="KeptValues"/>). No state is stored about
     /// what was cleared. The two are separate sweeps with a row limit and a resume position each, so the
     /// rows that hold a value never wait behind the empty ones that have to be looked up.</para>
+    ///
+    /// <para><b>No caller to judge.</b> The configuration orders the purge and the clear, so each mode's key
+    /// read and write hold a <see cref="CallerRuleExemption"/>, and the rules about who may read, change or
+    /// delete a row are not asked. What a write sets off holds none. <see cref="ApprovalDecisionService"/>
+    /// gives it to the delete of an approved purge too.</para>
     ///
     /// <para><b>Bounded, throttled, resumable.</b> Each pass reads at most
     /// <see cref="DefaultBatchSize"/> expired keys per (table, tenant, mode); each delete or clear commits
@@ -335,9 +341,7 @@ namespace BifrostQL.Core.Modules.Retention
                     {
                         // A failed expired-row read skips this (table, tenant) only: later tenants and
                         // tables still purge. Row-level failures never reach here.
-                        _logger?.LogError(ex, "Retention purge of '{Schema}.{Table}' failed for one tenant; continuing with the rest.",
-                            table.TableSchema, table.DbName);
-                        tally.SweepsFailed++;
+                        ReportFailedSweep(ex, table, tally);
                     }
                 }
             }
@@ -350,6 +354,13 @@ namespace BifrostQL.Core.Modules.Retention
                 SweepsFailed = tally.SweepsFailed,
                 RowsCleared = tally.RowsCleared,
             };
+        }
+
+        private void ReportFailedSweep(Exception ex, IDbTable table, PassTally tally)
+        {
+            _logger?.LogError(ex, "Retention purge of '{Schema}.{Table}' failed for one tenant; continuing with the rest.",
+                table.TableSchema, table.DbName);
+            tally.SweepsFailed++;
         }
 
         /// <summary>
@@ -475,11 +486,19 @@ namespace BifrostQL.Core.Modules.Retention
 
             var sweep = new TableSweep(model, table, config, tenantColumn, tenantValue, endpoint, now);
 
-            if (config.PurgesSoftDeleted)
-                purged += await SweepExpiredAsync(sweep, RetainMode(sweep), dryRun, candidates, tally, cancellationToken);
+            try
+            {
+                if (config.PurgesSoftDeleted)
+                    purged += await SweepExpiredAsync(sweep, RetainMode(sweep), dryRun, candidates, tally, cancellationToken);
 
-            if (config.ExpiresLiveRows)
-                purged += await SweepExpiredAsync(sweep, TtlMode(sweep, waiting), dryRun, candidates, tally, cancellationToken);
+                if (config.ExpiresLiveRows)
+                    purged += await SweepExpiredAsync(sweep, TtlMode(sweep, waiting), dryRun, candidates, tally, cancellationToken);
+            }
+            catch (Exception ex) when (config.ClearsFields && ex is not OperationCanceledException)
+            {
+                // The clear is a rule of its own: a purge that cannot be read does not take it down.
+                ReportFailedSweep(ex, table, tally);
+            }
 
             // After the purges, which take the row with its values where they apply.
             if (config.ClearsFields)
@@ -528,6 +547,7 @@ namespace BifrostQL.Core.Modules.Retention
                         UserContext = deleteContext,
                         Endpoint = sweep.Endpoint,
                         HiddenTableAccess = HiddenTableAccess.Granted,
+                        CallerRuleExemption = CallerRuleExemption.Granted,
                     };
                 });
         }
@@ -558,6 +578,7 @@ namespace BifrostQL.Core.Modules.Retention
                     UserContext = deleteContext,
                     Endpoint = sweep.Endpoint,
                     HiddenTableAccess = HiddenTableAccess.Granted,
+                    CallerRuleExemption = CallerRuleExemption.Granted,
                 };
             },
             waiting);
@@ -600,6 +621,7 @@ namespace BifrostQL.Core.Modules.Retention
                         Endpoint = sweep.Endpoint,
                         HiddenTableAccess = HiddenTableAccess.Granted,
                         Clear = clear,
+                        CallerRuleExemption = CallerRuleExemption.Granted,
                     };
                 });
         }
@@ -817,6 +839,7 @@ namespace BifrostQL.Core.Modules.Retention
                 UserContext = read.Context,
                 Endpoint = endpoint,
                 HiddenTableAccess = HiddenTableAccess.Granted,
+                CallerRuleExemption = CallerRuleExemption.Granted,
             }, cancellationToken);
 
             var keys = new List<ExpiredRow>(result.Rows.Count);

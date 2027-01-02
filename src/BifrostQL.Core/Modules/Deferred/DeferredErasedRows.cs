@@ -3,7 +3,6 @@ using System.Globalization;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
-using BifrostQL.Core.Auth;
 using BifrostQL.Core.Model;
 using BifrostQL.Core.Modules.History;
 using BifrostQL.Core.Modules.Validation;
@@ -26,17 +25,11 @@ public static class DeferredErasedRows
     /// <summary>The <c>inverse_op</c> of a delta whose row was erased: it has no inverse.</summary>
     internal const string Erased = "erased";
 
-    /// <summary>Under this key an undo's inverse write names its delta (<see cref="ReplayedDelta"/>).</summary>
-    private const string ReplayedDeltaKey = "bifrost.deferred.replayed-delta";
-
     // An UPDATE names at most this many ids, well under every engine's parameter limit.
     private const int IdsPerUpdate = 500;
 
     /// <summary>How long after its history entry an erasure may have written a delta of its own.</summary>
     private static readonly TimeSpan OwnDeltaDelay = TimeSpan.FromMinutes(1);
-
-    // Private, so no identity claim or outside caller can produce one.
-    private sealed record ReplayedDelta(long Id);
 
     /// <summary>
     /// Clears the images that the undo store holds of rows already erased, for every <c>erase</c> entry in the
@@ -126,34 +119,6 @@ public static class DeferredErasedRows
                 ? KeyOf(image).Exact
                 : null;
         }
-    }
-
-    /// <summary>The user context for an inverse write, naming the delta it replays for <see cref="EnsureNotErasedAsync"/>.</summary>
-    internal static IDictionary<string, object?> Replaying(IDictionary<string, object?> userContext, long deltaId)
-    {
-        var context = UserContexts.Copy(userContext);
-        context[ReplayedDeltaKey] = new ReplayedDelta(deltaId);
-        return context;
-    }
-
-    /// <summary>
-    /// Refuses an undo's inverse write whose delta was cleared after the undo read it. Asked after the write, on
-    /// its transaction: the write holds the row's key by then, so an erasure is either finished, and seen here,
-    /// or has yet to come, and removes the row again.
-    /// </summary>
-    internal static async ValueTask EnsureNotErasedAsync(MutationObserverContext context)
-    {
-        if (!context.UserContext.TryGetValue(ReplayedDeltaKey, out var value) || value is not ReplayedDelta replayed)
-            return;
-        var delta = await MutationCommandExecutor.LoadRowByKey(
-            context.Connection!, context.Transaction, context.Dialect!, RequireDeltaTable(context.Model!),
-            new[] { ChangeSetDelta.Column.InverseOp }, new() { [ChangeSetDelta.Column.Id] = replayed.Id },
-            forUpdate: true, context.CancellationToken);
-        if (delta?[ChangeSetDelta.Column.InverseOp] is Erased)
-            throw new BifrostExecutionError("The row's earlier values were erased, so the change cannot be undone.")
-            {
-                ErrorCode = BifrostExecutionError.ErasedCode,
-            };
     }
 
     /// <summary>
@@ -480,7 +445,7 @@ public static class DeferredErasedRows
         }
     }
 
-    private static IDbTable RequireDeltaTable(IDbModel model)
+    internal static IDbTable RequireDeltaTable(IDbModel model)
         => ModelTableReference.Find(model, ChangeSetDelta.Table)
            ?? throw new BifrostExecutionError($"Deferred store table '{ChangeSetDelta.Table}' was not found in the model.");
 

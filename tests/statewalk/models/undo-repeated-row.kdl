@@ -1,0 +1,95 @@
+// A change set that writes one row once or twice, and its undo: every step puts the row back by one write, newest first.
+// An undo may stop after any step and be run again. Somebody else may write the row, or take its key once it is free,
+// after the change set or between two steps: their write stays and the undo ends partial.
+//
+//   bash tests/statewalk/undo-repeated-row.sh     checks this model and its variants, holds the state page to it, and
+//                                                 drives BifrostQL through it, on SQLite and on PostgreSQL
+//
+// The row has updated-on and updated-by columns, which every step of an undo stamps anew. Whoever takes the key gets the
+// version that the change set's first write left, so that the version alone does not tell the two rows apart.
+//
+// Not here, in DeferredUndoDialectTests: three and more writes, writes of other rows in between, rowversion tokens, and
+// what stops an undo. Erased rows are in erased-undo.
+model "undo-repeated-row"
+fixture "no-change-set"     // nobody has written the row through BifrostQL
+actor "ann" role="user"
+
+machine "ChangeSet" {
+    state "None" initial=#true observe="no change set"
+    state "Held" observe="state is held"
+    state "Undoing" observe="state is undoing: an undo stopped partway"
+    state "Undone" terminal=#true observe="state is undone"
+    state "Partial" terminal=#true observe="state is partial"
+    field "row" type="string" initial="before" observe="the row's title: before, first or second (the set's writes), foreign, or gone when there is no row"
+    field "left" type="int" bound=2 observe="the set's writes of the row that no undo has reversed"
+    field "origin" type="string" initial="before" description="the row before the change set: before or gone"
+    field "touched" type="bool" initial=#false description="somebody else wrote the row after the change set"
+    field "lost" type="bool" initial=#false observe="somebody else's write is gone"
+    instance "s1"
+
+    action "edit" {
+        roles "user"
+        requires "self is None" bound=#true
+        else { to "Held"; set "row" "'first'"; set "left" 1; }
+    }
+    action "editTwice" {
+        roles "user"
+        requires "self is None" bound=#true
+        else { to "Held"; set "row" "'second'"; set "left" 2; }
+    }
+    action "insertAndEdit" description="the key was free" {
+        roles "user"
+        requires "self is None" bound=#true
+        else { to "Held"; set "row" "'second'"; set "left" 2; set "origin" "'gone'"; }
+    }
+    action "editAndDelete" {
+        roles "user"
+        requires "self is None" bound=#true
+        else { to "Held"; set "row" "'gone'"; set "left" 2; }
+    }
+    action "insertAndDelete" description="the key was free" {
+        roles "user"
+        requires "self is None" bound=#true
+        else { to "Held"; set "row" "'gone'"; set "left" 2; set "origin" "'gone'"; }
+    }
+    action "somebodyEdits" description="somebody else changes the row" {
+        roles "user"
+        requires "self in (Held, Undoing) and not touched and row != 'gone'" bound=#true
+        else { set "row" "'foreign'"; set "touched" #true; }
+    }
+    action "somebodyTakesTheKey" description="somebody else inserts a row under the free key" {
+        roles "user"
+        requires "self in (Held, Undoing) and not touched and row == 'gone'" bound=#true
+        else { set "row" "'foreign'"; set "touched" #true; }
+    }
+    action "undoOneStep" description="an undo whose connection drops once one step has committed" {
+        roles "user"
+        requires "self in (Held, Undoing) and left > 0 and not touched" bound=#true
+        case "left == 2" { to "Undoing"; set "left" 1; set "row" "'first'"; }
+        else { to "Undoing"; set "left" 0; set "row" "origin"; }
+    }
+    action "undo" {
+        roles "user"
+        requires "self in (Held, Undoing)" bound=#true
+        case "left == 0" { to "Undone"; }
+        case "touched" { to "Partial"; }
+        else { to "Undone"; set "left" 0; set "row" "origin"; }
+    }
+
+    invariant "others-keep-their-write" "not lost"
+    invariant "undone-is-back" "self is Undone => left == 0 and (row == origin or touched)"
+    invariant "partial-only-by-others" "self is Partial => touched"
+}
+
+variant "older-step-expects-its-own-version" expect="partial-only-by-others" description="the undo of the newer write moved the version on, and the older step does not know" {
+    add "ChangeSet.undo" { case "left == 2 and not touched" { to "Partial"; set "left" 1; set "row" "'first'"; } }
+}
+variant "finished-step-is-not-known" expect="partial-only-by-others" description="a second undo runs the last step again, for its row has newer stamps than the image" {
+    add "ChangeSet.undo" { case "self is Undoing and left == 0 and not touched" { to "Partial"; } }
+}
+variant "version-is-not-checked" expect="others-keep-their-write" description="a step overwrites whatever it finds" {
+    add "ChangeSet.undo" { case "touched and left > 0" { to "Undone"; set "left" 0; set "row" "origin"; set "lost" #true; } }
+}
+variant "step-runs-under-a-refused-one" expect="others-keep-their-write" description="the restore is refused, and the older step takes the new row for its own" {
+    add "ChangeSet.undo" { case "touched and left == 2" { to "Partial"; set "left" 1; set "row" "origin"; set "lost" #true; } }
+}

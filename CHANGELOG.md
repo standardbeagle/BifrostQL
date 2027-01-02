@@ -85,6 +85,12 @@ apply each breaking or behaviour-change step on the way.
   `IHistoryWriter.ClearAsync`; without it, the clear of a row is refused and rolled back. Out of reach, as for a purge:
   rows already deleted from the table, other tables, outbox rows and delivered events, pending changes, stored operation
   results, uploaded files, backups, logs, replicas and encryption keys. `bifrost undo-scrub` follows `clear` entries too.
+- **Undo puts a row back that its change set wrote more than once.** A server operation that edited one row twice,
+  or a batch that inserted a row and then edited it, ends `undone` with the row as it was before the change set. Each step
+  of an undo now records that it ran: it sets its delta's `inverse_op` to `applied`. A later `undo` of an interrupted one
+  goes by that record, also on rows with `updated-on` or `updated-by` columns. A write by someone else, after the change
+  set or between two steps, is still a `CONFLICT` and stays, and so does a row inserted under the key of a deleted one.
+  The server's database login needs `UPDATE` on `change_set_deltas`.
 - **A MySQL or MariaDB zero date (`0000-00-00`) reads as `null`, and its row can be read.** WordPress stores that value
   in `post_date_gmt` for every draft, and up to NuGet 0.4.1326 one draft made every read of those columns fail. In
   versions after NuGet 0.4.1326 a date with a zero month or day reads as `null` too, and no connection string option is

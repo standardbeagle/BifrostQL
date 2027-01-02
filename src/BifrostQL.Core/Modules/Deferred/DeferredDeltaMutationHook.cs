@@ -117,7 +117,7 @@ public sealed class DeferredDeltaMutationHook : IInTransactionMutationHook
                 context, context.Table, [ResolveKeyData(context.Table, context.Data, context.Result, before: null, MutationType.Delete)]);
             return;
         }
-        await DeferredErasedRows.EnsureNotErasedAsync(context);
+        await DeferredReplay.EnsureMayRunAsync(context);
 
         var capturedBefore = context.MutationType == MutationType.Insert
             ? null
@@ -150,18 +150,21 @@ public sealed class DeferredDeltaMutationHook : IInTransactionMutationHook
         var tableRef = context.Dialect.TableReference(deltaTable.TableSchema, deltaTable.DbName);
         var sql = MutationCommandExecutor.BuildInsertInto(context.Dialect, deltaTable, tableRef, delta.Keys) + ";";
         await MutationCommandExecutor.ExecuteNonQuery(context.Connection, context.Transaction, sql, delta, cancellationToken: context.CancellationToken);
+        await DeferredReplay.RecordAppliedAsync(context, storedAfter);
     }
 
     private static Dictionary<string, object?> DeltaOf(
         ActiveChangeSet changeSet, IDbTable table, MutationType operation, Dictionary<string, object?> key,
         IReadOnlyDictionary<string, object?>? before, IReadOnlyDictionary<string, object?>? after)
-        => new(StringComparer.OrdinalIgnoreCase)
+    {
+        var op = operation.ToString().ToLowerInvariant();
+        return new(StringComparer.OrdinalIgnoreCase)
         {
             [MetadataKeys.Deferred.ChangeSetDelta.Column.ChangeSetId] = changeSet.Id,
             [MetadataKeys.Deferred.ChangeSetDelta.Column.Table] = $"{table.TableSchema}.{table.DbName}",
             [MetadataKeys.Deferred.ChangeSetDelta.Column.Pk] = JsonSerializer.Serialize(StoredKey(key, before ?? after)),
-            [MetadataKeys.Deferred.ChangeSetDelta.Column.Op] = operation.ToString().ToLowerInvariant(),
-            [MetadataKeys.Deferred.ChangeSetDelta.Column.InverseOp] = InverseOperation(operation),
+            [MetadataKeys.Deferred.ChangeSetDelta.Column.Op] = op,
+            [MetadataKeys.Deferred.ChangeSetDelta.Column.InverseOp] = InverseOperation(op),
             [MetadataKeys.Deferred.ChangeSetDelta.Column.BeforeImage] = before is null ? null : JsonSerializer.Serialize(before),
             // The inverse predicate must compare against the row exactly as the database stored
             // it, not the write input: defaults, triggers, and generated concurrency tokens are
@@ -169,6 +172,7 @@ public sealed class DeferredDeltaMutationHook : IInTransactionMutationHook
             [MetadataKeys.Deferred.ChangeSetDelta.Column.AfterImage] = after is null ? null : JsonSerializer.Serialize(after),
             [MetadataKeys.Deferred.ChangeSetDelta.Column.CreatedAt] = DateTime.UtcNow,
         };
+    }
 
     /// <summary>The key as the row holds it: a case-insensitive column finds its row by other spellings too.</summary>
     private static Dictionary<string, object?> StoredKey(Dictionary<string, object?> key, IReadOnlyDictionary<string, object?>? row)
@@ -294,6 +298,6 @@ public sealed class DeferredDeltaMutationHook : IInTransactionMutationHook
         return key;
     }
 
-    private static string InverseOperation(MutationType operation)
-        => operation == MutationType.Insert ? "delete" : "restore";
+    /// <summary>The <c>inverse_op</c> that undoes a delta's <c>op</c>.</summary>
+    internal static string InverseOperation(string op) => op == "insert" ? "delete" : "restore";
 }

@@ -105,6 +105,13 @@ tier "outbox-backoff-model" {
   reports "none"
 }
 
+// The undo of a change set that wrote one row several times, driven through the write pipeline and the undo engine on SQLite.
+tier "undo-repeated-row-model" {
+  named-only
+  run "bash" "tests/statewalk/undo-repeated-row.sh"
+  reports "none"
+}
+
 // A soft-deleting table's row, live, deleted and purged, driven through BifrostQL's GraphQL on SQLite.
 tier "soft-delete-model" {
   named-only

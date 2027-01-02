@@ -173,7 +173,7 @@ You create the history table yourself, and BifrostQL validates these nine column
 
 Primary-key values in `entity_id` are canonicalized by column type so string-typed `_primaryKey` [mutation](/BifrostQL/guides/mutations/) arguments (targeting a row by key) match earlier inserts, trail lookups, and erasures.
 
-A text key is recorded as the row stores it. Where the key column ignores letter case, an update sent for `m1` to the row `M1` is recorded under `M1`; a `CHAR` key keeps the padding the database returns. Earlier versions recorded the caller's spelling, and those entries aren't rewritten. Where `entity_id` tells the spellings apart, name each one to read them all: `filter: { entity_id: { _in: ["{\"code\":\"M1\"}", "{\"code\":\"m1\"}"] } }`.
+In versions after NuGet `0.5.1815`, a text key is recorded as the row stores it. Where the key column ignores letter case, an update sent for `m1` to the row `M1` is recorded under `M1`; a `CHAR` key keeps the padding the database returns. Earlier versions recorded the caller's spelling, and those entries aren't rewritten. Where `entity_id` tells the spellings apart, name each one to read them all: `filter: { entity_id: { _in: ["{\"code\":\"M1\"}", "{\"code\":\"m1\"}"] } }`.
 
 <details>
 <summary>Per-type canonical formats for entity_id</summary>

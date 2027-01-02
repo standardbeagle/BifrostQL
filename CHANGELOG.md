@@ -74,6 +74,10 @@ apply each breaking or behaviour-change step on the way.
 
 - **A column heading's info card no longer covers the first rows of the table.** It opened below the heading, so a
   pointer that crossed the heading on its way to the first row landed on the card, and the click was lost. It opens above.
+- **A record saves when a field nobody touched is blank in a required column.** The editor's record form and the form
+  runner refused any edit of such a row ("is required"): a WordPress draft, for one, has an empty excerpt and no
+  publishing date. Both forms now check only the fields you changed, and the form runner, like the record form, sends
+  only those, so a save no longer writes old values back over someone else's change.
 - **An enum field reads a value stored in another spelling.** Where the column's collation ignores case (or the
   engine ignores trailing spaces), the foreign key accepts `OPEN` for the lookup value `open`, and the field read
   nothing; it now reads `OPEN`'s member. An enum member in a relationship filter or in a filtered update's `where`

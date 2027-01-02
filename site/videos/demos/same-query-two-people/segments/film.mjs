@@ -21,6 +21,9 @@ const DANA = {name: 'Dana', role: 'manager', color: TEAL}, SAM = {name: 'Sam', r
 const rows = (cost) => [{path: 'data.orders.data', title: 'orders'}, {path: 'data.products.data', title: 'products', tone: {cost}}];
 const DENIED = 'Access denied by authorization policy.';
 
+// Asked before the recording starts: the film opens on this answer.
+export const setup = (d) => consoleIn(d, () => d.cf()).first({title: 'GraphQL', endpoint: 'POST /graphql', caller: SAM, action: 'graphql-open-sam', request: QUERY, rows: rows('#ff7b72')}, {width: 1260});
+
 export default async function run(d) {
   const stage = stageClient(d);
   const page = `${stage.base}/console`;
@@ -30,20 +33,15 @@ export default async function run(d) {
   const ask = (caller, action, request, more = {}) => ({title: 'GraphQL', endpoint: 'POST /graphql', caller, action, request, ...more});
 
   // --- 1. No rules: Sam sees everything ---------------------------------------------------
-  await main.ready();
-  await d.stage();
-  await d.hideCursor();
-  await main.set(ask(SAM, 'graphql-open-sam', QUERY, {rows: rows('#ff7b72')}));
-  await cf().evaluate(() => window.consoleReveal());
+  const all = d.prep.data;
+  await main.open();
   const n1 = beat(d, 'n1');
-  await n1.at(1500);
-  const all = (await main.run()).data;
   must(all.orders.data.length === 5 && all.orders.data.filter((o) => o.sales_rep === 'priya').length === 2, `without rules Sam gets five orders, two of them Priya's (${JSON.stringify(all.orders)})`);
   must(all.products.data.every((p) => Number(p.cost) > 0), 'and every cost');
   const table = (i) => cf().locator('#res table').nth(i);
   await n1.at(5200);
   await d.frame([table(0)], {pad: 40, ms: 900, max: 1.5});
-  await n1.at(10200);
+  await n1.at(9300);
   await d.frame([table(1)], {pad: 40, ms: 900, max: 1.5});
   await n1.said;
   const n2 = beat(d, 'n2');
@@ -53,11 +51,11 @@ export default async function run(d) {
   // --- 2. The rules -----------------------------------------------------------------------------
   await cut(d, () => showMain(d, `${stage.base}/settings`, () => !!document.querySelector('[data-mark="1"]'), {cover: false}));
   const n3 = beat(d, 'n3');
-  await n3.at(5600);
+  await n3.at(9200);
   await light(0);
   await n3.said;
   const n4 = beat(d, 'n4');
-  await n4.at(500);
+  await n4.at(3800);
   await light(1);
   await n4.said;
 
@@ -74,7 +72,7 @@ export default async function run(d) {
   await n5.at(1500);
   const dana = (await main.run()).data;
   must(dana.orders.data.length === 5 && dana.products.data.every((p) => Number(p.cost) > 0), `Dana gets five orders and every cost (${JSON.stringify(dana)})`);
-  await n5.at(5200);
+  await n5.at(7600);
   const answer = await other.run();
   const sam = answer.data;
   must(!answer.errors && sam.orders.data.map((o) => o.id).join() === '1,3,4' && sam.orders.data.every((o) => o.sales_rep === 'sam'), `Sam gets his own three orders and no error (${JSON.stringify(answer)})`);
@@ -97,19 +95,19 @@ export default async function run(d) {
   const order5 = {sql: 'SELECT status FROM orders WHERE id = 5', column: 'status', label: "SQL Server · order 5 (Priya's)"};
   await main.set(ask(SAM, 'graphql-sam', 'mutation {\n  orders(update: { id: 5, status: "cancelled" })\n}', {hero: {path: 'data.orders', label: 'rows changed'}, check: order5}));
   const n7 = beat(d, 'n7');
-  await n7.at(2000);
+  await n7.at(2600);
   const none = await main.click();
   must(!none.errors && Number(none.data.orders) === 0 && await main.checked() === 'open', `Priya's order stays open (${JSON.stringify(none)})`);
   await n7.said;
 
   const price = (caller, who, to, hero) => ask(caller, `graphql-${who}`, `mutation {\n  products(update: { id: 1, price: ${to} })\n}`,
     {hero, check: {sql: 'SELECT price FROM products WHERE id = 1', column: 'price', label: 'SQL Server · tent price'}});
-  await main.set(price(SAM, 'sam', 1, {label: 'refused'}));
+  await main.set(price(SAM, 'sam', 239, {label: 'refused'}));
   const n8 = beat(d, 'n8');
-  await n8.at(2200);
+  await n8.at(4800);
   const refused = await main.click();
   must(refused.errors?.[0].message === DENIED && await main.checked() === '249.00', `Sam's price is refused (${JSON.stringify(refused)})`);
-  await n8.at(6200);
+  await n8.at(8700);
   await main.set(price(DANA, 'dana', 239, {path: 'data.products', label: 'product changed', small: true}));
   const set = await main.click();
   must(!set.errors && await main.checked() === '239.00', `Dana's price is in SQL Server (${JSON.stringify(set)})`);

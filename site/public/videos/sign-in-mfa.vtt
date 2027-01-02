@@ -1,0 +1,128 @@
+WEBVTT
+
+00:00:00.011 --> 00:00:02.897
+This shop has a users table with hashed passwords.
+
+00:00:02.897 --> 00:00:05.321
+Sign-in around it means building sessions,
+
+00:00:05.321 --> 00:00:07.399
+a second factor, and recovery codes.
+
+00:00:07.699 --> 00:00:08.702
+You don't have to.
+
+00:00:10.032 --> 00:00:12.757
+BifrostQL is a .NET library that serves
+
+00:00:12.757 --> 00:00:15.202
+your SQL database as a GraphQL API.
+
+00:00:15.202 --> 00:00:16.809
+Connected to app_users,
+
+00:00:16.809 --> 00:00:19.464
+it adds local sign-in and auth tables.
+
+00:00:19.961 --> 00:00:22.082
+You still write the sign-in page and a check
+
+00:00:22.082 --> 00:00:24.444
+in front of /graphql to block signed-out callers.
+
+00:00:24.444 --> 00:00:26.421
+It also needs an encryption key you keep.
+
+00:00:27.791 --> 00:00:29.543
+Ada packs for the north warehouse.
+
+00:00:29.543 --> 00:00:31.191
+The right password isn't enough:
+
+00:00:31.191 --> 00:00:33.252
+she has to set up a second factor first.
+
+00:00:33.552 --> 00:00:36.715
+Until then, her orders query gets 401.
+
+00:00:37.219 --> 00:00:39.422
+She scans the page's QR code with her
+
+00:00:39.422 --> 00:00:41.566
+authenticator app, types six digits,
+
+00:00:41.866 --> 00:00:44.716
+and she's in. Ten recovery codes appear once.
+
+00:00:44.716 --> 00:00:46.363
+She'll want to save those.
+
+00:00:47.368 --> 00:00:48.874
+One rule on orders keeps
+
+00:00:48.874 --> 00:00:50.820
+each warehouse to its own rows.
+
+00:00:50.820 --> 00:00:53.456
+Sign-in tells it Ada's warehouse is north,
+
+00:00:53.456 --> 00:00:55.465
+leaving only orders 1, 3, and 4.
+
+00:00:55.765 --> 00:00:58.806
+Marking order 1 packed stamps her I.D.
+
+00:00:58.806 --> 00:00:59.926
+in updated_by.
+
+00:01:00.438 --> 00:01:02.177
+She signs out and back in. After
+
+00:01:02.177 --> 00:01:04.079
+the password there's no cookie yet,
+
+00:01:04.079 --> 00:01:06.524
+only a question for the code. It's good once,
+
+00:01:06.524 --> 00:01:08.535
+so the code she just used is refused.
+
+00:01:08.835 --> 00:01:09.989
+The next one works.
+
+00:01:10.515 --> 00:01:11.968
+What if somebody copied her
+
+00:01:11.968 --> 00:01:13.529
+cookie before she signed out?
+
+00:01:13.529 --> 00:01:15.198
+We kept one. Sending it returns
+
+00:01:15.498 --> 00:01:18.325
+401, because the session is a server
+
+00:01:18.325 --> 00:01:20.367
+row and logout revoked it.
+
+00:01:20.884 --> 00:01:23.624
+In SQL Server, her secret is stored encrypted,
+
+00:01:23.624 --> 00:01:25.113
+recovery codes as hashes,
+
+00:01:25.113 --> 00:01:26.780
+and every sign-in is logged.
+
+00:01:26.780 --> 00:01:28.865
+Ask GraphQL for the sessions table,
+
+00:01:29.165 --> 00:01:30.400
+and it refuses.
+
+00:01:31.083 --> 00:01:33.447
+The shop's users table became a sign-in.
+
+00:01:33.447 --> 00:01:34.570
+Ada has her orders.
+

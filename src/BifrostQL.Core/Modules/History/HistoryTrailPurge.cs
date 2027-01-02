@@ -11,14 +11,16 @@ using RowKey = BifrostQL.Core.Modules.Deferred.DeferredErasedRows.RowKey;
 namespace BifrostQL.Core.Modules.History;
 
 /// <summary>
-/// Deletes the history entries of erased rows: those whose key is the row's as the tracked table compares keys, and
-/// whose tenant column holds the row's tenant.
+/// Deletes the history entries of erased rows: of those the history table finds under the rows' keys, the ones whose
+/// key is the row's to the tracked table too, and whose tenant column holds the row's tenant.
 /// <para>The history table's <c>entity_id</c> has a collation of its own, so its comparison alone answers another
 /// question: it may take <c>M1</c> for <c>m1</c> where the tracked table holds both. The entries it finds are
 /// therefore read, in one indexed statement per batch, judged here, and deleted by their ids. A key made of numbers,
 /// booleans and uuids has one spelling only, and without a tenant column one DELETE does it.</para>
 /// <para>An entry under the row's key that names no tenant, or another one, is kept and reported in the log: nothing
 /// says that it is this row's, and a key can be used again.</para>
+/// <para>An entry under a spelling of the key that the history table does not match is not found. A write records the
+/// key as its caller spelled it, so a case-insensitive key can have one under a case-sensitive <c>entity_id</c>.</para>
 /// </summary>
 internal static class HistoryTrailPurge
 {

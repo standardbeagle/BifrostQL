@@ -75,14 +75,15 @@ apply each breaking or behaviour-change step on the way.
 ## Unreleased
 
 - **Personal columns can be cleared from a row while the row stays.** `retain` and `ttl` delete whole rows, and an
-  update that empties a column leaves the old value in the change history. In versions after NuGet `0.4.1326`,
+  update that empties a column leaves the old value in the change history. In versions after NuGet `0.5.1815`,
   `clear-columns: name, email` with `clear-after: 30d after closed_at` empties those columns once the time has
   passed, on live and on soft-deleted rows: `null` where the column may be null, empty text where it is `NOT NULL`.
   In the same transaction the old values leave every `before` and `after` of the row's history and its stored undo
   records, and the history gets an entry with `op` `clear` that names the columns and holds no value. On a
   tenant-filtered table that goes for the entries that hold the row's tenant: one of the same key with `NULL` or
   another tenant stays, and the clear logs a warning when such an entry holds a value of a cleared column. Once its
-  tenant is filled in, the next pass clears it too. An undo of a change from before the clear passes that row over
+  tenant is filled in, the next pass clears it too. An undo record of the same key with another tenant, or none, stays
+  too. An undo of a change from before the clear passes that row over
   with `ERASED`. The retention service does it in its normal pass, with the same dry run, and its log line ends with
   the number of rows cleared. A value entered later is cleared again by the next pass. So is a row that someone
   emptied by hand, before its time or after a clear, as long as its history or its undo records still hold a value. A
@@ -100,6 +101,9 @@ apply each breaking or behaviour-change step on the way.
   already deleted from the table, other tables, outbox rows and delivered events, pending changes, stored operation
   results, uploaded files, backups, logs, replicas and encryption keys. `bifrost undo-scrub` follows `clear` entries
   too.
+- **An update of a row with a binary primary key is recorded in the change history.** On a table with `history: enabled`,
+  an update that gave the key as base64 text was refused and rolled back.
+
 ## 0.5.0 — 2027-01-02 (table titles, image previews, purges that clear history and undo, internal tables closed by default)
 
 Tag `v0.5.0` · NuGet `0.5.x`.
@@ -491,15 +495,12 @@ Tag `v0.5.0` · NuGet `0.5.x`.
   must also hold the row's tenant. An entry of the same key with `NULL` or another tenant stays, and the server logs a
   warning with the counts and the first entry ids: fill in the tenant of older entries before you purge, and delete the
   entries the log names if they belong to an erased row.
-- **Clearing the undo records of a purged or cleared row compares the tenant too.** On a tenant-filtered table a purge,
-  a clear of `clear-columns`, and `bifrost undo-scrub` now empty a record when its key and the tenant in its stored row
-  are that row's. A record of the same key that holds another tenant, or none, stays, and the server logs a warning with
-  the counts and the first record ids: delete the records it names if they belong to a purged or cleared row. Tables
-  without `tenant-filter` see no change.
+- **Clearing the undo records of a purged row compares the tenant too.** On a tenant-filtered table a purge, and
+  `bifrost undo-scrub`, now clear a record when its key and the tenant in its stored row are the purged row's. A record
+  of the same key that holds another tenant, or none, stays, and the server logs a warning with the counts and the first
+  record ids: delete the records it names if they belong to a purged row. Tables without `tenant-filter` see no change.
 - **A purge finds the history entries in a MySQL history table whose `entity_id` is a `JSON` column.** It compared the
   key as text, which MySQL never takes for a JSON object, so the entries of a purged row stayed beside its erase marker.
-- **An update of a row with a binary primary key is recorded in the change history.** On a table with `history: enabled`,
-  an update that gave the key as base64 text was refused and rolled back.
 - **A purge finds the history entries of a fixed-length key.** With a primary key of type `CHAR(10)`, SQL Server and
   PostgreSQL give a shorter key back padded with spaces, while an insert or update records it as the caller wrote it.
   The purge deletes the entries under the padded and the unpadded key, also where such a column is one part of a

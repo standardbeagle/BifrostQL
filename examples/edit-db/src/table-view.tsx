@@ -22,7 +22,8 @@ import { labelFieldMessage, validateFieldValue } from './lib/field-validation';
 import { ContentPanel, type ContentPanelTarget } from './components/content-panel';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { refreshTableData } from './lib/invalidate';
+import { refreshTableData, rereadShownRows } from './lib/invalidate';
+import { isStaleRowError, sameVersion, tokenInput, tokenSelection, type ReadRow } from './lib/concurrency-token';
 import { isJsonColumn, isLargeValueColumn } from './lib/content-detect';
 import { fileNameColumnOf } from './lib/content-download';
 import { ownRowLabel } from './lib/row-label';
@@ -155,23 +156,28 @@ export function TableView({ table, id, filterTable, filterColumn, selectedRowId,
     }, []);
 
     // Bulk edit of selected rows — the shared change set saves as one delta document.
-    const [bulkEditPks, setBulkEditPks] = useState<PkFilter[] | null>(null);
+    const [bulkEdit, setBulkEdit] = useState<{ pks: PkFilter[]; shownRows: ReadonlyMap<string, ReadRow> } | null>(null);
     const handleBulkEditSelected = useCallback((pks: PkFilter[]) => {
         if (pks.length === 0) return;
-        setBulkEditPks(pks);
-    }, []);
+        setBulkEdit({ pks, shownRows: new Map(rowsRef.current.map((row) => [rowIdOf(row, table, -1), row])) });
+    }, [table]);
 
     // Inline cell edits, STAGED: nothing hits the server until Save all sends the
     // whole set as one delta transaction. Keyed by PK-derived row id (the grid's
     // own row key space), so edits survive background refetches and page turns —
     // rows edited on another page still save. Held here, not in the grid: the
-    // grid resets its own state on data changes.
-    const [stagedEdits, setStagedEdits] = useState<Map<string, { pk: PkFilter; changes: Record<string, unknown> }>>(new Map());
+    // grid resets its own state on data changes. `read` is the row as the first
+    // edit found it: a refetch may bring another writer's change, and the save
+    // must send the version the user was looking at.
+    const [stagedEdits, setStagedEdits] = useState<Map<string, { pk: PkFilter; changes: Record<string, unknown>; read?: ReadRow }>>(new Map());
     const stagedEditsRef = useRef(stagedEdits);
     useLayoutEffect(() => {
         stagedEditsRef.current = stagedEdits;
     }, [stagedEdits]);
     const [savingEdits, setSavingEdits] = useState(false);
+    // The last save was refused because another writer changed an edited row.
+    const [stagedStale, setStagedStale] = useState(false);
+    const [loadingCurrent, setLoadingCurrent] = useState(false);
     const deltaMutation = useDeltaMutation(table);
 
     const handleExpandContent = useCallback((rowIndex: number, columnName: string) => {
@@ -323,14 +329,14 @@ export function TableView({ table, id, filterTable, filterColumn, selectedRowId,
     const panelNeedsFetch = !!panel && !!panelColumn && !!panelPkEq
         && isLargeValueColumn(panelColumn)
         && panelRow !== undefined && !(panelColumn.name in panelRow);
-    const panelValueQuery = panelNeedsFetch ? buildSingleRowQuery(table, panelPkEq!, [panelColumn!.name]) : null;
-    const { data: panelFetchedValue, isLoading: panelValueLoading, error: panelValueError } = useQuery({
+    const panelValueQuery = panelNeedsFetch ? buildSingleRowQuery(table, panelPkEq!, [panelColumn!.name, ...tokenSelection(table)]) : null;
+    const { data: panelFetchedRow, isLoading: panelValueLoading, error: panelValueError } = useQuery({
         queryKey: editorKey('contentPanelValue', panelValueQuery, panelPkEq?.variables),
         queryFn: async () => {
             const res = await fetcher.query<{ value: { data: Record<string, unknown>[] } }>(panelValueQuery!, panelPkEq!.variables);
             const row = res?.value?.data?.at(0);
             if (!row) throw new Error('Row no longer exists.');
-            return (row[panelColumn!.name] ?? null) as unknown;
+            return row;
         },
         enabled: panelNeedsFetch,
     });
@@ -379,7 +385,8 @@ export function TableView({ table, id, filterTable, filterColumn, selectedRowId,
         // an editor here would present real content as ''.
         if (panelNeedsFetch && panelValueError) return null;
         const valueLoading = panelNeedsFetch && panelValueLoading;
-        const rawValue = panelNeedsFetch ? panelFetchedValue : panelRow[panel.columnName];
+        const read = panelNeedsFetch ? panelFetchedRow : panelRow;
+        const rawValue = read?.[panel.columnName];
         // Native JSON columns come back parsed (object/array/number/string) — always
         // serialize so the panel edits canonical JSON text (a stored JSON string
         // "123" shows as "123", round-tripping losslessly) rather than "[object
@@ -399,7 +406,7 @@ export function TableView({ table, id, filterTable, filterColumn, selectedRowId,
             columnLabel: col.label,
             dbType: col.dbType,
             rowKey: panelPkRoute ?? `row-${panel.rowIndex}`,
-            isReadOnly: col.isReadOnly || col.isPrimaryKey || col.isIdentity,
+            isReadOnly: col.isReadOnly || col.isPrimaryKey || col.isIdentity || !!col.isConcurrencyToken,
             isNull: !valueLoading && (rawValue === null || rawValue === undefined),
             loading: valueLoading,
             jsonOnly: isJsonCol,
@@ -407,8 +414,9 @@ export function TableView({ table, id, filterTable, filterColumn, selectedRowId,
                 ?? ownRowLabel(panelRow, table)
                 ?? (panel.pk ? describeRecordKey(table, panel.pk) : `Row ${panel.rowIndex + 1}`),
             fileName: fileNameColumn ? panelRow[fileNameColumn] : undefined,
+            read,
         };
-    }, [panel, panelRow, panelPkRoute, table, panelNeedsFetch, panelFetchedValue, panelValueLoading, panelValueError]);
+    }, [panel, panelRow, panelPkRoute, table, panelNeedsFetch, panelFetchedRow, panelValueLoading, panelValueError]);
 
     // Single-field save from the content expand panel. Reuses the row update
     // mutation, keyed by the PK snapshotted when the panel opened — immune to
@@ -432,14 +440,15 @@ export function TableView({ table, id, filterTable, filterColumn, selectedRowId,
     // the write re-reads the row fresh below — but a concurrent save still must not
     // overlap.
     const canSaveContent = access.canUpdate && panelPkEq !== null && !contentMutation.isPending;
-    const handlePanelSave = useCallback(async (value: string) => {
+    const handlePanelSave = useCallback(async (value: string, read?: ReadRow) => {
         if (!panel || !panelPkEq) return;
         try {
             // A JSON column takes the JSON text as typed: parsing it here turned a
             // JSON string "123" into a number.
-            await contentMutation.update({ [panel.columnName]: value });
+            await contentMutation.update({ [panel.columnName]: value }, read);
         } catch (e: unknown) {
-            toast(`Save failed: ${(e as Error).message}`, 'error');
+            // The panel says so itself, with the way to load the current row.
+            if (!isStaleRowError(e)) toast(`Save failed: ${(e as Error).message}`, 'error');
             // Rethrow so ContentPanel keeps the editor open on failure.
             throw e;
         }
@@ -502,7 +511,7 @@ export function TableView({ table, id, filterTable, filterColumn, selectedRowId,
             if (unchanged) delete changes[columnId];
             else changes[columnId] = value;
             if (Object.keys(changes).length === 0) next.delete(rowId);
-            else next.set(rowId, { pk, changes });
+            else next.set(rowId, { pk, changes, read: entry?.read ?? original });
             return next;
         });
     }, [table]);
@@ -529,19 +538,43 @@ export function TableView({ table, id, filterTable, filterColumn, selectedRowId,
             if (freshRows.length !== entries.length)
                 throw new Error(`Only ${freshRows.length} of ${entries.length} edited rows still exist. Refresh and retry.`);
 
+            const stagedFor = (row: ReadRow) => stagedEditsRef.current.get(rowIdOf(row, table, -1));
             const updated = buildStagedUpdatePayloads(
                 table, editableColumns, idColumns, freshRows,
-                (row) => stagedEditsRef.current.get(rowIdOf(row, table, -1))?.changes);
+                (row) => stagedFor(row)?.changes,
+                (row) => tokenInput(table, stagedFor(row)?.read));
             await deltaMutation.saveDelta({ updated });
             setStagedEdits(new Map());
         } catch (e: unknown) {
             // Staged edits survive a failed save (the delta is one transaction —
             // nothing was written) so the user can fix and retry.
-            toast(`Save failed: ${(e as Error).message}`, 'error');
+            if (isStaleRowError(e)) setStagedStale(true);
+            else toast(`Save failed: ${(e as Error).message}`, 'error');
         } finally {
             setSavingEdits(false);
         }
     }, [table, inlineEditableColumns, deltaMutation, fetcher, toast]);
+
+    // Drops the edits of the rows that changed and keeps the others.
+    const queryClient = useQueryClient();
+    const cacheScope = useEditorCacheScope();
+    const handleLoadCurrentRows = async () => {
+        const entries = [...stagedEdits.entries()];
+        setLoadingCurrent(true);
+        try {
+            const rowsQuery = buildRowsByPkQuery(table, entries.map(([, e]) => e.pk), [...(table.primaryKeys ?? []), ...tokenSelection(table)]);
+            if (!rowsQuery) throw new Error('The edited rows have no resolvable primary keys.');
+            const res = await fetcher.query<{ value: { data: ReadRow[] } }>(rowsQuery.query, rowsQuery.variables);
+            const current = new Map((res?.value?.data ?? []).map((row) => [rowIdOf(row, table, -1), row]));
+            await rereadShownRows(queryClient, cacheScope);
+            setStagedEdits(new Map(entries.filter(([rowId, e]) => current.has(rowId) && sameVersion(table, e.read, current.get(rowId)))));
+            setStagedStale(false);
+        } catch (e: unknown) {
+            toast(`Could not load the current rows: ${(e as Error).message}`, 'error');
+        } finally {
+            setLoadingCurrent(false);
+        }
+    };
 
     // Leaving the table asks first while edits are staged (UI-003): the
     // sidebar switch used to drop them. A move within the table (a filter, the
@@ -593,8 +626,6 @@ export function TableView({ table, id, filterTable, filterColumn, selectedRowId,
         [navigate, table],
     );
 
-    const queryClient = useQueryClient();
-    const cacheScope = useEditorCacheScope();
     const handleRefresh = useCallback(
         () => refreshTableData(queryClient, cacheScope, table.name),
         [queryClient, cacheScope, table.name],
@@ -753,14 +784,32 @@ export function TableView({ table, id, filterTable, filterColumn, selectedRowId,
                 onClose={handlePanelClose}
                 onNavigate={handlePanelNavigate}
                 onSave={canSaveContent ? handlePanelSave : undefined}
+                onReload={() => rereadShownRows(queryClient, cacheScope)}
                 canNavigatePrev={panelRowIndex > 0}
                 canNavigateNext={panelRowIndex >= 0 && panelRowIndex < rows.length - 1}
             />
-            {bulkEditPks !== null && (
+            <ConfirmDialog
+                open={stagedStale}
+                onOpenChange={setStagedStale}
+                title="These rows have changed"
+                description={
+                    <p>
+                        Someone else changed at least one of the rows you edited, so nothing was saved. Your edits are
+                        still in the table. Loading the current rows drops your edits on the rows that changed and keeps
+                        the others.
+                    </p>
+                }
+                confirmLabel="Load current rows"
+                cancelLabel="Keep my edits"
+                isPending={loadingCurrent}
+                onConfirm={() => void handleLoadCurrentRows()}
+            />
+            {bulkEdit !== null && (
                 <BulkEditDialog
                     table={table}
-                    pks={bulkEditPks}
-                    onClose={() => setBulkEditPks(null)}
+                    pks={bulkEdit.pks}
+                    shownRows={bulkEdit.shownRows}
+                    onClose={() => setBulkEdit(null)}
                 />
             )}
             {canGoToRecord && (

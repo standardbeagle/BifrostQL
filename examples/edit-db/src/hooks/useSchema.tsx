@@ -2,6 +2,7 @@ import { createContext, useContext, useMemo, ReactNode } from "react";
 import { useDbSchema, columnLabel, tableLabels, type TextLengthUnit } from "@bifrostql/react";
 import { SchemaContextValue, Table, Column, TableMetadata, ManyToManyJoin } from '../types/schema';
 import { useEditorConfig } from "./useEditorConfig";
+import { tokenDbName } from "../lib/concurrency-token";
 
 interface MetadataItem {
     key: string;
@@ -144,21 +145,25 @@ function useSchemaLoader(): SchemaContextValue {
         // identical "Customer" rows in the sidebar: a shared label carries its
         // schema ("Customer (sales)"), through react's one table-label rule.
         const labels = tableLabels(wireTables.map((s) => ({ name: s.dbName, schema: s.schema })));
-        const mapped = wireTables.map((s: DbSchemaItem, index): Table => ({
-            ...s,
-            name: s.graphQlName,
-            label: labels[index],
-            metadata: parseMetadata(s.metadata),
-            columns: s.columns.map((c: DbColumnItem): Column => ({
-                ...c,
-                name: c.graphQlName,
-                // The column's `label` metadata when it has one (`_dbSchema` publishes it
-                // to every caller), else its humanized name.
-                label: columnLabel(c),
-                metadata: parseMetadata(c.metadata),
-                inputType: parseInputType(c.inputType),
-            }))
-        }));
+        const mapped = wireTables.map((s: DbSchemaItem, index): Table => {
+            const token = tokenDbName(s.metadata)?.toLowerCase();
+            return {
+                ...s,
+                name: s.graphQlName,
+                label: labels[index],
+                metadata: parseMetadata(s.metadata),
+                columns: s.columns.map((c: DbColumnItem): Column => ({
+                    ...c,
+                    name: c.graphQlName,
+                    // The column's `label` metadata when it has one (`_dbSchema` publishes it
+                    // to every caller), else its humanized name.
+                    label: columnLabel(c),
+                    ...(token !== undefined && c.dbName.toLowerCase() === token ? { isConcurrencyToken: true } : {}),
+                    metadata: parseMetadata(c.metadata),
+                    inputType: parseInputType(c.inputType),
+                }))
+            };
+        });
         const tables = allowedTables?.length ? hideUnlistedChildren(mapped) : mapped;
 
         const findTable = (tableName: string): Table | undefined =>

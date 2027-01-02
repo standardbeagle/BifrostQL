@@ -1,6 +1,8 @@
 import { useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import { useToast } from '../hooks/useToast';
 import { ConfirmDialog } from './confirm-dialog';
+import { StaleRowNotice } from './stale-row-notice';
+import { isStaleRowError, type ReadRow } from '../lib/concurrency-token';
 import { binaryDataUrl, detectContentKind, formatBinaryPreview, isJsonDbType, sniffBinaryContent, type ContentKind } from '@/lib/content-detect';
 import { BinaryViewer } from './binary/BinaryViewer';
 import { base64Source } from './binary/binary-source';
@@ -84,13 +86,18 @@ export interface ContentPanelTarget {
     rowLabel?: string;
     /** The row's stored file name, when its table keeps one; names the download. */
     fileName?: unknown;
+    /** The row `value` was read with. */
+    read?: ReadRow;
 }
 
 interface ContentPanelProps {
     target: ContentPanelTarget | null;
     onClose: () => void;
     onNavigate: (direction: 'prev' | 'next') => void;
-    onSave?: (value: string) => void | Promise<void>;
+    /** Saves the edited text. `read` is the target's row when the edit began. */
+    onSave?: (value: string, read?: ReadRow) => void | Promise<void>;
+    /** Reads the shown row again, for a save refused because the row changed. */
+    onReload?: () => Promise<void>;
     canNavigatePrev: boolean;
     canNavigateNext: boolean;
 }
@@ -100,6 +107,7 @@ export function ContentPanel({
     onClose,
     onNavigate,
     onSave,
+    onReload,
     canNavigatePrev,
     canNavigateNext,
 }: ContentPanelProps) {
@@ -109,6 +117,8 @@ export function ContentPanel({
     const [editValue, setEditValue] = useState('');
     const [copied, setCopied] = useState(false);
     const [saving, setSaving] = useState(false);
+    const [editedRead, setEditedRead] = useState<ReadRow | undefined>();
+    const [isStale, setIsStale] = useState(false);
     const textareaRef = useRef<HTMLTextAreaElement>(null);
     // Why the edited text is not JSON, and which button found out.
     const [jsonProblem, setJsonProblem] = useState<{ reason: string; from: 'format' | 'save' } | null>(null);
@@ -161,6 +171,7 @@ export function ContentPanel({
         setJsonProblem(null);
         setCopied(false);
         setSaving(false);
+        setIsStale(false);
         // A closed panel reopens at its normal size.
         if (!target) setFullScreen(false);
     }
@@ -207,10 +218,12 @@ export function ContentPanel({
 
     const handleStartEdit = useCallback(() => {
         setEditValue(formatted);
+        setEditedRead(target?.read);
+        setIsStale(false);
         setJsonProblem(null);
         setEditing(true);
         requestAnimationFrame(() => textareaRef.current?.focus());
-    }, [formatted]);
+    }, [formatted, target?.read]);
 
     const handleCancelEdit = useCallback(() => {
         setEditing(false);
@@ -230,16 +243,18 @@ export function ContentPanel({
         // open rather than silently discarding the edit.
         if (!onSave || saving) return;
         setSaving(true);
+        setIsStale(false);
         try {
-            await onSave(editValue);
+            await onSave(editValue, editedRead);
             setEditing(false);
-        } catch {
+        } catch (e) {
+            setIsStale(isStaleRowError(e));
             // Save failed (error surfaced by the caller) — keep the editor open so
             // the user's edit isn't lost.
         } finally {
             setSaving(false);
         }
-    }, [onSave, editValue, formatted, saving]);
+    }, [onSave, editValue, editedRead, formatted, saving]);
 
     const handleSaveEdit = useCallback(() => {
         // A value that was JSON and no longer parses is not stored unasked. Text
@@ -419,6 +434,9 @@ export function ContentPanel({
                                 </Button>
                             )}
                         </div>
+                    )}
+                    {isStale && onReload && (
+                        <StaleRowNotice onLoad={async () => { await onReload(); handleCancelEdit(); }} />
                     )}
                     <div className="flex items-center gap-2 justify-end">
                         <Button type="button" variant="ghost" size="sm" onClick={handleCancelEdit} disabled={saving}>

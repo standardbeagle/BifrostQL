@@ -72,6 +72,10 @@ apply each breaking or behaviour-change step on the way.
 
 ## Unreleased
 
+- **A history entry records a text key as the row stores it.** An update sent for `m1` to the row `M1`, in a table whose
+  key ignores letter case, was recorded under `m1`; now every entry of the row has the key `M1`, and a `CHAR` key has the
+  padding the database returns. No read is added. Entries recorded earlier stay as they are: where `entity_id` tells the
+  spellings apart, name each one in the filter (`_in`) to read them all.
 - **The editor and the desktop app can save a row on a table with a `concurrency-token`.** Every update of such a row was
   refused with `INVALID_VALUE`, because the editor left the token out. It now sends the token each row was read with,
   from the record dialog, cell edits, the content panel, forms and bulk edit, and the token is no longer a field the

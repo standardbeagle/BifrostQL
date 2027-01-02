@@ -388,7 +388,7 @@ Before calling a webhook, NATS, or custom sink, the dispatcher wraps each row in
 | `id` | outbox `id` | Stable string id for deduplicating redeliveries. |
 | `source` | `aggregate` | Qualified source table, such as `dbo.orders`. |
 | `type` | `aggregate` + `op` | Formatted as `bifrostql.<schema>.<table>.<op>`, such as `bifrostql.dbo.orders.update`. |
-| `subject` | row primary key | Composite keys join with `:`. Each value uses its canonical form (matching history trails' `entity_id`), so a key written as `"05"` or `5` gives the same subject `"5"`. |
+| `subject` | row primary key | Composite keys join with `:`. Each value uses its canonical form (as in history trails' `entity_id`), so a key written as `"05"` or `5` gives the same subject `"5"`. A text key keeps the spelling the caller sent, where `entity_id` has the row's own. |
 | `time` | `created_at` | RFC3339 UTC timestamp with a trailing `Z`. |
 | `datacontenttype` | fixed | Always `"application/json"`. |
 | `tenant` | `tenant` | Optional extension attribute; appears only when the row has a tenant. |

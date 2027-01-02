@@ -25,6 +25,10 @@ their fixes are in the full changelog.
 
 ### Changed
 
+- **A history entry records a text key as the row stores it.** An update sent for `m1` to the row `M1`, in a table whose
+  key ignores letter case, was recorded under `m1`; now every entry of the row has the key `M1`, and a `CHAR` key has the
+  padding the database returns. No read is added. Entries recorded earlier stay as they are: where `entity_id` tells the
+  spellings apart, name each one in the filter (`_in`) to read them all.
 - **A foreign key of 0 that names no row reads as no link in the editor.** A database without constraints often stores 0
   for "none": WordPress does for every post with no parent, and the grid marked each one "no match" in red. In a
   numeric column it now shows a muted 0 on screen, and text (a form field, an export, a chart) and screen readers

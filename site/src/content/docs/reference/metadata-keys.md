@@ -28,7 +28,7 @@ connection string it only checks that each rule parses.
 `column` keys in a `schema.table.column` rule.
 
 <!-- generated:begin key-count -->
-Model load accepts **203** built-in keys: 58 at model scope, 119 at table scope and 48 at column scope (a key can be valid at more than one scope).
+Model load accepts **203** built-in keys: 58 at model scope, 120 at table scope and 48 at column scope (a key can be valid at more than one scope).
 <!-- generated:end key-count -->
 
 ## Keys by feature
@@ -141,7 +141,7 @@ Model load accepts **203** built-in keys: 58 at model scope, 119 at table scope 
 | `default` | column | Default value for a column. |
 | `format` | column | Data format hint (e.g., "php", "json", "xml"). |
 | `php_serialized` | column | Indicates PHP serialized data. |
-| `title` | column | Display title; also serves as a fallback for pattern-message. |
+| `title` | table, column | On a table, the name people see for it in place of its database name, such as `Posts` for `wp_posts`: the desktop app, the edit-db editor and refusal sentences use it, and every caller who may read the table gets it in `_dbSchema`. GraphQL names stay as they are. On a column, the sentence a `pattern` refusal falls back to when it has no `pattern-message`. |
 | `type` | table, column | Override the detected data type. |
 
 ### Deferred
@@ -396,7 +396,7 @@ Model load accepts **203** built-in keys: 58 at model scope, 119 at table scope 
 | Key | Applies to | Description |
 |---|---|---|
 | `description` | table, column | One or two sentences on what a table or column holds, for people and for the LLM chat. The chat tools put a column's description in their input schema (after its `label`: `Order date — when the customer placed the order`) and a table's description in the tool's own description, so the model knows what a column means before it filters or sums it. MCP's `bifrost_describe_table` returns both. A key that is present but blank is refused at model load. |
-| `display-format` | column | Preferred client display format for a column's values. Consumed by the edit-db client to render values concisely in the user's locale instead of raw DB strings (e.g. SQL Server `datetime2` "2026-05-11T22:17:47.7636626"). Recognized values: `date`, `datetime`, `time`, `relative` (humanized "4 hours ago", hover reveals the exact value), `number`, `percent`, `raw`. When unset the client infers date/datetime from the column type, and shows `money`/`decimal` values grouped without the scale's trailing zeros (`5000.0000` reads `5,000.00`); `raw` shows the stored text. |
+| `display-format` | column | Preferred client display format for a column's values. Consumed by the edit-db client to render values concisely in the user's locale instead of raw DB strings (e.g. SQL Server `datetime2` "2026-05-11T22:17:47.7636626"). Recognized values: `date`, `datetime`, `time`, `relative` (humanized "4 hours ago", hover reveals the exact value), `number`, `percent`, `image` (the column holds the web address of a picture: an absolute http(s) address whose path ends in an image file extension; other values stay text, and the editor loads the picture when the reader opens the cell), `raw`. When unset the client infers date/datetime from the column type, and shows `money`/`decimal` values grouped without the scale's trailing zeros (`5000.0000` reads `5,000.00`); `raw` shows the stored text. |
 | `display-format-preview` | column | Column-level display format for compact previews, such as the record popover the edit-db client shows when you hover a foreign key. Takes the same values as `display-format`; when unset, the preview uses `display-format`. |
 | `hidden` | table, column | Hide this table or column from the UI. |
 | `label` | table, column | On a column, the heading people see for it in place of its database name. On a table, the name of the column whose value labels each row (a foreign key to the table shows that column's value). |

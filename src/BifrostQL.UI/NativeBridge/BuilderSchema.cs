@@ -5,8 +5,9 @@ namespace BifrostQL.UI.NativeBridge
 {
     /// <summary>A table available to the visual query builder. <c>Name</c>/<c>Qualified</c>
     /// are the database names the designer builds SQL from; <c>GraphQlName</c> is the
-    /// name the GraphQL surface (Visualize, pivot, dashboards) addresses it by.</summary>
-    public sealed record BuilderTableInfo(string Schema, string Name, string Qualified, string GraphQlName);
+    /// name the GraphQL surface (Visualize, pivot, dashboards) addresses it by. <c>Title</c>
+    /// is the table's <c>title</c> metadata, or null when it has none.</summary>
+    public sealed record BuilderTableInfo(string Schema, string Name, string Qualified, string GraphQlName, string? Title);
 
     /// <summary>A column available to the visual query builder; <c>GraphQlName</c> is its
     /// GraphQL field name. <c>Label</c> is the column's <c>label</c> metadata
@@ -58,7 +59,8 @@ namespace BifrostQL.UI.NativeBridge
             ArgumentNullException.ThrowIfNull(model);
 
             var tables = model.Tables
-                .Select(t => new BuilderTableInfo(t.TableSchema, t.DbName, Qualified(t), t.GraphQlName))
+                .Select(t => new BuilderTableInfo(t.TableSchema, t.DbName, Qualified(t), t.GraphQlName,
+                    LabelOf(t.GetMetadataValue(MetadataKeys.DataType.Title))))
                 .ToList();
 
             var columns = model.Tables

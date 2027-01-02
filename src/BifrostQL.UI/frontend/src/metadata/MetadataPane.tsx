@@ -66,7 +66,7 @@ function unhidden(form: ProfileForm): ProfileForm {
 function formProblems(form: ProfileForm): string[] {
   const problems: string[] = [];
   for (const table of form.tables) {
-    for (const [field, value] of [['label', table.label], ['description', table.description]] as const) {
+    for (const [field, value] of [['title', table.title], ['label', table.label], ['description', table.description]] as const) {
       const problem = valueProblem(value);
       if (problem) problems.push(`${table.name} ${field}: ${problem}.`);
     }
@@ -431,7 +431,7 @@ function TablesEditor({ tables, form, onChange, selected, onSelect }: {
           const unsupported = selectorNameProblem(table.name);
           const shown = metadataTableName(table, tables);
           return <tr key={`${table.schema}.${table.name}`} aria-current={selected === table ? 'true' : undefined}>
-            <th scope="row">{shown}{entry?.label ? <span className="bifrost-metadata-sub"> ({entry.label})</span> : null}</th>
+            <th scope="row">{shown}{entry?.title ? <span className="bifrost-metadata-sub"> ({entry.title})</span> : null}</th>
             <td><input type="checkbox" role="switch" aria-label={`Visible: ${shown}`} disabled={!!unsupported}
               title={unsupported ? `This name ${unsupported}, so a rule cannot name it.` : undefined}
               checked={!entry?.hidden}
@@ -450,13 +450,14 @@ function TablesEditor({ tables, form, onChange, selected, onSelect }: {
 
 function TableDetail({ table, shown, form, onChange }: { table: MetadataTable; shown: string; form: ProfileForm; onChange: (form: ProfileForm) => void }) {
   const entry = findTable(form, table.schema, table.name);
-  const setTable = (change: Partial<{ label: string; description: string; softDelete: string }>) =>
+  const setTable = (change: Partial<{ title: string; label: string; description: string; softDelete: string }>) =>
     onChange(updateTable(form, table.schema, table.name, (t) => ({ ...t, ...change })));
   const oneLine = (value: string) => value.replace(/[\r\n]+/g, ' ');
   return <fieldset className="bifrost-metadata-detail">
-    <legend>{shown}</legend>
+    <legend>{shown}{entry?.title ? <span className="bifrost-metadata-sub"> ({entry.title})</span> : null}</legend>
     <div className="bifrost-pane-toolbar">
-      <label>Table label <input value={entry?.label ?? ''} onChange={(e) => setTable({ label: oneLine(e.target.value) })} /></label>
+      <label>Table title <input value={entry?.title ?? ''} onChange={(e) => setTable({ title: oneLine(e.target.value) })} /></label>
+      <label>Column that labels a row <input value={entry?.label ?? ''} onChange={(e) => setTable({ label: oneLine(e.target.value) })} /></label>
       <label className="bifrost-metadata-wide">Table description <input value={entry?.description ?? ''} onChange={(e) => setTable({ description: oneLine(e.target.value) })} /></label>
       <label>Soft-delete column
         <select value={entry?.softDelete ?? ''} onChange={(e) => setTable({ softDelete: e.target.value })}>

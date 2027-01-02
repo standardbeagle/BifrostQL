@@ -59,7 +59,7 @@ export type { CellFormatter } from './lib/format-value';
 // Linked-row labels by key, for surfaces that hold only an FK value (pivot, charts).
 export { fetchForeignLabels, FOREIGN_LABEL_BATCH } from './lib/foreign-labels';
 export type { ForeignLabelLookup, ForeignLabelMap } from './lib/foreign-labels';
-export { unmatchedKeyText } from './lib/row-label';
+export { unmatchedKeyText, unmatchedRowPhrase } from './lib/row-label';
 // Binary inspection (hex, PDF, broken-image diagnosis), shared with the desktop SQL console.
 export { BinaryViewer } from './components/binary/BinaryViewer';
 export type { BinaryViewerProps } from './components/binary/BinaryViewer';

@@ -133,8 +133,8 @@ export function useTableRefValue(schema: SchemaContextValue, tableName: string, 
  * marked as matching nothing (row-label.ts's unmatchedKeyText), so an orphan
  * never passes for a real row or for NULL.
  */
-export function storedRefText(key: unknown, lookup: Pick<TableRefLookup, 'value' | 'unmatched'>, tableLabel: string): string {
+export function storedRefText(key: unknown, lookup: Pick<TableRefLookup, 'value' | 'unmatched'>, tableLabel: string, keyType: string | undefined): string {
     const label = lookup.value?.label;
     if (label !== null && label !== undefined && String(label) !== '') return String(label);
-    return lookup.unmatched ? unmatchedKeyText(key, tableLabel) : String(key);
+    return lookup.unmatched ? unmatchedKeyText(key, tableLabel, keyType) : String(key);
 }

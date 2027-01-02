@@ -292,7 +292,7 @@ public class EavModuleTests
     }
 
     [Fact]
-    public void WordPressDetector_EavMetadata_PreservesExistingLabelMetadata()
+    public void WordPressDetector_EavMetadata_PreservesTheTableTitle()
     {
         var detector = new WordPressDetector();
         var tables = MakeTables(StandardWpTables);
@@ -303,8 +303,8 @@ public class EavModuleTests
         var meta = result!.SchemaResult.AdditionalMetadata;
 
         // postmeta should have both label AND eav metadata
-        meta["dbo.wp_postmeta"].Should().ContainKey("label");
-        meta["dbo.wp_postmeta"]["label"].Should().Be("Post Meta");
+        meta["dbo.wp_postmeta"].Should().ContainKey("title");
+        meta["dbo.wp_postmeta"]["title"].Should().Be("Post Meta");
         meta["dbo.wp_postmeta"].Should().ContainKey("eav-parent");
     }
 

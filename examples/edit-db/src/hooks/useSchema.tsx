@@ -1,5 +1,5 @@
 import { createContext, useContext, useMemo, ReactNode } from "react";
-import { useDbSchema, columnLabel, tableLabels, type TextLengthUnit } from "@bifrostql/react";
+import { useDbSchema, columnLabel, tableLabels, tableTitle, type TextLengthUnit } from "@bifrostql/react";
 import { SchemaContextValue, Table, Column, TableMetadata, ManyToManyJoin } from '../types/schema';
 import { useEditorConfig } from "./useEditorConfig";
 
@@ -143,7 +143,7 @@ function useSchemaLoader(): SchemaContextValue {
         // One name in two schemas (dbo.Customer, sales.Customer) read as two
         // identical "Customer" rows in the sidebar: a shared label carries its
         // schema ("Customer (sales)"), through react's one table-label rule.
-        const labels = tableLabels(wireTables.map((s) => ({ name: s.dbName, schema: s.schema })));
+        const labels = tableLabels(wireTables.map((s) => ({ name: s.dbName, schema: s.schema, title: tableTitle(s) })));
         const mapped = wireTables.map((s: DbSchemaItem, index): Table => ({
             ...s,
             name: s.graphQlName,

@@ -20,6 +20,8 @@ export interface DocumentTitleInput {
   paneLabel?: string | null;
   /** The editor's route (`/posts?filter=…`), whose first segment is the open table. */
   editorPath?: string | null;
+  /** Each table's label as the editor shows it, by route name; see useTableLabels. */
+  tableLabels?: ReadonlyMap<string, string>;
 }
 
 /**
@@ -27,7 +29,7 @@ export interface DocumentTitleInput {
  * readers announce it on change and it names the window in the task switcher.
  * The data editor names the open table; the other panes their own label.
  */
-export function documentTitle({ screen, connectionName, paneLabel, editorPath }: DocumentTitleInput): string {
+export function documentTitle({ screen, connectionName, paneLabel, editorPath, tableLabels }: DocumentTitleInput): string {
   if (screen !== 'editor') return SCREEN_TITLES[screen];
   const parts: string[] = [];
   if (paneLabel) {
@@ -37,7 +39,8 @@ export function documentTitle({ screen, connectionName, paneLabel, editorPath }:
     if (segment) {
       let table = segment;
       try { table = decodeURIComponent(segment); } catch { /* keep the raw segment */ }
-      parts.push(humanizeTableName(table));
+      // The humanized name until the schema has answered.
+      parts.push(tableLabels?.get(table) ?? humanizeTableName(table));
     }
   }
   if (connectionName) parts.push(connectionName);

@@ -83,6 +83,21 @@ describe('rules -> form -> rules', () => {
   });
 });
 
+describe("a table's title", () => {
+  it('is a form field of its own, apart from the label column', () => {
+    const rules = ['main.ord_hdr { title: Orders; label: order_no }'];
+    const form = rulesToForm(rules);
+    expect(form.extraRules).toEqual([]);
+    expect(form.tables[0]).toMatchObject({ title: 'Orders', label: 'order_no' });
+    expect(formToRules(form)).toEqual(rules);
+  });
+
+  it('stays verbatim on a column, where title words a pattern refusal', () => {
+    const rules = ['main.ord_hdr.code { title: Use two letters }'];
+    expect(rulesToForm(rules).extraRules).toEqual(rules);
+  });
+});
+
 describe('what a rule can carry', () => {
   it('quotes a value holding the property separator', () => {
     expect(encodeValue('a; b')).toBe('`a; b`');

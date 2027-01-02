@@ -74,6 +74,18 @@ describe('MetadataPane', () => {
     expect(screen.getByText(/Compared with this profile with nothing hidden/)).toBeTruthy();
   });
 
+  it("writes a table's name as title and shows it in the table's heading", async () => {
+    await newProfile();
+    fireEvent.change(screen.getByLabelText('Table title'), { target: { value: 'Products' } });
+    fireEvent.change(screen.getByLabelText('Column that labels a row'), { target: { value: 'name' } });
+
+    expect(screen.getByRole('rowheader', { name: /^Product\s*\(Products\)$/ })).toBeTruthy();
+    expect(screen.getByRole('group', { name: /^Product\s*\(Products\)$/ })).toBeTruthy();
+    fireEvent.click(screen.getByRole('tab', { name: 'Rules' }));
+    expect((screen.getByLabelText('Rules, one per line') as HTMLTextAreaElement).value)
+      .toContain('main.Product { title: Products; label: name; chat-connector: explore }');
+  });
+
   it("names the rule the runtime refused, with the runtime's message", async () => {
     bridge.validateProfile.mockResolvedValue([{ ruleIndex: 1, message: "  main.Product.unit_cost [visibilty]: unrecognized column metadata key." }]);
     await newProfile();

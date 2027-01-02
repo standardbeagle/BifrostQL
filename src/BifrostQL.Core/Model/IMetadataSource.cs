@@ -104,6 +104,7 @@ namespace BifrostQL.Core.Model
             MetadataKeys.Ui.Visibility,
             MetadataKeys.Ui.Hidden,
             MetadataKeys.Relationships.ManyToMany,
+            MetadataKeys.DataType.Title,
             MetadataKeys.Ui.Label,
             MetadataKeys.Ui.Description,
             MetadataKeys.FileStorage.Folder,

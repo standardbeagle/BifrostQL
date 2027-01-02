@@ -88,6 +88,10 @@ apply each breaking or behaviour-change step on the way.
   it still holds, so the history of a row emptied by hand stays with it. Out of reach, as for a purge:
   rows already deleted from the table, other tables, outbox rows and delivered events, pending changes, stored operation
   results, uploaded files, backups, logs, replicas and encryption keys. `bifrost undo-scrub` follows `clear` entries too.
+- **A foreign key of 0 that names no row reads as no link in the editor.** A database without constraints often stores 0
+  for "none": WordPress does for every post with no parent, and the grid marked each one "no match" in red. In a
+  numeric column it now shows a muted 0 on screen, and text (a form field, an export, a chart) and screen readers
+  say `(none)`. The text `0` in a text column, and other keys with no row, keep the mark.
 - **Undo puts a row back that its change set wrote more than once.** A server operation that edited one row twice,
   or a batch that inserted a row and then edited it, ends `undone` with the row as it was before the change set. Each step
   of an undo now records that it ran: it sets its delta's `inverse_op` to `applied`. A later `undo` of an interrupted one
@@ -235,6 +239,12 @@ apply each breaking or behaviour-change step on the way.
 - **ER diagram: "Open in ERD" on a junction table shows the whole diagram**, not the previously chosen table's neighbourhood.
 ### Added
 
+- **A table can have a `title`, the name people see for it** in the desktop app, the edit-db editor and refusal
+  sentences: `dbo.ord_hdr { title: Orders }`. GraphQL names stay as they are. Every caller who may read the table gets
+  the title in `_dbSchema`.
+- **`display-format: image` marks a column that holds the web address of a picture.** The editor shows the file name,
+  and loads the picture when you open the cell, not before. After you move to another row, a button names the
+  server and loads the picture when you press it.
 - **`<table>History` follows the table's `auto-filter`.** Give the history table a nullable column with the name, type
   and size of each column the filter scopes reads on, and every entry records the row's value there (the old value for
   a delete; a filter only a profile sets is recorded by writes through that profile). The trail then applies the
@@ -440,6 +450,10 @@ apply each breaking or behaviour-change step on the way.
 
 ### Fixed
 
+- **WordPress and Drupal tables have their names.** Detection gives `wp_posts` the title "Posts"; it set the name
+  under `label`, which names a column on a table, so in versions up to NuGet `0.4.1326` it had no effect. The address
+  of an uploaded WordPress picture opens the picture. A client that read the table's `label` pair from `_dbSchema`
+  reads `title`.
 - **The HostedSpa sample's screens read and write the sample's own data.** They asked for an `id` column no table
   has, sent numbers as text, left `tenant_id` out of inserts and offered writes only to permission names no login
   holds, so the dashboard cards failed and members, plans, events and payments could not be opened or saved. Each

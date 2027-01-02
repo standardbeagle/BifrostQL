@@ -53,7 +53,7 @@ public static class ProfileOverlayGuard
     private static readonly HashSet<string> FreeKeys = new(StringComparer.OrdinalIgnoreCase)
     {
         MetadataKeys.Ui.Label, MetadataKeys.Ui.Description, MetadataKeys.Ui.DisplayFormat,
-        MetadataKeys.Ui.DisplayFormatPreview, MetadataKeys.Ui.Visibility, MetadataKeys.ChatConnector.ToolDescription,
+        MetadataKeys.Ui.DisplayFormatPreview, MetadataKeys.DataType.Title, MetadataKeys.Ui.Visibility, MetadataKeys.ChatConnector.ToolDescription,
         // The refusal's wording, not a rule: a profile may word it its own way.
         MetadataKeys.Policy.WriteRequiresMessage, MetadataKeys.Policy.WriteScopeMessage,
         MetadataKeys.Policy.WriteWhenCode, MetadataKeys.Policy.FkRequiresCode,

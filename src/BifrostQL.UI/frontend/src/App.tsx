@@ -39,6 +39,7 @@ import { EDITOR_PANES } from './lib/editor-panes';
 import { focusScreen } from './lib/focus-screen';
 import { installFocusRescue } from './lib/focus-rescue';
 import { documentTitle } from './lib/document-title';
+import { useTableLabels } from './hooks/useTableLabels';
 import { useDialogs } from './lib/dialogs';
 import { createUnsavedWorkStore, describeUnsavedWork, UnsavedWorkProvider, useReportUnsavedWork } from './lib/unsaved-work';
 import { useHealthCheck } from './hooks/useHealthCheck';
@@ -591,11 +592,13 @@ export default function App() {
   // focus on <body>; put it on the visible pane's region. UI-055.
   useEffect(() => installFocusRescue(), []);
 
-  // The window title follows the screen, table and pane (WCAG 2.4.2).
+  // The window title follows the screen, table and pane (WCAG 2.4.2), naming
+  // the table as the editor does.
+  const tableLabels = useTableLabels(currentView === 'editor' && profilesResolved ? paneFetcher : null);
   useEffect(() => {
     const paneLabel = editorPane === 'graphql' ? null : EDITOR_PANES.find(([pane]) => pane === editorPane)?.[1] ?? null;
-    document.title = documentTitle({ screen: currentView, connectionName: connectionInfo?.name, paneLabel, editorPath });
-  }, [currentView, connectionInfo?.name, editorPane, editorPath]);
+    document.title = documentTitle({ screen: currentView, connectionName: connectionInfo?.name, paneLabel, editorPath, tableLabels });
+  }, [currentView, connectionInfo?.name, editorPane, editorPath, tableLabels]);
 
   const [retrying, setRetrying] = useState<{ server: string; message: string } | null>(null);
   const [retryFailedFor, setRetryFailedFor] = useState<string | null>(null);

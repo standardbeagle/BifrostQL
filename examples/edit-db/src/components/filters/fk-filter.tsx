@@ -100,7 +100,7 @@ export function FkFilter<TData extends RowData, TValue>({ column, joinTable, joi
                     <SelectItem value="all">All</SelectItem>
                     {selectedValue !== 'all' && !listed && (
                         <SelectItem value={selectedValue}>
-                            {storedRefText(selectedValue, lookup, joinSchema?.label ?? joinTable)}
+                            {storedRefText(selectedValue, lookup, joinSchema?.label ?? joinTable, fkGqlType)}
                         </SelectItem>
                     )}
                     {options.map((opt) => (

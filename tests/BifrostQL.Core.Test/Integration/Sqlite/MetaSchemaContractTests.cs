@@ -229,4 +229,15 @@ public sealed class MetaSchemaContractTests : IAsyncLifetime
         var admin = Table(await ExecuteAsync(env, LabelDocument, "admin"), "posts");
         Pairs(admin).Should().Contain(("label", "author_id"), "control: the admin caller sees the table label pair");
     }
+
+    [Fact]
+    public async Task TableTitle_ReachesANonAdminCaller_WithItsValue()
+    {
+        var env = await LoadAsync(":root { policy-admin-role: admin }", "main.posts { title: Articles; label: title }");
+
+        var member = Table(await ExecuteAsync(env, LabelDocument, "member"), "posts");
+
+        Pairs(member).Should().Contain(("title", "Articles"));
+        Pairs(member).Select(p => p.Key).Should().NotContain("label", "control: other table pairs stay admin-only");
+    }
 }

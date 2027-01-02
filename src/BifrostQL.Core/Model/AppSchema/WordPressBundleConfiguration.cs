@@ -37,7 +37,7 @@ public sealed class WordPressBundleConfiguration
     public bool HideActionSchedulerTables { get; set; } = true;
 
     /// <summary>
-    /// Whether to inject friendly labels for WordPress tables.
+    /// Whether to give WordPress tables the title people see (<c>title</c> metadata).
     /// Default: true
     /// </summary>
     public bool InjectTableLabels { get; set; } = true;

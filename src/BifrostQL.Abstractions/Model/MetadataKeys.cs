@@ -181,7 +181,13 @@ namespace BifrostQL.Core.Model
             /// <summary>Default value for a column.</summary>
             public const string Default = "default";
 
-            /// <summary>Display title; also serves as a fallback for pattern-message.</summary>
+            /// <summary>
+            /// On a table, the name people see for it in place of its database name, such as
+            /// <c>Posts</c> for <c>wp_posts</c>: the desktop app, the edit-db editor and refusal
+            /// sentences use it, and every caller who may read the table gets it in
+            /// <c>_dbSchema</c>. GraphQL names stay as they are. On a column, the sentence a
+            /// <c>pattern</c> refusal falls back to when it has no <c>pattern-message</c>.
+            /// </summary>
             public const string Title = "title";
         }
 
@@ -261,7 +267,10 @@ namespace BifrostQL.Core.Model
             /// of raw DB strings (e.g. SQL Server <c>datetime2</c> "2026-05-11T22:17:47.7636626").
             /// Recognized values: <c>date</c>, <c>datetime</c>, <c>time</c>,
             /// <c>relative</c> (humanized "4 hours ago", hover reveals the exact value),
-            /// <c>number</c>, <c>percent</c>, <c>raw</c>. When unset the client infers
+            /// <c>number</c>, <c>percent</c>, <c>image</c> (the column holds the web address of a
+            /// picture: an absolute http(s) address whose path ends in an image file extension;
+            /// other values stay text, and the editor loads the picture when the reader opens
+            /// the cell), <c>raw</c>. When unset the client infers
             /// date/datetime from the column type, and shows <c>money</c>/<c>decimal</c>
             /// values grouped without the scale's trailing zeros (<c>5000.0000</c> reads
             /// <c>5,000.00</c>); <c>raw</c> shows the stored text.

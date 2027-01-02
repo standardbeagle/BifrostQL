@@ -29,8 +29,8 @@ public sealed class WordPressDetector : IAppSchemaDetector
         "actionscheduler_groups", "actionscheduler_logs"
     };
 
-    /// <summary>Base table names mapped to friendly labels.</summary>
-    private static readonly (string BaseName, string Label)[] TableLabels =
+    /// <summary>Base table names mapped to the titles people see.</summary>
+    private static readonly (string BaseName, string Title)[] TableTitles =
     {
         ("posts", "Posts"),
         ("postmeta", "Post Meta"),
@@ -83,6 +83,15 @@ public sealed class WordPressDetector : IAppSchemaDetector
         ("termmeta", "meta_value"),
         ("commentmeta", "meta_value"),
         ("options", "option_value"),
+    };
+
+    /// <summary>
+    /// Columns that hold the web address of an uploaded picture. An attachment's <c>guid</c> is the
+    /// address of its file; other posts keep a page address there, which is no picture.
+    /// </summary>
+    private static readonly (string TableBase, string ColumnName)[] ImageAddressColumns =
+    {
+        ("posts", "guid"),
     };
 
     public bool IsEnabled(IDictionary<string, object?> dbMetadata)
@@ -175,8 +184,8 @@ public sealed class WordPressDetector : IAppSchemaDetector
                 }
             }
 
-            // Inject metadata: labels
-            foreach (var (baseName, label) in TableLabels)
+            // Inject metadata: table titles
+            foreach (var (baseName, title) in TableTitles)
             {
                 var fullName = prefix + baseName;
                 if (groupTableNames.Contains(fullName))
@@ -184,9 +193,9 @@ public sealed class WordPressDetector : IAppSchemaDetector
                     foreach (var key in TableMetadataKeys(schemasByDbName, fullName))
                     {
                         if (additionalMetadata.TryGetValue(key, out var existing))
-                            existing[MetadataKeys.Ui.Label] = label;
+                            existing[MetadataKeys.DataType.Title] = title;
                         else
-                            additionalMetadata[key] = new Dictionary<string, object?> { [MetadataKeys.Ui.Label] = label };
+                            additionalMetadata[key] = new Dictionary<string, object?> { [MetadataKeys.DataType.Title] = title };
                     }
                 }
             }
@@ -222,30 +231,20 @@ public sealed class WordPressDetector : IAppSchemaDetector
 
             // Inject column metadata: serialized PHP columns
             foreach (var (tableBase, columnName) in SerializedPhpColumns)
-            {
-                var fullTableName = prefix + tableBase;
-                if (!groupTableNames.Contains(fullTableName))
-                    continue;
-
-                // Each schema's table is checked on its own: same name, possibly different columns.
-                foreach (var table in tables.Where(t => string.Equals(t.DbName, fullTableName, StringComparison.Ordinal)))
-                {
-                    var columnExists = table.Columns.Any(c =>
-                        string.Equals(c.ColumnName, columnName, StringComparison.OrdinalIgnoreCase));
-                    if (!columnExists)
-                        continue;
-
-                    var schema = table.TableSchema ?? "";
-                    var columnKey = string.IsNullOrEmpty(schema)
-                        ? $"{fullTableName}.{columnName}"
-                        : $"{schema}.{fullTableName}.{columnName}";
+                foreach (var columnKey in ColumnMetadataKeys(tables, prefix + tableBase, columnName))
                     columnMetadata[columnKey] = new Dictionary<string, object?>
                     {
                         [MetadataKeys.DataType.Type] = MetadataKeys.DataType.PhpSerialized,
                         [MetadataKeys.DataType.Format] = "php",
                     };
-                }
-            }
+
+            // Inject column metadata: picture addresses
+            foreach (var (tableBase, columnName) in ImageAddressColumns)
+                foreach (var columnKey in ColumnMetadataKeys(tables, prefix + tableBase, columnName))
+                    columnMetadata[columnKey] = new Dictionary<string, object?>
+                    {
+                        [MetadataKeys.Ui.DisplayFormat] = "image",
+                    };
         }
 
         var schemaResult = new AppSchemaResult(AppName, prefixGroups, additionalMetadata, explicitForeignKeys)
@@ -378,4 +377,16 @@ public sealed class WordPressDetector : IAppSchemaDetector
     internal static IEnumerable<string> TableMetadataKeys(ILookup<string, string> schemasByDbName, string dbName)
         => schemasByDbName[dbName].Distinct(StringComparer.Ordinal)
             .Select(schema => string.IsNullOrEmpty(schema) ? dbName : $"{schema}.{dbName}");
+
+    /// <summary>
+    /// The metadata keys for a column of <paramref name="tableDbName"/>, one per schema whose table
+    /// has the column: same table name, possibly different columns.
+    /// </summary>
+    private static IEnumerable<string> ColumnMetadataKeys(IReadOnlyList<IDbTable> tables, string tableDbName, string columnName)
+        => tables
+            .Where(t => string.Equals(t.DbName, tableDbName, StringComparison.Ordinal)
+                        && t.Columns.Any(c => string.Equals(c.ColumnName, columnName, StringComparison.OrdinalIgnoreCase)))
+            .Select(t => string.IsNullOrEmpty(t.TableSchema)
+                ? $"{tableDbName}.{columnName}"
+                : $"{t.TableSchema}.{tableDbName}.{columnName}");
 }

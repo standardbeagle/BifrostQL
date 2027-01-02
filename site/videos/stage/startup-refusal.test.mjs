@@ -11,7 +11,8 @@ const dir = path.join(REPO, 'site/videos/lab/hosts', `GuardProbe${process.pid}`)
 const dll = path.join(dir, 'bin/Debug/net10.0/GuardProbe.dll');
 const program = `
 var app = WebApplication.CreateBuilder(args).Build();
-if (args.Contains("refuse")) throw new InvalidOperationException("refused setting");
+// After an await, as a service that refuses in the host's own start does.
+if (args.Contains("refuse")) { await Task.Delay(1); throw new InvalidOperationException("refused setting"); }
 app.Urls.Add("http://127.0.0.1:0");
 await app.StartAsync();
 if (args.Contains("die")) { new Thread(() => throw new InvalidOperationException("died while running")).Start(); await Task.Delay(-1); }

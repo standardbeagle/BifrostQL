@@ -15,7 +15,7 @@ by that tag.
 
 | Tag | Date | NuGet build |
 |-----|------|-------------|
-| v0.5.0 | 2027-01-02 | 0.5.x |
+| v0.5.0 | 2027-01-02 | 0.5.1815 |
 | v0.4.63 | 2026-12-31 | 0.4.1326 |
 | v0.4.62 | 2026-12-29 | 0.4.1293 |
 | v0.4.61 | 2026-12-27 | 0.4.1245 |
@@ -80,7 +80,7 @@ apply each breaking or behaviour-change step on the way.
 
 ## 0.5.0 — 2027-01-02 (table titles, image previews, purges that clear history and undo, internal tables closed by default)
 
-Tag `v0.5.0` · NuGet `0.5.x`.
+Tag `v0.5.0` · NuGet `0.5.1815`.
 
 - **A user id of digits leaves its audit row when the audit column is text.** After a transition, `state-audit: after-commit`
   (the default) took a user id or tenant such as `42` or `007` for a number whatever the column was, so a text

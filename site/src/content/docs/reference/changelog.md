@@ -25,7 +25,7 @@ their fixes are in the full changelog.
 
 ## 0.5.0 — 2027-01-02 (table titles, image previews, purges that clear history and undo, internal tables closed by default)
 
-Tag `v0.5.0` · NuGet `0.5.x`.
+Tag `v0.5.0` · NuGet `0.5.1815`.
 
 ### Changed
 

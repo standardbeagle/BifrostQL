@@ -1,0 +1,74 @@
+{
+  "name": "save-order",
+  "posterAt": 55.0,
+  "setup": {
+    "upstream": "./upstream.mjs",
+    "waitFor": "http://127.0.0.1:5481/",
+    "upstreamReadyMs": 180000
+  },
+  "segments": [
+    {
+      "id": "film",
+      "type": "browser",
+      "raw": true,
+      "contentFrame": "app",
+      "url": "http://127.0.0.1:5481/",
+      "script": "./segments/film.mjs",
+      "keep": [
+        [
+          "mark:open",
+          "end"
+        ]
+      ],
+      "endAt": "mark:tagline-0.7"
+    },
+    {
+      "id": "card-outro",
+      "title": "Save the whole order in one go",
+      "sub": "BifrostQL is a .NET library that serves your SQL schema as a GraphQL API and saves linked tables in one transaction."
+    }
+  ],
+  "narration": {
+    "segments": [
+      {
+        "id": "n1",
+        "text": "Dana sends two order lines in one GraphQL request. SQL Server writes the tent and refuses the zero-quantity headlamps. <#0.2#> Order six still holds that tent alone. One request isn't one transaction."
+      },
+      {
+        "id": "n2",
+        "text": "The customer ordered both. If the warehouse ships what's in SQL Server, only the tent goes out."
+      },
+      {
+        "id": "n3",
+        "text": "BifrostQL, a .NET library, serves your SQL schema as a GraphQL API. The order_items foreign key to orders lets you nest lines in an order without an order I.D., saving everything in one transaction."
+      },
+      {
+        "id": "n4",
+        "text": "Dana tries a new order with zero headlamps again, <#0.2#> and the database refuses it. SQL Server still shows just that tent on order six, with no new order or line.",
+        "minimax": {
+          "emotion": "happy"
+        }
+      },
+      {
+        "id": "n5",
+        "text": "That error says a database rule failed, without naming which line, so keep checking quantities in the form.",
+        "minimax": {
+          "emotion": "calm"
+        }
+      },
+      {
+        "id": "n6",
+        "text": "Dana changes zero to two. <#0.2#> Order eight appears with both lines. Yes, it skipped seven, because SQL Server doesn't give back the refused order's number."
+      },
+      {
+        "id": "n7",
+        "text": "On order six, they save just the headlamps. The tent stays under the same line number, since a save leaves unmentioned lines alone. <#0.2#> Now both orders are complete."
+      },
+      {
+        "id": "n8",
+        "at": "card-outro+0.35",
+        "text": "Dana's saves go in whole, or not at all."
+      }
+    ]
+  }
+}

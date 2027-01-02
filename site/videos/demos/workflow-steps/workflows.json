@@ -1,0 +1,23 @@
+{
+  "workflows": [{
+    "name": "pay-order",
+    "trigger": { "type": "manual" },
+    "inputs": { "type": "object", "required": ["orderId", "amount"] },
+    "steps": [
+      {
+        "name": "payment", "type": "mutation",
+        "payload": {
+          "table": "payments", "action": "insert",
+          "values": { "order_id": "{{ inputs.orderId }}", "amount": "{{ inputs.amount }}" }
+        }
+      },
+      {
+        "name": "paid", "type": "transition",
+        "payload": {
+          "table": "orders", "id": "{{ inputs.orderId }}",
+          "stateColumn": "status", "from": "open", "to": "paid"
+        }
+      }
+    ]
+  }]
+}

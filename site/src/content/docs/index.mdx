@@ -116,7 +116,7 @@ That returns:
 
 `total` counts every matching row, even when `limit` returns a smaller page. Tables with a primary key also get mutations, such as `mutation { orders(update: { id: 1, status: "shipped" }) }`, which returns the row's key, here `1`.
 
-If the query returns `"Database connection failed."`, check the server log for a missing `Register` call, a refused certificate, or a wrong login or database name.
+If the query returns `"Database connection failed."`, check the server log for a database that can't be reached, a refused certificate, or a wrong login or database name. If it returns `"The server's BifrostQL configuration is invalid; an operator must correct it. The server log names the problem."`, check the log for a missing `Register` call; the log line names the missing factory.
 
 ## What's included
 

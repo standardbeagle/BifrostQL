@@ -1,0 +1,85 @@
+{
+  "name": "undo-saved",
+  "posterAt": 67.0,
+  "setup": {
+    "upstream": "./upstream.mjs",
+    "waitFor": "http://127.0.0.1:5411/",
+    "upstreamReadyMs": 180000
+  },
+  "segments": [
+    {
+      "id": "film",
+      "type": "browser",
+      "raw": true,
+      "contentFrame": "app",
+      "url": "http://127.0.0.1:5411/",
+      "script": "./segments/film.mjs",
+      "keep": [
+        [
+          "mark:open",
+          "end"
+        ]
+      ],
+      "endAt": "mark:tagline-0.7"
+    },
+    {
+      "id": "card-outro",
+      "title": "Undo writes after they're saved",
+      "sub": "BifrostQL is a .NET library that serves your SQL schema as a GraphQL API and records how to undo its writes."
+    }
+  ],
+  "narration": {
+    "segments": [
+      {
+        "id": "n1",
+        "text": "Here's a shop's orders table in SQL Server. Sam meant to cancel order one, <#0.2#> but their request cancels one, four, and five."
+      },
+      {
+        "id": "n2",
+        "text": "There's no Control Z for a saved row. Normally you'd dig through a backup or write old values back. We'll undo it."
+      },
+      {
+        "id": "n3",
+        "text": "The shop's screens write through BifrostQL, a .NET library that serves your SQL schema as a GraphQL API. This rule keeps changes to orders undoable for ninety days, bumping the version every save."
+      },
+      {
+        "id": "n4",
+        "text": "BifrostQL logged change set one inside Sam's transaction: each row's before and after, in tables you add with SQL from the docs. <#0.2#> Only BifrostQL writes are logged, so a direct SQL update isn't.",
+        "minimax": {
+          "emotion": "calm"
+        }
+      },
+      {
+        "id": "n5",
+        "text": "Before Sam notices, <#0.25#> Dana refunds order four in the shop's app. Putting every old value back would wipe out the refund. That's two messes."
+      },
+      {
+        "id": "n6",
+        "text": "Sam sends undo for change set one. It only changes rows still at version two from Sam's save, but Dana bumped order four to three. <#0.25#> Two rows revert, with order four flagged as a conflict."
+      },
+      {
+        "id": "n7",
+        "text": "One and five are open again, and four stayed refunded. Undo left Dana's change alone.",
+        "minimax": {
+          "emotion": "happy"
+        }
+      },
+      {
+        "id": "n8",
+        "text": "Now Sam cancels only order one, the one they meant."
+      },
+      {
+        "id": "n9",
+        "text": "That leaves one order canceled, and Dana's refund is still right there.",
+        "minimax": {
+          "emotion": "happy"
+        }
+      },
+      {
+        "id": "n10",
+        "at": "card-outro+0.35",
+        "text": "If a mistake gets saved, you can take it back."
+      }
+    ]
+  }
+}

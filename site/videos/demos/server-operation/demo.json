@@ -1,0 +1,77 @@
+{
+  "name": "server-operation",
+  "posterAt": 64.0,
+  "setup": {
+    "upstream": "./upstream.mjs",
+    "waitFor": "http://127.0.0.1:5431/",
+    "upstreamReadyMs": 180000
+  },
+  "segments": [
+    {
+      "id": "film",
+      "type": "browser",
+      "raw": true,
+      "contentFrame": "app",
+      "url": "http://127.0.0.1:5431/",
+      "script": "./segments/film.mjs",
+      "keep": [
+        [
+          "mark:open",
+          "end"
+        ]
+      ],
+      "endAt": "mark:tagline-0.7"
+    },
+    {
+      "id": "card-outro",
+      "title": "Your own rule, one transaction",
+      "sub": "BifrostQL is a .NET library that serves your SQL schema as a GraphQL API with custom mutations in one transaction."
+    }
+  ],
+  "narration": {
+    "segments": [
+      {
+        "id": "n1",
+        "text": "Kim's a clerk placing an order in two requests, saving it before its lines. The app finds too few headlamps and stops. In SQL Server, order 6 needs cleanup because it has <#0.25#> 0 lines."
+      },
+      {
+        "id": "n2",
+        "text": "BifrostQL is a .NET library serving your SQL schema as a GraphQL API, and you can add C# mutations. Here, placeOrder saves the order, locks each product, checks stock, and only then writes the line and lowers stock. It's all one transaction."
+      },
+      {
+        "id": "n3",
+        "text": "Custom mutations stay closed until you list them, so one line in appsettings.json lets clerks call placeOrder."
+      },
+      {
+        "id": "n4",
+        "text": "Kim orders two tents and one headlamp. The order saves in one request, and the stock drops with it.",
+        "minimax": {
+          "emotion": "happy"
+        }
+      },
+      {
+        "id": "n5",
+        "text": "Next they try five headlamps with only one left. The order and tent line are already written when your code throws: <#0.25#> \"Not enough stock of Headlamp: 1 left, 5 ordered.\""
+      },
+      {
+        "id": "n6",
+        "text": "SQL Server did give out order 7, <#0.2#> but there's no order 7. BifrostQL rolled back the order and tent line, leaving nothing to clean up.",
+        "minimax": {
+          "emotion": "happy"
+        }
+      },
+      {
+        "id": "n7",
+        "text": "That plain insert from earlier still works beside placeOrder. If you want it closed, the server operations guide shows how.",
+        "minimax": {
+          "emotion": "calm"
+        }
+      },
+      {
+        "id": "n8",
+        "at": "card-outro+0.35",
+        "text": "For Kim, an order takes its stock or never saves."
+      }
+    ]
+  }
+}

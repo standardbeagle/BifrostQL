@@ -192,9 +192,10 @@ Response:
   key (a `concurrency-token` such as SQL Server `rowversion` stays on `Update_<table>` even when
   computed). See `Insert_orders` and `Update_orders` in the
   [sample schema](/BifrostQL/reference/graphql-sample-schema/).
-- **Primary key argument.** On `update` and `delete`, `_primaryKey` supplies key values
-  positionally as strings in declared key-column order and overrides key columns in the input
-  object. On `upsert` it overrides them for the existence check, the update and the insert, so
+- **Primary key argument.** `_primaryKey` supplies key values positionally as strings in
+  declared key-column order. On `update` and `delete` the key columns are required in the input
+  object too; when the two name different rows, the write is refused with `INVALID_VALUE`. On
+  `upsert`, `_primaryKey` overrides the input object's key columns for the existence check, the update and the insert, so
   when no row matches, the new row is created under the `_primaryKey` values. `insert`, `save`, `sync`, `delta`
   and `updateWhere` ignore `_primaryKey`.
 - **Return values.** The table mutation field's scalar follows a single-column key (`Int`, `BigInt`,
@@ -361,6 +362,8 @@ can answer it (for example HTTP 503). `LOCK_ROW_NOT_FOUND` and
 `ROW_LOCK_UNSUPPORTED` are raised to host operation code that locks rows. An operation that does
 not catch one returns it to the client with that `extensions.code`.
 
+`extensions.codes` lists the error's own code, plus `BIFROST_EXECUTION_ERROR` when BifrostQL raised it, and never names a .NET exception type; a host can change that by registering its own `IErrorInfoProvider` before `AddBifrostQL`.
+
 Example error response for a PostgreSQL foreign-key violation:
 
 ```json
@@ -408,7 +411,7 @@ Example error response for a PostgreSQL foreign-key violation:
 | `INVALID_STORAGE_KEY` | A file key is absolute or contains a `..` segment, so it would resolve outside the bucket. |
 | `INVALID_VALUE` | A value the database could not read as its column's type: a malformed uuid, a bad date, a number out of range. The caller can fix it, so it is not a `DATABASE_ERROR`. It is the code GraphQL.NET already answers with when a variable fails to coerce, so a client handles one word for both. |
 | `LOCK_ROW_NOT_FOUND` | `BifrostOperationContext.LockRowAsync` raises when no row has the key. |
-| `NOT_FOUND` | An address that names nothing the caller can see: an unknown table or key, a malformed address, or a row scoped away by the read pipeline. The file-object seam raises it so a wire mapper can answer "not found" by condition rather than by exception type, and tell it apart from a fault that must answer 500. |
+| `NOT_FOUND` | An address that names nothing the caller can see: an unknown table or key, a malformed address, or a row scoped away by the read pipeline. Also a nested row in `save` or `sync` that isn't under the parent it was sent with; nothing is saved then. |
 | `NO_UPDATE_COLUMNS` | An update that supplies nothing the caller may set. |
 | `OPERATION_FAILED` | A mutation operation fails with when its own code throws something other than a `BifrostExecutionError` or a database exception. The message is constant; the thrown exception is the inner exception, for the server log. |
 | `OPERATION_ID_ANONYMOUS` | An operation id from a caller without a user id: refused before the claim, so nothing is written. Such callers cannot be told apart, so a shared id space would answer one with another's recorded result. |

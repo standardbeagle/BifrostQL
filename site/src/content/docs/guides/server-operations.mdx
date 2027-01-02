@@ -1,0 +1,735 @@
+---
+title: "Server Operations: Custom Secured GraphQL Fields"
+description: "Add custom C# GraphQL query and mutation fields to BifrostQL with grant checks, tenant isolation, row locking, and one transaction per mutation."
+---
+
+import DemoVideo from '../../../components/DemoVideo.astro';
+
+A **server operation** is a C# class you publish as an ordinary root query or mutation field on `/graphql`. Its reads and writes run with the signed-in user's permissions, tenant filter, and column guards, as if they had sent the generated queries themselves. A mutation operation groups all of its reads, row locks, and writes into one database transaction. A rule like placing a `shop` order can lock each product, check `stock`, insert the order and line items, and deduct `stock` together, or roll everything back. A query operation can't write or lock rows.
+
+To validate or block existing generated [mutations](/BifrostQL/guides/mutations/), use a [mutation hook](/BifrostQL/guides/mutation-hooks/). For multi-step orchestration outside `/graphql`, use a [workflow](/BifrostQL/guides/workflows/) (see [Choosing an extension point](#choosing-an-extension-point)).
+
+<DemoVideo
+  scene="server-operation"
+  title="Your own rule, one transaction"
+  description="A shop order checks stock, writes the order and its lines, and updates stock in one transaction, or nothing is saved."
+/>
+
+## Place an order in one transaction
+
+This walkthrough uses the SQL Server `shop` database (`customers`, `products`, `orders`, `order_items`) from the [Quickstart](/BifrostQL/getting-started/), where `orders` already has `customer_id`, `region`, and `status` columns. Run this SQL Server setup to add a `stock` column to `products` and seed its starting values:
+
+```sql
+ALTER TABLE products ADD stock INT NOT NULL CONSTRAINT df_stock DEFAULT 0 CONSTRAINT ck_stock CHECK (stock >= 0);
+GO
+UPDATE products SET stock = CASE id WHEN 1 THEN 5 WHEN 2 THEN 10 ELSE 2 END;
+```
+
+SQL Server has to run those statements as two batches because it checks the `UPDATE` before the new `stock` column exists. A SQL client that doesn't recognize `GO` usually sends the script as one batch and SQL Server refuses it; if that happens, leave `GO` out and run the two statements separately.
+
+### 1. Write the operation in C#
+
+Create `PlaceOrder.cs` beside `Program.cs` and implement `IBifrostOperation`. The class declares its GraphQL field name, kind, signature, and any custom types, then runs its logic inside `ExecuteAsync`:
+
+```csharp
+using BifrostQL.Core.Operations;
+using BifrostQL.Core.Resolvers;
+
+public sealed record OrderLine(int ProductId, int Quantity);
+
+public sealed class PlaceOrder : IBifrostOperation
+{
+    public string Name => "placeOrder";
+    public BifrostOperationKind Kind => BifrostOperationKind.Mutation;
+    public string Signature => "(customerId: Int!, region: String!, lines: [OrderLine!]!): Int";
+    public string TypeDefinitions => "input OrderLine { productId: Int! quantity: Int! }";
+
+    public async ValueTask<object?> ExecuteAsync(BifrostOperationContext context)
+    {
+        var lines = context.GetArgument<List<OrderLine>>("lines")!;
+        if (lines.Count == 0 || lines.Any(l => l.Quantity < 1))
+            throw new BifrostExecutionError("An order needs at least one line, each with a quantity of 1 or more.");
+
+        var orderId = await context.InsertAsync("orders", new Dictionary<string, object?>
+        {
+            ["customer_id"] = context.GetArgument<int>("customerId"),
+            ["region"] = context.GetArgument<string>("region"),
+            ["status"] = "open",
+        });
+
+        // Lock every product, in id order, before reading any stock.
+        var ordered = lines.OrderBy(l => l.ProductId).ToList();
+        foreach (var id in ordered.Select(l => l.ProductId).Distinct())
+            await context.LockRowAsync("products", new Dictionary<string, object?> { ["id"] = id });
+
+        foreach (var line in ordered)
+        {
+            var key = new Dictionary<string, object?> { ["id"] = line.ProductId };
+            var product = (await context.QueryAsync("products", key, columns: new[] { "name", "stock" })).Single();
+            var stock = Convert.ToInt32(product["stock"]);
+            if (stock < line.Quantity)
+                throw new BifrostExecutionError($"Not enough stock of {product["name"]}: {stock} left, {line.Quantity} ordered.");
+
+            await context.InsertAsync("order_items", new Dictionary<string, object?>
+            {
+                ["order_id"] = orderId,
+                ["product_id"] = line.ProductId,
+                ["quantity"] = line.Quantity,
+            });
+            var changed = await context.UpdateAsync("products", new Dictionary<string, object?>
+            {
+                ["id"] = line.ProductId,
+                ["stock"] = stock - line.Quantity,
+            });
+            // Roll back if UpdateAsync changes no rows, so a caller who can read
+            // the product without update permission can't leave stock untouched.
+            if (changed == 0)
+                throw new BifrostExecutionError($"You can't change the stock of {product["name"]}.");
+        }
+
+        return Convert.ToInt32(orderId);
+    }
+}
+```
+
+- `Signature` is the field's GraphQL Schema Definition Language (SDL) after its name: its argument list followed by its return type. Here `Int` is nullable on purpose; [Multi-field requests](#multi-field-requests) explains why nullable return types work better when a request runs two fields together.
+- `TypeDefinitions` declares any input types, object types, or enums that `Signature` uses (`OrderLine` above).
+- Rows you read back are dictionaries keyed by the table's GraphQL field names, while calls to `context` accept either the GraphQL field name or the database column name. In `shop`, both names are the same.
+- Letting a `BifrostExecutionError` escape `ExecuteAsync` sends its message to the caller and rolls back every write in the operation. Some failures force a rollback even when you catch them (see [Failures that force a rollback](#failures-that-force-a-rollback)).
+- Locking every `products` row before reading `stock` keeps concurrent orders from claiming the same item (see [Row locks by database](#row-locks-by-database) for engine-specific locking rules).
+- This sample assumes every `clerk` may order any product; if clerks may order only some products, check access before locking (see [Who may lock](#who-may-lock)).
+
+### 2. Register and expose it
+
+Add `.AddOperation<PlaceOrder>()` to your existing `AddBifrostQL` registration in `Program.cs`:
+
+```csharp
+builder.Services.AddBifrostQL(o => o
+    .BindStandardConfig(builder.Configuration)
+    .AddOperation<PlaceOrder>());
+```
+
+Registration alone doesn't publish the field. Add a `:root` rule to `BifrostQL:Metadata` in `appsettings.json` (or any registered `IMetadataSource`; see [Metadata rule syntax](/BifrostQL/reference/configuration/#metadata-rule-syntax)) naming the operation and who may call it:
+
+```json
+{
+  "BifrostQL": {
+    "Path": "/graphql",
+    "Metadata": [
+      ":root { operations: placeOrder[clerk] }"
+    ]
+  }
+}
+```
+
+Here `[clerk]` is a grant bracket: a caller must hold the `clerk` role or permission, or the model's [admin role](/BifrostQL/guides/authorization/#the-admin-role). If you're following the Quickstart with authentication off (`"DisableAuth": true`), publish it without a bracket for now (`:root { operations: placeOrder }`), and add `[clerk]` once authentication is on. That grant only decides who may call `placeOrder`; it doesn't close the generated mutations on `orders`, `order_items`, and `products` (see [Closing generated mutations on the same tables](#closing-generated-mutations-on-the-same-tables)).
+
+### 3. Run it and verify the rollback
+
+Rebuild and restart the host so it loads `PlaceOrder` and sees the new `stock` column on `products`. Then check the starting rows in SQL before calling the mutation:
+
+```sql
+SELECT (SELECT COUNT(*) FROM orders) AS orders, (SELECT COUNT(*) FROM order_items) AS order_items;
+SELECT id, name, stock FROM products ORDER BY id;
+```
+
+You start with `5` orders, `7` order items, Trail tent `5`, Camp stove `10`, and Headlamp `2`.
+
+Call `placeOrder` as a signed-in caller with the `clerk` role (see [Authentication](/BifrostQL/guides/authentication/) for setting up local login or a JWT bearer token with roles).
+
+Order 2 Trail tents and 1 Headlamp:
+
+```graphql
+mutation {
+  placeOrder(customerId: 1, region: "west", lines: [{ productId: 1, quantity: 2 }, { productId: 3, quantity: 1 }])
+}
+```
+
+The endpoint returns the new order id:
+
+```json
+{
+  "data": {
+    "placeOrder": 6
+  }
+}
+```
+
+Running the SQL check again shows `6` orders, `9` order items, Trail tent `3`, Camp stove `10`, and Headlamp `1`.
+
+Now send an order whose second line asks for more stock than Headlamp has left. Inside the transaction, `placeOrder` inserts the order, locks both products, inserts the Trail tent line and updates Trail tent's stock, and then throws `BifrostExecutionError` on Headlamp:
+
+```graphql
+mutation {
+  placeOrder(customerId: 1, region: "west", lines: [{ productId: 1, quantity: 1 }, { productId: 3, quantity: 5 }])
+}
+```
+
+The endpoint answers with your message:
+
+```json
+{
+  "errors": [
+    {
+      "message": "Not enough stock of Headlamp: 1 left, 5 ordered.",
+      "locations": [{ "line": 2, "column": 3 }],
+      "path": ["placeOrder"],
+      "extensions": {
+        "code": "BIFROST_EXECUTION_ERROR",
+        "codes": ["BIFROST_EXECUTION_ERROR"]
+      }
+    }
+  ],
+  "data": {
+    "placeOrder": null
+  }
+}
+```
+
+Run the same two SQL queries to prove nothing was saved:
+
+```sql
+SELECT (SELECT COUNT(*) FROM orders) AS orders, (SELECT COUNT(*) FROM order_items) AS order_items;
+SELECT id, name, stock FROM products ORDER BY id;
+```
+
+The database still has `6` orders, `9` order items, Trail tent `3`, Camp stove `10`, and Headlamp `1`. The order row, the first line, and the Trail tent deduction all rolled back together. Database identity values aren't rolled back: on a fresh Quickstart database, the failed call uses up order id `7`, so the next successful order gets id `8` (your own ids may differ).
+
+If a call fails here, check [If a call fails](#if-a-call-fails).
+
+## If a call fails
+
+Check these common causes if a request fails or returns a configuration error:
+
+- **Field not found**: An operation registered with `AddOperation<T>()` stays absent from the schema until `operations` lists it, so calling it returns `Cannot query field 'placeOrder' on type 'databaseInput'.`
+- **Invalid metadata rule or unregistered name**: The web host process still starts if an `operations` or [`operations-tenant`](#grants-and-tenant-isolation) rule is malformed (such as an empty bracket like `placeOrder[]` or an invalid `operations-tenant` value), or if `operations` lists a name that wasn't registered with `AddOperation<T>()`. Every request then answers HTTP 200 with one error: `The server's BifrostQL configuration is invalid; an operator must correct it. The server log names the problem.` Look in the server log for the exact cause, such as `:root [operations]: Malformed entry 'placeOrder[]' in 'operations': each entry is an operation name, optionally followed by one non-empty [grant,list] bracket.` or the unregistered operation name.
+- **Access denied or HTTP 401**: A signed-in caller without the listed grant (or admin role) gets `Access denied: the caller may not run operation 'placeOrder'.` with code `ACCESS_DENIED`, and `ExecuteAsync` never runs. On a host with authentication enabled, a request with no token gets HTTP 401.
+- **Invalid input**: An empty `lines` array or a quantity below 1 returns `An order needs at least one line, each with a quantity of 1 or more.`
+- **Missing product or customer**: An unknown `productId` fails at `LockRowAsync` with `Table 'products' has no row with that key to lock.` (`LOCK_ROW_NOT_FOUND`). An unknown `customerId` fails with `FOREIGN_KEY_VIOLATION` (`Customer ID must match an existing Customers record.`).
+
+## Limits
+
+- **GraphQL only**: Protocol adapters, MCP, and multi-database endpoints (`AddBifrostEndpoints`) don't expose server operations.
+- **No raw SQL or stored procedures**: BifrostQL doesn't load stored procedures or database functions, and `BifrostOperationContext` has no raw-SQL call. Logic inside a database function stays reachable only through a view or a trigger on a table the operation reads or writes.
+- **One instance, no DI constructor**: `AddOperation<T>()` requires a public parameterless constructor (`class, IBifrostOperation, new()`). BifrostQL creates one instance for the life of the process, shared by all requests, so the class can't keep per-request state in fields; resolve per-request services from `context.Services`.
+
+## Closing generated mutations on the same tables
+
+Adding `placeOrder` leaves the generated mutations on `orders`, `order_items`, and `products` open beside it. A clerk can still write directly to `order_items` and bypass your stock check:
+
+```graphql
+mutation {
+  order_items(insert: { order_id: 1, product_id: 1, quantity: 100 })
+}
+```
+
+That insert succeeds and leaves `products.stock` untouched.
+
+Table authorization policy can't close this gap by itself, because `placeOrder` runs its writes as the caller: blocking `clerk` from inserting into `order_items` in policy blocks `placeOrder` too.
+
+Instead, register a custom `IMutationTransformer` that checks `context.Operation` on `MutationTransformContext`. Only BifrostQL sets `context.Operation`: it holds the running `IBifrostOperation` for writes inside an operation, and it is `null` for every generated write (including a sibling generated field in the same GraphQL request). Add this transformer class:
+
+```csharp
+using BifrostQL.Core.Model;
+using BifrostQL.Core.Modules;
+
+public sealed class OnlyThroughPlaceOrder : IMutationTransformer
+{
+    public int Priority => 200;
+
+    public bool AppliesTo(IDbTable table, MutationType mutationType, MutationTransformContext context) =>
+        table.TableSchema == "dbo" && table.DbName is ("orders" or "order_items" or "products");
+
+    public ValueTask<MutationTransformResult> TransformAsync(
+        IDbTable table,
+        MutationType mutationType,
+        Dictionary<string, object?> data,
+        MutationTransformContext context) =>
+        ValueTask.FromResult(new MutationTransformResult
+        {
+            MutationType = mutationType,
+            Data = data,
+            Errors = context.Operation?.Name == "placeOrder"
+                ? Array.Empty<string>()
+                : new[] { "Orders are placed with placeOrder." },
+        });
+}
+```
+
+Register it beside `AddOperation<PlaceOrder>()` in `Program.cs`:
+
+```csharp
+builder.Services.AddBifrostQL(o => o
+    .BindStandardConfig(builder.Configuration)
+    .AddOperation<PlaceOrder>()
+    .AddMutationTransformer<OnlyThroughPlaceOrder>());
+```
+
+Now the same direct `order_items` insert is refused:
+
+```json
+{
+  "errors": [
+    {
+      "message": "Orders are placed with placeOrder.",
+      "locations": [{ "line": 2, "column": 3 }],
+      "path": ["order_items"],
+      "extensions": {
+        "code": "BIFROST_EXECUTION_ERROR",
+        "codes": ["BIFROST_EXECUTION_ERROR"]
+      }
+    }
+  ],
+  "data": {
+    "order_items": null
+  }
+}
+```
+
+This transformer closes `orders`, `order_items`, and `products` for every generated write and every other server operation, so an admin screen that edits products needs its own rule. See [Mutation transformers](/BifrostQL/guides/extensibility/#mutation-transformers) for the `IMutationTransformer` contract.
+
+## Grants and tenant isolation
+
+You can publish several operations in one comma-separated `operations` rule, or split `:root` rules across multiple entries in `BifrostQL:Metadata`:
+
+```text
+:root { operations: placeOrder[clerk], claimSummary[estimator,manager] }
+```
+
+- A bracket uses the same grammar as `policy-actions` in the [policy engine](/BifrostQL/guides/authorization/): the caller must hold at least one listed role or permission, or the model's [admin role](/BifrostQL/guides/authorization/#the-admin-role).
+- An operation listed without brackets admits every caller the endpoint admits.
+- Grant and tenant checks both run before `ExecuteAsync`, so a denied caller never executes your code.
+
+A **tenant** is the customer, organization, or region a caller belongs to, and a **claim** is a value carried on the caller's token or login. Setting `operations-tenant: required` refuses any caller without a tenant context, answering `Access denied: operation 'placeOrder' requires a tenant context.` (`ACCESS_DENIED`).
+
+Watch out for plain JWT bearer tokens under the default `tenant-context-key` (`tenant_id`). BifrostQL's identity mapper owns the `tenant_id` key and drops any raw bearer-token claim named `tenant_id`, so a plain JWT carrying `"tenant_id": "1"` is still refused as missing a tenant context. With plain JWTs, either point `tenant-context-key` at your own single-valued claim (such as `org_id`) or populate the tenant through a claim mapper:
+
+```text
+:root { operations: placeOrder[clerk]; tenant-context-key: org_id; operations-tenant: required }
+```
+
+With that rule in place, a `clerk` without `org_id` gets `ACCESS_DENIED`, and a `clerk` carrying `org_id` passes. The `org_id` claim alone doesn't replace the `[clerk]` grant, and requiring a tenant on operations adds no tenant filter to your tables; declare `tenant-filter` on your tables for that.
+
+## Query operations
+
+Set `Kind => BifrostOperationKind.Query` to publish a read-only field on the root query type. Query operations appear in GraphQL introspection (GraphQL's built-in schema discovery query) alongside your tables, run without a shared write transaction, and refuse writes and locks:
+
+- Calling a write method throws `Operation '<name>' is a query operation; only a mutation operation may write.`
+- Calling `LockRowAsync` throws `Operation '<name>' is a query operation; only a mutation operation has a transaction to hold a row lock.`
+
+The `ClaimSummary` example below uses a separate claims schema rather than the `shop` database, with `claim` (`id`, `title`) and `claim_line` (`claim_id`, `units`). It shows three features `PlaceOrder` doesn't use: a `Query` operation, a custom GraphQL object return type (`ClaimSummaryResult`) whose fields resolve from dictionary keys (or an object's properties), and `QueryAllAsync`:
+
+```csharp
+using BifrostQL.Core.Operations;
+
+public sealed class ClaimSummary : IBifrostOperation
+{
+    public string Name => "claimSummary";
+    public BifrostOperationKind Kind => BifrostOperationKind.Query;
+    public string Signature => "(claimId: Int!): ClaimSummaryResult";
+    public string TypeDefinitions => "type ClaimSummaryResult { claimTitle: String lineCount: Int! totalUnits: Int! }";
+
+    public async ValueTask<object?> ExecuteAsync(BifrostOperationContext context)
+    {
+        var claimId = context.GetArgument<int>("claimId");
+        var claim = (await context.QueryAsync(
+            "claim",
+            where: new Dictionary<string, object?> { ["id"] = claimId },
+            columns: new[] { "title" }))
+            .SingleOrDefault();
+        if (claim is null)
+            return null;
+
+        var lines = await context.QueryAllAsync(
+            "claim_line",
+            where: new Dictionary<string, object?> { ["claim_id"] = claimId },
+            columns: new[] { "units" });
+
+        return new Dictionary<string, object?>
+        {
+            ["claimTitle"] = claim["title"],
+            ["lineCount"] = lines.Count,
+            ["totalUnits"] = lines.Sum(row => Convert.ToInt32(row["units"])),
+        };
+    }
+}
+```
+
+Register it with `.AddOperation<ClaimSummary>()` and list `claimSummary[estimator,manager]` in `operations`. Call it like any root query field:
+
+```graphql
+query {
+  claimSummary(claimId: 7) { claimTitle lineCount totalUnits }
+}
+```
+
+Response:
+
+```json
+{
+  "data": {
+    "claimSummary": {
+      "claimTitle": "Roof repair",
+      "lineCount": 2,
+      "totalUnits": 3
+    }
+  }
+}
+```
+
+If no matching claim exists, `claimSummary` returns `null`. It hides another tenant's claim only if `claim` and `claim_line` declare `tenant-filter` or a row scope; requiring a tenant on an operation doesn't filter tables.
+
+## Reading rows
+
+Every read through `BifrostOperationContext` runs as the caller with all of the caller's rules applied: tenant isolation, [row scope](/BifrostQL/guides/authorization/#scope-rows-to-the-caller), [soft delete](/BifrostQL/guides/modules/#soft-delete), column read guards, and decryption. Returned rows use the same dictionary keys described in [Write the operation in C#](#1-write-the-operation-in-c), and you can't switch identities.
+
+The time-tracking examples below use two tables rather than the `shop` database: `people` (`id`) and `time_entries` (`id`, `person_id`, `project_id`, `date`, `minutes`, `stopped_at`, `note`).
+
+```csharp
+var latestStopped = await context.QueryAsync(
+    "time_entries",
+    where: new Dictionary<string, object?>
+    {
+        ["person_id"] = personId,                         // person_id = @p
+        ["stopped_at"] = BifrostOperationContext.NotNull, // stopped_at IS NOT NULL
+        ["note"] = null,                                  // note IS NULL
+    },
+    columns: new[] { "id", "stopped_at" },
+    limit: 1,
+    sort: new[] { "stopped_at_desc", "id_desc" });
+```
+
+- The `where` dictionary combines column tests with AND. It supports equality, null tests, and `LessThan` below, with no OR, so richer predicates belong in a database view or a generated query field.
+- The `sort` argument takes `<column>_asc` or `<column>_desc` tokens, most significant first, and appends the primary key as a tie-break. A token without a direction (such as `"id"`) throws `Sort token 'id' must end in _asc or _desc.`, and an unknown column throws `Table '<table>' has no column '<col>'.`
+- Leaving `limit` out reads the default window of **100 rows**, rather than every row. Passing `-1` reads up to the endpoint's `max-query-rows` ceiling, and any larger `limit` is capped at that ceiling.
+- Leaving `columns` out selects every column on the table, so name the columns you want on any table with a read-denied column to avoid an `ACCESS_DENIED` refusal.
+- Every column named in `where` or `sort` passes the same read guard as a selected column, so filtering or ordering on a read-denied column fails with `ACCESS_DENIED`.
+
+### Comparing with less than
+
+`BifrostOperationContext.LessThan(value)` runs the same `_lt` test as a generated filter on the caller's scope. Read-denied columns are refused, the value is sent as a SQL parameter and never as SQL text, and rows where the column is null don't match.
+
+To find a person's latest date before a target:
+
+```csharp
+var previous = await context.QueryAsync(
+    "time_entries",
+    where: new Dictionary<string, object?>
+    {
+        ["person_id"] = personId,
+        ["date"] = BifrostOperationContext.LessThan(target),
+    },
+    columns: new[] { "date" },
+    limit: 1,
+    sort: new[] { "date_desc" });
+```
+
+Passing `LessThan(null)` fails with `INVALID_VALUE` before any SQL runs, so catching it leaves a mutation transaction usable. Passing a value the database can't convert when the SQL runs, such as a malformed date or `uuid`, fails with `INVALID_VALUE` on PostgreSQL, SQL Server, and MySQL alike in versions after NuGet 0.4.1326, and ends a mutation operation even if your code catches it (see [One transaction per mutation operation](#one-transaction-per-mutation-operation)). SQL Server answered `DATABASE_ERROR` up to NuGet 0.4.1326. MySQL compares text with a number leniently, so that comparison is no error there, while a malformed date is.
+
+### Reading a whole set
+
+`QueryAllAsync(table, where, columns, sort)` reads every row `QueryAsync` would read in one SQL statement, with no page boundaries and no row limit. Inside a mutation operation it runs in the same transaction and sees uncommitted writes.
+
+The `max-query-rows` ceiling stops clients from pulling whole tables over the wire. `QueryAllAsync` is only reachable from your C# code, while `QueryAsync` and generated reads keep the ceiling. Keep `where` narrow because all returned rows are held in memory.
+
+## Writing many rows
+
+`DeltaAsync(table, delta)` accepts a `BifrostDelta` of `Inserted`, `Updated`, and `Deleted` rows (matching a table's generated `delta` argument) and runs it through the batch pipeline as the caller inside the operation's open transaction. It issues no `BEGIN` or `COMMIT` of its own, so a later throw rolls its writes back. It returns the total number of rows affected, and a refusal of any row refuses the entire call.
+
+Continuing with the `time_entries` table from the time-tracking schema, this snippet copies `yesterday` (entries read earlier with `QueryAllAsync`) in one call:
+
+```csharp
+var written = await context.DeltaAsync("time_entries", new BifrostDelta
+{
+    Inserted = yesterday.Select(e => (IReadOnlyDictionary<string, object?>)new Dictionary<string, object?>
+    {
+        ["project_id"] = e["project_id"],
+        ["minutes"] = e["minutes"],
+    }).ToList(),
+});
+```
+
+BifrostQL picks the fastest write path automatically. On SQL Server, PostgreSQL, and MySQL, a delta with at least `bulk-batch-threshold` rows (default 50) on an eligible table runs as one set-based statement per verb and column set instead of one statement per row, turning 500 updates that set the same columns and 200 deletes into two statements. Smaller deltas and tables with a transformer that requires the write transaction run row by row (PostgreSQL still batches same-column inserts when the table's hooks are set-aware; see [mutation hooks](/BifrostQL/guides/mutation-hooks/)). See [when the fast path runs](/BifrostQL/reference/bulk-batch-performance/#when-the-fast-path-runs) and [inside a server operation](/BifrostQL/reference/bulk-batch-performance/#inside-a-server-operation) for the full eligibility rules and transformer details.
+
+The table's `batch-max-size` ceiling doesn't apply to `DeltaAsync`, because your own code builds the delta rather than a client request. `DeltaAsync` refuses [approval-gated](/BifrostQL/guides/approval-workflows/) tables before the batch runs, just like `InsertAsync`, `UpdateAsync`, and `DeleteAsync`. A database trigger that drops an inserted row fails the call, because returned keys can no longer be matched to their rows.
+
+When calling `InsertAsync`, `UpdateAsync`, or `DeleteAsync`, you can pass an optional `state` dictionary. BifrostQL copies those entries into that write's `MutationTransformContext.MutationState` and `MutationObserverContext.MutationState`, letting transformers and hooks reuse a row the operation already loaded without querying it again.
+
+## Serializing on a row
+
+An operation that reads rows to decide what to write can race under concurrency. In `PlaceOrder`, locking each product row before checking `stock` means 10 concurrent orders for 1 Trail tent against a stock of 3 commit 3 orders and refuse 7 with `Not enough stock of Trail tent: 0 left, 1 ordered.`, ending at stock `0`.
+
+When the rows you're racing on don't exist yet (for example, starting a timer while stopping any already-running entry for that person), lock a parent row that every caller shares before reading. Using the `people` and `time_entries` tables from the time-tracking schema, lock the person's row first:
+
+```csharp
+public async ValueTask<object?> ExecuteAsync(BifrostOperationContext context)
+{
+    // The caller's own person, from their session. See "Who may lock" before using a client's id.
+    var personId = int.Parse(context.Identity.Id);
+    await context.LockRowAsync("people", new Dictionary<string, object?> { ["id"] = personId });
+
+    var running = await context.QueryAllAsync(
+        "time_entries",
+        new Dictionary<string, object?> { ["person_id"] = personId, ["stopped_at"] = null },
+        columns: new[] { "id" });
+    foreach (var entry in running)
+    {
+        var changed = await context.UpdateAsync("time_entries",
+            new Dictionary<string, object?> { ["id"] = entry["id"], ["stopped_at"] = DateTime.UtcNow });
+        if (changed != 1)
+            throw new BifrostExecutionError("Couldn't stop the running entry.");
+    }
+
+    await context.InsertAsync("time_entries", new Dictionary<string, object?> { ["person_id"] = personId });
+    return running.Count;
+}
+```
+
+`int.Parse(context.Identity.Id)` only works when your auth provider issues numeric user ids (as local login on an integer `id` column does). If `Identity.Id` is a string or GUID (such as an OIDC subject), pass it as that key column's type instead.
+
+The lock stays held until the operation's transaction commits or rolls back. Concurrent calls wait their turn, so when no entry was running before and the caller can see and update all of that person's running entries, 20 concurrent calls stop 19 entries and leave 1 running.
+
+### Who may lock
+
+`LockRowAsync` is bound by `tenant-filter` metadata only. Read policy, write policy, and policy row scopes such as `tenant_id = {tenant_id}` don't apply to it. On a table declaring `tenant-filter`, locking another tenant's row answers `LOCK_ROW_NOT_FOUND` (the same code as a missing row), and a caller with no tenant claim is denied. The error code is the same on every database, though wait timing differs (see [Row locks by database](#row-locks-by-database)). On a table isolated only by a policy row scope, check the row before locking it.
+
+Because read and write policy don't apply, a caller with no read or write access on `people` can still lock a `people` row in their own tenant. The lock returns no data and grants no write, and `UpdateAsync` beside it still enforces the caller's full policy. Change-history tables, deferred stores, and the approval queue are always refused with `ACCESS_DENIED`.
+
+Within a tenant, passing a client-supplied id straight to `LockRowAsync` lets a caller learn whether that row exists and stall other writers to it until the operation ends. Take the locked id from the caller's session, as above, or verify that the caller may act on the row before locking it. On MySQL at its default `REPEATABLE READ` isolation level, checking access with a plain read before `LockRowAsync` fixes the transaction's snapshot, so later reads still miss rows committed before the lock (see [Row locks by database](#row-locks-by-database)).
+
+### What row locks do not do
+
+- `LockRowAsync` serializes only the code paths that take the same lock. A generated mutation doesn't acquire it, so keep unique indexes or check constraints as your backstop.
+- On PostgreSQL, an insert whose foreign key references a locked row waits until the lock is released, even from code that never asks for a lock. Keep transactions short.
+- Locking rows in one fixed order everywhere (as `PlaceOrder` does with `OrderBy(l => l.ProductId)`) removes the most common cause of deadlocks between concurrent operations, though inserts, foreign keys, and triggers take locks of their own.
+
+For lock SQL per engine, cross-tenant wait behavior on MySQL and SQL Server, and PostgreSQL key-type coercion, see [Row locks by database](#row-locks-by-database).
+
+## One transaction per mutation operation
+
+Every read, lock, and write in a mutation operation shares one connection and one transaction from the endpoint's connection factory, and reads inside the operation see its own uncommitted writes. The transaction commits when `ExecuteAsync` returns and the transaction is still usable. It rolls back when `ExecuteAsync` throws, or when an earlier failure left the transaction faulted, even if your code caught that failure.
+
+- Database errors surface with the same error codes and messages as generated mutations.
+- Throw `BifrostExecutionError` whenever you want to return an error message to the client.
+- Any other .NET exception your code throws in a mutation operation (such as a `FormatException` from bad input or an unexpected bug) rolls back the transaction and returns the constant message `The operation failed, so it was rolled back.`, with `extensions.code` `OPERATION_FAILED` (`BifrostOperationContext.OperationFailedCode`) and `extensions.codes` `["OPERATION_FAILED", "BIFROST_EXECUTION_ERROR"]`. In a query operation, an unexpected .NET exception returns `Error trying to resolve field '<name>'.` with code `BIFROST_EXECUTION_ERROR`. Neither names the exception type or its message; the original exception stays on the server as the inner exception in your server log.
+- Mutation observers and state-transition observers run after the transaction commits and never run for a rolled-back write.
+- Writes to [undo-window](/BifrostQL/guides/deferred-effects/) tables record their reverse deltas in one change set for the entire operation, so a reviewer approves or undoes the operation as a unit.
+- Writes to an [approval-gated](/BifrostQL/guides/approval-workflows/) table are refused inside an operation (`Operation 'placeOrder' cannot write 'order_items': the table is approval-gated, and a gated write is queued for approval rather than applied.`), leaving nothing written and zero pending changes. A gated write queues a pending change rather than applying it, so it can't participate in an all-or-nothing transaction.
+- The transaction opens before `ExecuteAsync` starts. On PostgreSQL, any work before your first SQL statement holds the session idle in transaction, occupies a server connection in a transaction-mode pooler, counts against `idle_in_transaction_session_timeout`, and pins `now()` to the moment the operation started. Make slow external calls before sending the mutation; before-commit hooks and workflow transactions behave the same way.
+
+### Failures that force a rollback
+
+When a failure marks the transaction faulted, BifrostQL refuses any later statements, rolls the transaction back, skips observers, and returns `A statement inside the operation failed, so the operation was rolled back.` carrying the first failure's error code. This holds on every database, including engines that could continue after a failed statement, so validate optional inputs beforehand rather than catching SQL errors.
+
+| Failure | Error code | Ends the operation if caught? |
+|---|---|---|
+| A read, write, or lock SQL statement fails (constraint violation, timeout, or database conversion error such as a malformed date or `uuid`) | `CONFLICT`, `EXCLUSION_VIOLATION`, `FOREIGN_KEY_VIOLATION`, `INVALID_VALUE`, `STATEMENT_TIMEOUT`, `DATABASE_ERROR` | Yes |
+| A write is refused inside its transaction by policy, the validator, the state machine, a concurrency token, an invalid update/delete key shape, or a table that requires an operation id | `ACCESS_DENIED`, `VALIDATION_FAILED` (state machine), `CONFLICT` or `INVALID_VALUE` (concurrency token), `PARTIAL_PRIMARY_KEY`, `NO_UPDATE_COLUMNS`, `OPERATION_ID_REQUIRED`, or `BIFROST_EXECUTION_ERROR` (validator) | Yes |
+| `LockRowAsync` finds no row in the caller's tenant, gets a partial or missing key, runs on a dialect with no row lock, or targets a forbidden table or missing tenant | `LOCK_ROW_NOT_FOUND`, `PARTIAL_PRIMARY_KEY`, `ROW_LOCK_UNSUPPORTED`, `ACCESS_DENIED` | No |
+| A read is refused before SQL runs: a read-denied column in `columns`, `where`, or `sort`, a change-history table, an unknown table or column, an invalid sort token, or `LessThan(null)` | `ACCESS_DENIED`, `INVALID_VALUE` (`LessThan(null)`), or `BIFROST_EXECUTION_ERROR` | No |
+| A write is refused before it starts: an unknown table, an approval-gated table, or a history, deferred-effects, or approval-queue table | `ACCESS_DENIED` (module-owned table) or `BIFROST_EXECUTION_ERROR` (unknown or approval-gated table) | No |
+
+### Multi-field requests
+
+Because a server operation is a normal GraphQL field, it can share a request with generated fields or with other operation fields. GraphQL executes mutation fields in order, and each field commits or rolls back in its own transaction.
+
+Prefer a nullable return type (such as `Int` on `PlaceOrder`) over a non-null type (`Int!`). Consider a request running two `placeOrder` fields where the first succeeds and the second runs out of stock:
+
+```graphql
+mutation {
+  a: placeOrder(customerId: 1, region: "west", lines: [{ productId: 2, quantity: 1 }])
+  b: placeOrder(customerId: 1, region: "west", lines: [{ productId: 3, quantity: 50 }])
+}
+```
+
+With a nullable `Int` return type, `a` commits and the response reports both outcomes:
+
+```json
+{
+  "errors": [
+    {
+      "message": "Not enough stock of Headlamp: 1 left, 50 ordered.",
+      "locations": [{ "line": 3, "column": 3 }],
+      "path": ["b"],
+      "extensions": {
+        "code": "BIFROST_EXECUTION_ERROR",
+        "codes": ["BIFROST_EXECUTION_ERROR"]
+      }
+    }
+  ],
+  "data": {
+    "a": 8,
+    "b": null
+  }
+}
+```
+
+If `placeOrder` returned `Int!`, GraphQL's non-null bubbling would collapse `"data"` to `null` even though order 8 already committed.
+
+### Operation ids
+
+Set `:root { operation-id: optional }` or `:root { operation-id: required }` (default `none`) alongside `:root { operation-id-store: <schema.table> }` to record mutation operations for idempotent retries. Setting `operation-id` on `:root` applies only to this endpoint's server operations; generated mutations follow the `operation-id` rule on their own table, so a `:root` rule doesn't make them require an id:
+
+```text
+:root { operations: placeOrder[clerk]; operation-id: required; operation-id-store: dbo.operation_ids }
+```
+
+- Mutation operations read the operation id from the request's `Idempotency-Key` HTTP header (up to 200 non-blank characters) instead of adding a `_operationId` GraphQL argument. Query operations don't use operation ids.
+- The claim, every write the operation makes, and the recorded JSON result commit together in the operation's transaction. Every write inside a recorded operation counts as carrying an operation id, so it satisfies `operation-id: required` on the tables it writes.
+- Retrying with the same `Idempotency-Key` and identical arguments returns the recorded result without running `ExecuteAsync`. Grant and tenant checks still run on every request, including replays.
+- A missing `Idempotency-Key` header under `required` fails before `ExecuteAsync` with `OPERATION_ID_REQUIRED` (`This operation requires an operation id.`).
+- Reusing an id with different arguments fails with `OPERATION_ID_REUSED` (`This operation id was already used for a different write.`).
+- Sending an id when the caller isn't signed in (their context has no `user_id`) fails with `OPERATION_ID_ANONYMOUS`.
+- A blank id fails with `INVALID_VALUE`.
+- An id over 200 characters fails with `INVALID_VALUE` (`An operation id must be at most 200 characters.`).
+- A run that throws rolls back its claim, so a later retry with the same key executes normally.
+
+See [Operation ids](/BifrostQL/guides/mutations/#operation-ids) for the `operation-id-store` table schema.
+
+## Row locks by database
+
+| Database | Statement | Locking note | Another tenant's locked row | After catching `LOCK_ROW_NOT_FOUND` |
+|---|---|---|---|---|
+| PostgreSQL | `SELECT ... FOR UPDATE` | The database login needs `UPDATE` privilege in addition to `SELECT`. | The call answers at once. | It holds nothing. |
+| MySQL | `SELECT ... FOR UPDATE` | Lock before any read. Under the default `REPEATABLE READ`, the first plain read fixes the snapshot, so a read after a late lock still misses rows committed before it. | The call waits until that tenant's lock is released, then answers. | It keeps a lock on the other tenant's row until the operation ends, stalling that tenant's writers. A key with no row locks the gap around it, stalling inserts into that gap from any tenant. |
+| SQL Server | `SELECT ... WITH (UPDLOCK)` | SQL Server acquires an update lock on the matched row. | The call waits until that tenant's lock is released, then answers. | It holds nothing. |
+| SQLite | None | `LockRowAsync` throws `ROW_LOCK_UNSUPPORTED` before issuing SQL. | Not applicable. | Not applicable. |
+
+Tenant isolation hides another tenant's row data, but on MySQL and SQL Server the wait itself can reveal that the row exists. A missing id answers right away while a row held by another tenant waits, stalling the caller until the other tenant finishes.
+
+MySQL's lingering locks come from InnoDB at `REPEATABLE READ`, which holds every row its index scan reaches even when the tenant predicate then excludes the row. An uncaught `LOCK_ROW_NOT_FOUND` rolls back and releases those locks right away; an operation on MySQL that catches it should finish quickly because those locks stay held until the transaction ends.
+
+### PostgreSQL key-type coercion
+
+- A PostgreSQL `uuid` key accepts a `Guid` or its string form, as in every other context call. A malformed `uuid` fails with `INVALID_VALUE`, ending the operation even if caught.
+- Every other PostgreSQL key value binds as its .NET type and compares by PostgreSQL's rules, so pass the column's matching type:
+  - A `decimal` or `double` against an integer key compares as floating-point or numeric, forcing a table scan instead of an index lookup; `1.5` matches no row and throws `LOCK_ROW_NOT_FOUND`.
+  - A `double` or `decimal` against a `real` key narrows to `real`, because BifrostQL casts the parameter to the column's own type before PostgreSQL compares. Past `real`'s precision it hits another row: `16777217` locks, updates, or deletes the row holding `16777216`.
+  - A `long`, `double`, or `decimal` against `money`, an `int` against `boolean`, or a `bool` against an integer column has no comparison operator and fails with `DATABASE_ERROR`, ending the operation.
+
+## Reference
+
+### Metadata keys
+
+| Key | Values | Meaning |
+|---|---|---|
+| `operations` | `name` or `name[grant,list]`, comma-separated | Operations published in this endpoint's schema; any registered operation omitted here stays absent. A malformed entry or an unregistered name makes every request fail with the configuration-invalid error (see [If a call fails](#if-a-call-fails)). |
+| `operations-tenant` | `required` / `optional` | Whether callers must carry a tenant context under `tenant-context-key`; defaults to `required` when any table declares `tenant-filter`, and `optional` otherwise. |
+| `tenant-context-key` | claim or context key name (default `tenant_id`) | Claim or user-context key that supplies the caller's tenant (see [Grants and tenant isolation](#grants-and-tenant-isolation)). |
+| `operation-id` | `none` / `optional` / `required` (default `none`) | Whether this endpoint's mutation server operations accept or require an `Idempotency-Key` header, without affecting generated table mutations (see [Operation ids](#operation-ids)). |
+| `operation-id-store` | `<schema.table>` | Table that records server operation ids and replay results (see [Operation ids](/BifrostQL/guides/mutations/#operation-ids)). |
+
+### Context members
+
+| Member | Value / Behavior |
+|---|---|
+| `IBifrostOperation Operation { get; }` | The running operation instance. |
+| `IDbModel Model { get; }` | The endpoint model (tables, columns, metadata) for this request's profile. |
+| `AppIdentity Identity { get; }` | The caller's identity (`Id`, `TenantId`, `Roles`, `Permissions`). |
+| `IReadOnlyDictionary<string, object?> UserContext { get; }` | The caller's read-only user context dictionary. |
+| `IServiceProvider? Services { get; }` | The request service provider, or `null` when the host built no request scope. |
+| `CancellationToken CancellationToken { get; }` | The request cancellation token. |
+| `bool HasArgument(string name)`, `T? GetArgument<T>(string name)` | Check whether a GraphQL field argument was passed and read its value. |
+
+All seven data-access methods can throw `ACCESS_DENIED`, `INVALID_VALUE`, `STATEMENT_TIMEOUT`, `DATABASE_ERROR`, or an uncoded `BifrostExecutionError` (`BIFROST_EXECUTION_ERROR`) for an unknown table (`The operation names a table that is not part of the endpoint's model.`), an unknown column, an invalid sort token, a write or lock called from a query operation, an approval-gated table, or a validator refusal. A write that a state machine refuses throws `VALIDATION_FAILED`. A missing, unreadable, or too large concurrency token throws `INVALID_VALUE`.
+
+#### `QueryAsync`
+
+```csharp
+Task<IReadOnlyList<IReadOnlyDictionary<string, object?>>> QueryAsync(
+    string table,
+    IReadOnlyDictionary<string, object?>? where = null,
+    IReadOnlyCollection<string>? columns = null,
+    int? limit = null,
+    IReadOnlyCollection<string>? sort = null)
+```
+
+Returns rows read as the caller (tenant isolation, row scope, soft delete, column read guards, and decryption applied), using the row keys described in [Write the operation in C#](#1-write-the-operation-in-c); defaults to 100 rows and every column (see [Reading rows](#reading-rows)). Throws only the shared error codes above.
+
+#### `QueryAllAsync`
+
+```csharp
+Task<IReadOnlyList<IReadOnlyDictionary<string, object?>>> QueryAllAsync(
+    string table,
+    IReadOnlyDictionary<string, object?>? where = null,
+    IReadOnlyCollection<string>? columns = null,
+    IReadOnlyCollection<string>? sort = null)
+```
+
+Returns every row `QueryAsync` would read in one statement with no row window (see [Reading a whole set](#reading-a-whole-set)). Throws only the shared error codes above.
+
+#### `InsertAsync`
+
+```csharp
+Task<object?> InsertAsync(
+    string table,
+    IReadOnlyDictionary<string, object?> values,
+    IReadOnlyDictionary<string, object?>? state = null)
+```
+
+Inserts one row through the mutation pipeline and returns the new primary key; optional `state` seeds `MutationState` for that write's transformers and hooks. Additional errors: `OPERATION_ID_REQUIRED`, `CONFLICT`, `EXCLUSION_VIOLATION`, `FOREIGN_KEY_VIOLATION`.
+
+#### `DeltaAsync`
+
+```csharp
+Task<int> DeltaAsync(string table, BifrostDelta delta)
+```
+
+Runs `delta` through the batch pipeline inside the operation's transaction and returns the affected row count (see [Writing many rows](#writing-many-rows)). Additional errors: `OPERATION_ID_REQUIRED`, `PARTIAL_PRIMARY_KEY`, `NO_UPDATE_COLUMNS`, `CONFLICT`, `EXCLUSION_VIOLATION`, `FOREIGN_KEY_VIOLATION`.
+
+#### `UpdateAsync`
+
+```csharp
+Task<int> UpdateAsync(
+    string table,
+    IReadOnlyDictionary<string, object?> values,
+    IReadOnlyDictionary<string, object?>? state = null)
+```
+
+Updates one row keyed by the primary key columns in `values` and returns the affected row count (`0` if no match, out of scope, or `values` lacks a key); optional `state` seeds `MutationState`. Additional errors: `OPERATION_ID_REQUIRED`, `PARTIAL_PRIMARY_KEY`, `NO_UPDATE_COLUMNS`, `CONFLICT`, `EXCLUSION_VIOLATION`, `FOREIGN_KEY_VIOLATION`.
+
+#### `DeleteAsync`
+
+```csharp
+Task<int> DeleteAsync(
+    string table,
+    IReadOnlyDictionary<string, object?> key,
+    IReadOnlyDictionary<string, object?>? state = null)
+```
+
+Deletes one row (soft delete where declared) and returns the affected row count; optional `state` seeds `MutationState`. Additional errors: `OPERATION_ID_REQUIRED`, `PARTIAL_PRIMARY_KEY`, `FOREIGN_KEY_VIOLATION`.
+
+#### `LockRowAsync`
+
+```csharp
+Task LockRowAsync(string table, IReadOnlyDictionary<string, object?> key)
+```
+
+Acquires a row lock held until the transaction ends and returns no value (see [Serializing on a row](#serializing-on-a-row)). Additional errors: `LOCK_ROW_NOT_FOUND`, `ROW_LOCK_UNSUPPORTED`, `PARTIAL_PRIMARY_KEY`.
+
+### Row lock error codes
+
+| Code | Constant | When |
+|---|---|---|
+| `LOCK_ROW_NOT_FOUND` | `BifrostOperationContext.LockRowNotFoundCode` | The caller's tenant has no row with that key. The message names the table without naming the key. Catching it leaves the transaction usable. |
+| `ROW_LOCK_UNSUPPORTED` | `BifrostOperationContext.RowLockUnsupportedCode` | The dialect has no row lock (SQLite). `LockRowAsync` throws before issuing SQL, leaving the transaction usable if you catch it. |
+| `PARTIAL_PRIMARY_KEY` | `MutationArgumentBinder.PartialPrimaryKeyCode` | The `key` dictionary doesn't match the table's exact full primary key, including when the table has no primary key. |
+
+### Choosing an extension point
+
+| Mechanism | Surface | Transaction scope | When to use |
+|---|---|---|---|
+| Server operation (`IBifrostOperation`) | Custom root query or mutation field on `/graphql` (included in introspection) | One shared transaction covers all reads and writes in a mutation operation | Multi-step business logic that must commit or roll back as a unit on `/graphql` |
+| Mutation hook (`IBeforeCommitMutationHook`, `IInTransactionMutationHook`) | Existing generated table mutations | Joins the table mutation's transaction | Enforcing invariants, vetoing writes, or writing dependent rows whenever any caller mutates a table |
+| Workflow (`IBifrostWorkflowExecutor`) | Sidecar ASP.NET route or app-metadata workflow definition | One transaction covers calls inside `RunInTransactionAsync` and steps of a declared workflow; otherwise each call commits on its own | Multi-step orchestration outside `/graphql` |
+
+## Related
+
+- [Authorization policies](/BifrostQL/guides/authorization/): grant brackets, the admin role, row scope, and column read or write guards.
+- [Authentication](/BifrostQL/guides/authentication/): local login, OIDC, JWT bearer tokens, and roles.
+- [Mutation hooks](/BifrostQL/guides/mutation-hooks/): before-commit hooks, in-transaction hooks, set-aware hooks, and `MutationState`.
+- [Extending BifrostQL](/BifrostQL/guides/extensibility/): custom filter transformers, mutation transformers (including `MutationTransformContext.Operation`), and query observers.
+- [Workflow mutations](/BifrostQL/guides/workflow-mutations/) and [Workflows](/BifrostQL/guides/workflows/): sidecar and metadata-driven workflows outside `/graphql`.
+- [Operation ids](/BifrostQL/guides/mutations/#operation-ids): `operation-id-store` table schema and idempotency rules.
+- [Deferred effects](/BifrostQL/guides/deferred-effects/): undo windows and shared change sets across an operation.
+- [Approval workflows](/BifrostQL/guides/approval-workflows/): maker-checker pending changes on approval-gated tables.

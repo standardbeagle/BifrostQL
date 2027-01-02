@@ -1,0 +1,98 @@
+WEBVTT
+
+00:00:00.001 --> 00:00:02.304
+Sam's import script inserts a customer,
+
+00:00:02.604 --> 00:00:04.506
+and SQL Server's customers table
+
+00:00:04.506 --> 00:00:06.765
+takes it right in, even with name "x".
+
+00:00:07.265 --> 00:00:09.296
+The sign-up form would've caught
+
+00:00:09.296 --> 00:00:11.454
+it, but the import skips the form.
+
+00:00:11.454 --> 00:00:14.247
+At billing time, the invoice goes to "none".
+
+00:00:15.664 --> 00:00:18.471
+Sam's import already runs through BifrostQL,
+
+00:00:18.471 --> 00:00:20.895
+a .NET library serving your SQL schema
+
+00:00:20.895 --> 00:00:23.575
+as a GraphQL API, but it had no rules yet.
+
+00:00:23.775 --> 00:00:25.510
+Now appsettings.json sets
+
+00:00:25.510 --> 00:00:27.385
+them once for every client:
+
+00:00:27.385 --> 00:00:29.953
+a name needs at least two characters,
+
+00:00:29.953 --> 00:00:32.313
+and an email has to look like one.
+
+00:00:33.715 --> 00:00:35.496
+Sam runs the same import again.
+
+00:00:35.846 --> 00:00:38.374
+BifrostQL refuses it, and that one answer
+
+00:00:38.374 --> 00:00:41.272
+lists both faults so Sam can fix them together.
+
+00:00:42.689 --> 00:00:44.656
+Sam sends a valid name and email.
+
+00:00:44.656 --> 00:00:46.920
+SQL Server adds new customer Ana Lind.
+
+00:00:48.550 --> 00:00:50.578
+Nobody wrote a length rule for names.
+
+00:00:50.578 --> 00:00:52.223
+Sam tries one that's too long,
+
+00:00:52.523 --> 00:00:54.181
+and it's refused anyway:
+
+00:00:54.181 --> 00:00:56.391
+BifrostQL read the 100-character
+
+00:00:56.391 --> 00:00:58.878
+limit from SQL Server's name column.
+
+00:01:00.305 --> 00:01:01.868
+A form can fetch these same rules
+
+00:01:01.868 --> 00:01:03.337
+and limits with a single query,
+
+00:01:03.337 --> 00:01:05.279
+then check them before it sends anything.
+
+00:01:06.643 --> 00:01:08.413
+That "x" row is still there,
+
+00:01:08.413 --> 00:01:10.688
+because it arrived before the rules.
+
+00:01:10.938 --> 00:01:13.565
+They only check new writes through BifrostQL,
+
+00:01:13.565 --> 00:01:15.842
+and a direct SQL insert goes unchecked.
+
+00:01:16.516 --> 00:01:17.703
+No customer like that gets
+
+00:01:17.703 --> 00:01:18.935
+through the import anymore.
+

@@ -1194,12 +1194,12 @@ NuGet version ranges: [security advisory GHSA-333q-fqq5-42fm](https://github.com
   starts a write's work, and starts on a new connection, once, when it does not. A write's hooks, operation code and
   statements still run once: a connection that breaks after that answers `DATABASE_ERROR` as before. On PostgreSQL
   this costs one short extra round trip for each write transaction; the other drivers already made it. See
-  [A dead pooled connection](site/src/content/docs/guides/mutations.md#a-dead-pooled-connection).
+  [A dead pooled connection](site/src/content/docs/guides/mutations.mdx#a-dead-pooled-connection).
 - **Changed: on PostgreSQL a write's transaction is open before its own work starts.** `BEGIN` used to reach the server
   with the first statement. If your operation, hook or workflow calls another system before its first query, the
   session now waits idle in transaction during that call: it holds a server connection in a transaction pooler,
   counts against `idle_in_transaction_session_timeout`, and `now()` is the moment the write started. See
-  [One transaction per mutation operation](site/src/content/docs/guides/server-operations.md#one-transaction-per-mutation-operation).
+  [One transaction per mutation operation](site/src/content/docs/guides/server-operations.mdx#one-transaction-per-mutation-operation).
 - **Fixed: `save` and `sync` answer `DATABASE_ERROR` when their transaction cannot start**, as the other writes do.
   They answered "Error trying to resolve field" with the driver's name as the code.
 - **Changed: the packages bring fewer others with them.** `BifrostQL.Server` references the parts of GraphQL.NET and

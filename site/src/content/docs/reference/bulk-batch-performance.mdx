@@ -1,21 +1,17 @@
 ---
 title: "Batch Mutation Performance and Bulk Fast Path"
-description: "Benchmarks for BifrostQL batch mutations on SQL Server, PostgreSQL and MySQL: per-row vs set-based fast path vs native bulk load, plus when it applies."
+description: "How to send BifrostQL batch mutations, how much faster the set-based path runs, when it falls back per row, and how to check which path ran."
 ---
 
 import DemoVideo from '../../../components/DemoVideo.astro';
 
-BifrostQL batch mutations (`<table>_batch`, `delta`, and `IMutationIntentExecutor.ExecuteBatchAsync` used by the protocol adapters) take a set-based fast path on SQL Server, PostgreSQL, and MySQL: every row runs the full mutation transformer chain, the transformed rows are staged into a temp table (streamed where the engine allows — see [Streaming staging loads](#streaming-staging-loads)), and the whole batch applies as set-based INSERT/UPDATE/DELETE statements inside one SQL-level transaction.
+When a grid editor saves fifty touched rows or an hourly sync reconciles thousands of records, sending one GraphQL mutation per row pays a database round trip for each row. Native bulk loaders (`SqlBulkCopy`, `COPY`, `LOAD DATA`) skip those round trips, though they only insert and they bypass BifrostQL's security and audit rules (the database's own permissions and constraints still apply). A BifrostQL batch mutation runs mixed inserts, updates, and deletes through your per-row rules in one transaction. When a batch takes the set-based fast path on SQL Server, PostgreSQL, or MySQL, BifrostQL stages the rows in a temporary table and applies them as set-based SQL; smaller or ineligible batches run on the per-row loop. It works through `<table>_batch`, `delta` (which holds lists of inserted, updated, and deleted rows for one table), and `IMutationIntentExecutor.ExecuteBatchAsync` in C# and protocol adapters.
 
-Native bulk loaders (`SqlBulkCopy`, `COPY`, `LOAD DATA`) only insert, and they skip every policy. BifrostQL's batch path takes mixed insert, update, and delete actions in one transaction — the shape of a grid edit saving fifty touched rows, or an hourly sync reconciling two systems — at bulk-load-class throughput, with tenancy, policy, soft-delete, audit, and optimistic-concurrency semantics applied per row.
+By default, a table accepts up to `100` actions per batch (`batch-max-size`) and starts the set-based fast path at `50` (`bulk-batch-threshold`), so on the defaults only batches of 50 to 100 rows use it. Raise `batch-max-size` when you need thousands of rows in one request. In our [measurements](#measured-results) against a four-column table with no hooks or tenancy, 1,000-row fast-path batches ran 18 to 30x faster on SQL Server and MySQL inserts and 10 to 30x faster on updates and deletes across all three engines than a 1,000-row batch written row by row in one transaction (the baseline is one transactional batch, rather than 1,000 separate requests). On PostgreSQL, bulk inserts were slower than its per-row path in these runs because PostgreSQL's per-row loop already shares one statement for adjacent inserts.
 
-**At a glance:**
+For raw driver speed without BifrostQL's pipeline checks, call your driver's bulk API directly. For single-row writes, graph saves, and full error codes, see [Batch Mutations](/BifrostQL/guides/mutations/#batch-mutations).
 
-- **When it runs and expected gain:** Batches with at least `bulk-batch-threshold` actions (default 50) on SQL Server, PostgreSQL, and MySQL take the set-based path when the eligibility rules below hold, gaining 18–30x for 1,000-row inserts on SQL Server and MySQL and 10–30x for updates and deletes across all three engines.
-- **How to tell which path ran:** Responses do not report which execution path ran; inspect the `BifrostQL.BulkBatch` log category (see [Streaming staging loads](#streaming-staging-loads)).
-- **The one semantic caveat:** Constraints are checked per statement rather than per row inside an adjacent run of the same verb and column set (see [How the fast path keeps document order](#how-the-fast-path-keeps-document-order)).
-
-The recording below loads meter readings into SQL Server as one caller with a tenant claim. It sends 500 single-row insert requests, then 5,000 rows as one `reading_batch`, and the browser times each run in the take. The host's log shows the batch took the set-based path. Every row is still stamped with the caller's utility (`tenant-filter`) and a server load time (`populate: created-on`). A batch with one unknown meter id is refused whole: the error carries its `actionIndex`, and the SQL count does not move. Its rates are one loopback run, so treat them like the [measured results](#measured-results) below: relative, not absolute.
+The recording below raises `batch-max-size` to `5000` and applies `tenant-filter` (row isolation by tenant claim) and `populate: created-on` (automatic timestamping on insert) to every row. Because it's one loopback recording, treat its rates as comparisons on that machine only, like the [measured results](#measured-results) below.
 
 <DemoVideo
   scene="bulk-insert"
@@ -23,21 +19,93 @@ The recording below loads meter readings into SQL Server as one caller with a te
   description="Row-at-a-time inserts against one reading_batch request on SQL Server, timed in the take; the host log names the set-based path, a bad row refuses the whole batch, and SQL shows every row stamped with the token's tenant and a server load time."
 />
 
-## Batch examples
+## Sending a batch
 
-A GraphQL `<table>_batch` mutation runs mixed actions in one transaction and returns the total rows affected:
+A GraphQL `<table>_batch` mutation applies mixed inserts, updates, and deletes in one SQL transaction and returns the affected row count. On `shop` (the sample database from the [Quickstart](/BifrostQL/getting-started/)), the seeded products `1` to `3` are all referenced by `order_items`, so insert an unreferenced product first to have a row you can delete:
+
+```graphql
+mutation {
+  products(insert: { name: "Temp", price: 1.00 })
+}
+```
+
+A single-row insert returns the new row's key, so on a fresh seed that returns `4`. Now run a mixed batch that inserts a product, updates product `1`, and deletes product `4`:
 
 ```graphql
 mutation {
   products_batch(actions: [
-    { insert: { name: "Widget", price: 9.99 } },
-    { update: { productId: 42, price: 12.99 } },
-    { delete: { productId: 43 } }
+    { insert: { name: "Widget2", price: 9.99 } },
+    { update: { id: 1, price: 249 } },
+    { delete: { id: 4 } }
   ])
 }
 ```
 
-Server-side callers and protocol adapters call `IMutationIntentExecutor.ExecuteBatchAsync` directly, skipping GraphQL document parsing:
+That returns:
+
+```json
+{
+  "data": {
+    "products_batch": 3
+  }
+}
+```
+
+That three-row batch runs on the per-row loop because `bulk-batch-threshold` defaults to `50`. To see the set-based fast path run on the defaults, enable `Debug` logging for `BifrostQL.BulkBatch` in `appsettings.json` (hosts don't print `Debug` messages by default):
+
+```json
+{
+  "Logging": {
+    "LogLevel": {
+      "BifrostQL.BulkBatch": "Debug"
+    }
+  }
+}
+```
+
+The Quickstart's `shop` database runs on SQL Server, which always streams. On SQLite, batches never take the fast path, and on MySQL without `local_infile` enabled, the log prints the chunked-`INSERT` warning instead of the streamed line below ([Streaming staging loads](#streaming-staging-loads)). Restart the host and send 60 inserts in one request (at or above the default threshold of `50` and within the default cap of `100`):
+
+```bash
+jq -n '{query: "mutation Load($actions: [batch_products!]!) { products_batch(actions: $actions) }", variables: {actions: [range(1; 60 + 1) | {insert: {name: "Item \(.)", price: 9.99}}]}}' | curl -s http://localhost:5000/graphql -H 'Content-Type: application/json' -d @-
+```
+
+That returns:
+
+```json
+{"data":{"products_batch":60}}
+```
+
+In the host log, BifrostQL confirms the fast path ran:
+
+```text
+Bulk batch for products streamed 60 rows into staging
+```
+
+Updates targeting missing rows or another tenant's rows are skipped, so 60 updates with one missing id return `59`. Any refused row, on the other hand, refuses the whole batch and rolls back every write in the transaction, whether the refusal comes from a rule or policy, a database constraint, a duplicate key under `reject`, or an `upsert` combined with another action on the same key.
+
+Refusal errors include `extensions.actionIndex`, counting from `0` (so index `31` is the 32nd action). For example, if the 32nd action of a 60-row `order_items_batch` references a missing `order_id`, the transaction rolls back and `extensions.actionIndex` names it:
+
+```json
+{
+  "errors": [
+    {
+      "message": "Order ID must match an existing Orders record.",
+      "path": ["order_items_batch"],
+      "extensions": {
+        "code": "FOREIGN_KEY_VIOLATION",
+        "actionIndex": 31
+      }
+    }
+  ],
+  "data": {
+    "order_items_batch": null
+  }
+}
+```
+
+Exceeding `batch-max-size` is checked before BifrostQL writes anything, so nothing needs to be rolled back. On the default cap of `100`, sending 101 actions returns `BIFROST_EXECUTION_ERROR` with `"Batch size 101 exceeds maximum allowed size of 100."` and writes nothing. Raise `batch-max-size` for larger batches ([Configuration and tuning](#configuration-and-tuning)).
+
+C# callers and protocol adapters (RESP, gRPC, MCP) can call `IMutationIntentExecutor.ExecuteBatchAsync` directly to bypass the GraphQL path. Inject `IMutationIntentExecutor` from dependency injection, and inside an ASP.NET Core endpoint read the caller's context with `await http.GetBifrostUserContextAsync()`. If you already deleted product `4` above, insert another product first and pass the id that insert returns in place of `4` (SQL Server won't reuse `4`):
 
 ```csharp
 using BifrostQL.Core.Resolvers;
@@ -47,252 +115,77 @@ var result = await mutationIntentExecutor.ExecuteBatchAsync(new MutationBatchInt
     Table = "dbo.products",
     Actions = new[]
     {
-        new MutationBatchAction(MutationIntentAction.Insert, new Dictionary<string, object?> { ["name"] = "Widget", ["price"] = 9.99m }),
-        new MutationBatchAction(MutationIntentAction.Update, new Dictionary<string, object?> { ["productId"] = 42, ["price"] = 12.99m }),
-        new MutationBatchAction(MutationIntentAction.Delete, new Dictionary<string, object?> { ["productId"] = 43 }),
+        new MutationBatchAction(MutationIntentAction.Insert, new Dictionary<string, object?> { ["name"] = "Widget2", ["price"] = 9.99m }),
+        new MutationBatchAction(MutationIntentAction.Update, new Dictionary<string, object?> { ["id"] = 1, ["price"] = 249m }),
+        new MutationBatchAction(MutationIntentAction.Delete, new Dictionary<string, object?> { ["id"] = 4 }),
     },
     UserContext = userContext,
 }, cancellationToken);
-// result.TotalAffected is the total number of rows affected.
+// result.TotalAffected is 3.
 ```
 
-## When the fast path runs
-
-The fast path engages when all of these hold; anything else falls back to the per-row loop (the same semantics, apart from the [exception below](#how-the-fast-path-keeps-document-order), just slower — falling back is normal operation):
-
-- the provider has a bulk executor (SQL Server, PostgreSQL, MySQL — SQLite deliberately stays per-row: a single in-process writer has no round trips to save),
-- the batch has at least `bulk-batch-threshold` actions (default 50; `0` or a negative value disables per table) and at most `batch-max-size` (`DeltaAsync` has no size cap),
-- no before-commit or in-transaction mutation hook applies to the table (approval workflows and the CDC outbox need per-row before-images and identities). On PostgreSQL the built-in change history does not count: [updates and deletes are recorded together](#updates-and-deletes-with-change-history). Neither do the undo records of a `deferrable` table, which are written once per run from the same row images. Applicability, not registration: every host registers the built-in hooks unconditionally and each one no-ops for tables that did not opt in, so the gate asks whether a registered hook can act on *this* table. A hook that does not declare applicability counts as applying, so an unrecognised third-party hook still forces the per-row path,
-- no registered mutation transformer needs to see the batch's earlier rows on the table: `IMutationTransformer.RequiresWriteTransaction(table)` returns `true` and `ChecksBatchBeforeWriting(table)` returns `false`. The cross-tenant parent check (a database foreign key that references a `tenant-filter` table) judges every row before the first is written, inside the write's transaction, and reads each distinct parent once. After the write it asks about all of them once more, normally with one read per parent table: if a trigger on the written table moved a parent to another tenant, the batch is rolled back and run per row (inside a [server operation](#inside-a-server-operation) it is refused with `ACCESS_DENIED`). A parent that triggers move away and back within the same batch is not noticed, because it is the caller's before and after. It keeps a table per row when the foreign key references the table itself, because an earlier row of the batch may be the parent, when an update in the batch names only some columns of a multi-column foreign key, because the others come from a stored row that an earlier row may write, and when a foreign key has `fk-requires`, because a trigger may close the parent between two rows,
-- no upsert actions (the upsert existence probe is per-row by design),
-- on SQL Server, a batch with inserts goes to a table without an `IGNORE_DUP_KEY` index (one statement does not say which rows such an index dropped),
-- no empty-column inserts (a default-values insert `insert: {}` has no columns to stage),
-- the table has no state machine, or the provider is PostgreSQL ([updates and deletes with a state machine](#updates-and-deletes-with-a-state-machine)) and the table does not set `state-audit: in-transaction`,
-- every row's transformer filter (tenant scope, policy row scope, soft-delete guard) renders identically — true for normal tenant/policy filters, and for a `concurrency-token` of type `smallint`, `int` or `bigint`, which the shared statement checks against each row's own staged version. Filters that vary per row, such as a decimal, date or `rowversion` token at *different* versions in one batch, fall back. On a table with change history, a write scope, a state machine or `policy-self-deny` a new filter starts a new run instead,
-- the document has at most 8 runs (see [How the fast path keeps document order](#how-the-fast-path-keeps-document-order)).
-
-### Transformers that read without declaring it
-
-A custom `IMutationTransformer` that reads `Connection` or `Transaction` on its context, or calls `LoadRowForUpdateAsync` or `LoadReferencedRowAsync`, should answer `true` from `RequiresWriteTransaction(table)`. If it does not, BifrostQL notices the first such read while it judges a batch's rows together, on the fast path and in an [insert run](#insert-runs-on-the-per-row-loop). Nothing judged that way is written: that row and the ones after it are judged and written one by one, so a rule such as "at most five open orders" counts the rows the batch wrote before the one it judges. The transformer runs twice for the rows judged before the switch, so it must not change anything outside the write. Declare the read to save the first pass, and answer `true` from `ChecksBatchBeforeWriting(table)` as well when the batch's own rows cannot change the answer: the table then keeps its shared statements. Two limits remain. A transformer that reads through a connection of its own is not noticed. And when the database itself refuses an undeclared read, for example because a function it calls raises an error, an insert run on a table without change history, a write scope or tenant-scoped parents is refused whole, even if the read would succeed after the earlier rows are written.
+The RESP (Redis-protocol) adapter also turns multi-key `MSET` (which updates existing rows and never upserts) and `DEL` commands into one batch per table. Each table's batch takes the fast path under the same conditions as any other batch ([RESP optional writes](/BifrostQL/guides/resp/#optional-writes)).
 
 ### With an operation id
 
-A batch that carries an [`_operationId` or `Idempotency-Key`](/BifrostQL/guides/mutations/#operation-ids) takes the same fast path under the same rules, on the transaction that also writes its operation record, so the batch and its record commit together or not at all. When the database refuses a row, the transaction rolls back whole, the id's claim included, and the batch runs once more per row in a fresh transaction to name the refused action. A retry is answered from the record and writes nothing.
+A batch carrying [`_operationId` or `Idempotency-Key`](/BifrostQL/guides/mutations/#operation-ids) runs on the same fast path inside the transaction that writes its operation record, so the rows and the id claim commit or roll back together.
+
+- When the batch commits, BifrostQL stores the result under that operation id, so sending the same id again returns the recorded result and writes nothing.
+- When the database refuses a row on the fast path, BifrostQL rolls back the transaction (including the id claim) and redoes the batch row by row in a fresh transaction only when it has to find out which row the database refused.
+- When the batch ends up refused, BifrostQL stores nothing under that id, so you can reuse the id on a corrected request.
 
 ### Inside a server operation
 
-Available since `v0.4.33` (NuGet `0.4.867`). `BifrostOperationContext.DeltaAsync` in a mutation [server operation](/BifrostQL/guides/server-operations/) takes the same fast path under the same rules, on the operation's own connection and transaction instead of one of its own:
+`BifrostOperationContext.DeltaAsync` inside a mutation [server operation](/BifrostQL/guides/server-operations/) uses the same fast path and eligibility rules without the `batch-max-size` cap, running on the operation's own connection and transaction. Because the operation owns the transaction, set-based statements issue no `BEGIN` or `COMMIT`, commit with the operation, and roll back if a later step throws.
 
-- The staging tables are created and loaded under a savepoint. If staging fails, BifrostQL rolls back to the savepoint, logs the `Bulk batch staging failed` warning, and writes the delta per row on the same transaction. Nothing the operation wrote before is lost.
-- The set-based statements run with no `BEGIN` or `COMMIT` of their own. They commit when the operation commits, and an exception later in the operation rolls them back with everything else.
-- The staging tables are dropped before `DeltaAsync` returns.
-- Observers fire after the operation commits.
-- On MySQL the staging table declares its index in the `CREATE TEMPORARY TABLE` itself, because `ALTER TABLE` and `CREATE INDEX` commit implicitly even on a temporary table.
+BifrostQL wraps staging in a savepoint, so if staging fails it rolls back to that savepoint, logs `Bulk batch staging failed`, and applies the delta per row on the same transaction without losing earlier writes. On MySQL, the staging table declares its index inside `CREATE TEMPORARY TABLE` because `ALTER TABLE` and `CREATE INDEX` commit implicitly even on a temporary table. BifrostQL drops staging tables before `DeltaAsync` returns, and mutation observers fire only after the enclosing operation commits.
 
-A delta of 120 updates and 60 deletes on PostgreSQL is one `UPDATE` and one `DELETE` statement. Below the threshold, or on a table outside the rules above, the delta runs per row as before.
+A delta of 120 updates and 60 deletes on PostgreSQL runs as one `UPDATE` and one `DELETE`. Below `bulk-batch-threshold`, or on an ineligible table, `DeltaAsync` runs per row.
 
-## Duplicate keys in a batch
+## Seeing which path ran
 
-Duplicate update or delete keys never reach either execution path raw: `batch-duplicate-policy` resolves them deterministically in Core before any SQL runs, on both the per-row and set-based paths.
+GraphQL and intent responses don't report which path ran. A few terms come up in the log messages and rules below:
 
-| `batch-duplicate-policy` | Effect |
-|--------------------------|--------|
-| `last-wins` (default) | Collapses duplicates to their sequential net effect: `update` + `update` merges per column with the later action winning; `update` + `delete` and `delete` + `update` both net to the delete; `delete` + `delete` is one delete. Collapsed intermediates never execute, so the transformer chain, hooks and history never see them. An `update` + `update` merge keeps only the later action's concurrency token. An `insert` that names the full key ends that key's chain: `[delete k, insert k, update k]` runs all three in order and the new row survives. |
-| `reject` | Refuses the batch with a `BifrostExecutionError` and writes nothing. An insert between the two actions does not change this. |
+- A **run** is a group of adjacent actions with the same verb (insert, update, or delete), column set, and rendered filter.
+- A **stretch** is a sequence of adjacent updates and deletes between two inserts or upserts on a PostgreSQL feature table (change history, write scope, state machine, or `policy-self-deny`), judged as its own mini-batch.
+- An **insert run** is a group of adjacent inserts with matching columns that PostgreSQL's per-row loop writes as one multi-row `INSERT ... RETURNING` statement.
+- A **write scope** (`policy-write-scope`) is an authorization rule restricting which column values or memberships a caller can write.
+- A **before-image** is a row's stored values before an update or delete changes it.
+- A **set-aware hook** (`IInTransactionSetMutationHook`) is an in-transaction mutation hook that receives all written rows at once after a batch statement finishes, rather than running after each row.
 
-Two actions are merged only when their keys are certainly the same row, and only when no action on a key that may be the same row stands between them. A `delete` by other columns than the key may take any row, so nothing is merged past it either. Keys that may be the same row are text keys that differ only in case, spaces, punctuation or leading zeros; every text key, once one in the batch holds a character outside ASCII; and values the column may round or trim, such as a date-time, a fraction or a `byte[]`. Keys of other array types are never merged. Actions that are not merged run in order.
+With `BifrostQL.BulkBatch` set to `Debug` in `appsettings.json` (as shown in [Sending a batch](#sending-a-batch)), watch for these five log messages:
 
-Merging two actions of which one is an `upsert` is refused under both policies because its net effect depends on whether the row already exists.
+| Level | Log message | Meaning |
+|-------|-------------|---------|
+| `Debug` | `Bulk batch for <table> streamed <n> rows into staging` | On most tables, BifrostQL writes this after the whole batch runs on the fast path with a streamed staging load. On PostgreSQL tables with change history, a write scope, a state machine, or `policy-self-deny`, it writes this line once per run. On those tables, a later savepoint rollback can still return the batch to row-by-row execution. |
+| `Warning` | `Bulk batch for <table> loaded <n> rows with the chunked INSERT, not the streaming load: <reason>` | The batch stayed set-based using chunked parameterized `INSERT`s; `<reason>` names the cause (such as MySQL missing `AllowLoadLocalInfile=true` or `"Loading local data is disabled"`, or PostgreSQL `binary COPY failed: ...`). |
+| `Warning` | `Bulk batch staging failed for <table>; running the <n>-row batch on the per-row path instead` | Staging failed (with the exception attached), so BifrostQL ran the batch on the per-row loop instead. |
+| `Debug` | `Bulk batch fast path skipped for <table>: <reason>` | The batch didn't qualify for the fast path and ran on the per-row loop. |
+| `Debug` | `Bulk batch of <n> rows for <table> left the fast path; its rows are written one by one` | On those PostgreSQL feature tables, a run rolled back to its savepoint after streaming into staging and BifrostQL rewrote the rows one by one. |
 
-The refusal messages:
+Common skipped `<reason>` strings include `batch of 49 is below bulk-batch-threshold 50`, `bulk-batch-threshold disables the fast path`, `batch contains an upsert (needs the per-row existence probe)`, and `more than 8 runs of one verb and column signature`.
 
-- `Batch for '<schema>.<table>' contains multiple actions for the same key and 'batch-duplicate-policy' is 'reject'.`
-- `Batch for '<schema>.<table>' contains an upsert and another action for the same key; an upsert's net effect depends on row existence, so the duplicate cannot be collapsed deterministically. Split the batch.`
+### Streaming staging loads
 
-### How keys are compared
-
-- **PostgreSQL `uuid` and SQL Server `uniqueidentifier`:** valid UUID spellings differing in case, hyphens, or braces normalise to one key on both paths, including a hyphenless spelling SQL Server itself refuses.
-- **SQLite and MySQL:** SQLite keeps a column declared `UUID` as text and MySQL has no UUID type, so each spelling stays its own key.
-- **All other types:** the merge compares keys as text, so `abc` and `ABC`, or `1.0` and `1.00`, are not merged and are not refused by `reject`. Whether they are one row is the database's answer. On the fast path BifrostQL asks it after staging and before writing: when two update or delete keys of one statement are equal under the column's own type and collation, the batch runs row by row, in document order, so the later action wins and the count is what single writes would give.
-
-## How the fast path keeps document order
-
-The fast path merges only **adjacent** rows with the same verb, the same columns and the same filter. Each such run is one set-based statement, and the runs apply in document order, so `[insert x, delete y, insert y]` is three statements and gives the per-row result across PostgreSQL, MySQL, and SQL Server.
-
-**What this costs.** One statement per run, so the fast path pays off when runs are long. 10,000 rows of one verb and one column set are one statement. A batch that changes verb or column set on every row is one statement per row, and past 8 runs the whole batch takes the per-row loop, so it gets no speedup. That includes an insert-only batch that alternates an optional column. Send rows with the same columns next to each other if the batch has a choice.
-
-**The exception.** Constraints are checked per statement, and a run is one statement on the fast path and one per row on the per-row path (except a run of inserts on PostgreSQL, below). Inside a run the two can part:
-
-- A foreign key is checked when the statement ends. Deletes that satisfy it only together, such as `[delete parent, delete child]` on a self-referencing table, apply on the fast path and fail per row with `FOREIGN_KEY_VIOLATION`. Inserts that satisfy it only together, such as `[insert child, insert parent]`, apply on both paths on PostgreSQL, where the per-row loop writes the run as one statement too, and fail per row on the other dialects. The key holds afterwards either way. Nothing in the response tells a caller which path ran, so a document that relies on this works only above the threshold, or for inserts on PostgreSQL.
-- A non-deferrable unique index is checked per row, in the order the query plan visits them, which the statement does not fix to document order. Update chains that hand a value down (`[a -> z, b -> a]`, and the same in reverse) matched the per-row result in every case we measured, up to 5,000 rows on PostgreSQL, but no test can pin a planner's choice. A document that depends on the order inside one update run should set `bulk-batch-threshold: 0` on that table.
-- A trigger sees the whole statement. On SQL Server an `AFTER` trigger fires once per run with every row in `inserted` and `deleted`, so one written for a single row (`SELECT @id = id FROM inserted`) handles only one of them. On PostgreSQL an `AFTER … FOR EACH ROW` trigger runs once per row, but after the whole run is stored, so a running total it reads already includes the run's later rows, and a `BEFORE` trigger does not see what the `AFTER` trigger of an earlier row in the run wrote (a number taken from a counter that an `AFTER` trigger advances comes out the same for every row). Set `bulk-batch-threshold: 0` on a table whose triggers rely on one row at a time. On PostgreSQL that setting splits a run of inserts only on a table with change history, a write scope or a state machine (below).
-
-## Insert runs on the per-row loop
-
-Available since `v0.4.29` (NuGet `0.4.819`). On a database that returns a multi-row insert's keys in row order (PostgreSQL), the per-row loop writes a run of adjacent inserts as one `INSERT … VALUES (…),(…) RETURNING <keys>` per column set, inside the batch's transaction. The transformer chain and the before-commit hooks still run once per row, before the statement, and a refusal of any row refuses the batch. The run is split only when an in-transaction hook that is not set-aware applies to the table (besides change history and undo records, which take a whole run), because such a hook is called before the next row's statement. A hook that implements `IInTransactionSetMutationHook` gets every row once the batch is written, so a table whose hooks are all set-aware keeps its insert runs in one statement. A table with a tenant-scoped foreign key that references the table itself, or a foreign key with `fk-requires`, takes one statement per row, because an earlier row may decide a later one's answer; so does a table with a custom transformer whose `RequiresWriteTransaction(table)` is `true` and that does not opt in with `ChecksBatchBeforeWriting(table)`. On a table with tenant-scoped parents, each distinct parent of the run is read and locked once, and asked about once more after the run: if a trigger moved one to another tenant, the run is rolled back to a savepoint and written row by row. A hook must not run twice for one row, so a table with such parents and a before-commit hook takes one statement per row. The same loop writes an operation's `DeltaAsync`, inside the operation's transaction (see [server operations](/BifrostQL/guides/server-operations/)).
-
-### With change history
-
-A run on a table with [`history`](/BifrostQL/reference/metadata-keys/#history) is written in document order, one `INSERT` per stretch of adjacent rows with the same columns, then read back once and recorded with one `INSERT` into the history table, in row order. Send rows with the same columns next to each other if the batch has a choice. The trail is the one the rows would leave if they were written one by one, except where a `BEFORE` trigger reads what an earlier row's `AFTER` trigger wrote ([the exception](#how-the-fast-path-keeps-document-order)). If an `AFTER` trigger wrote one of the rows again, even back to the same values, or if anything refuses the run, the run is rolled back to a savepoint and its rows are written and recorded one by one. A trigger that changes the rows of every run therefore costs a second pass; keep such stamps in a `BEFORE` trigger.
-
-The rows go one by one from the start when the table:
-
-- sets `bulk-batch-threshold: 0`, the choice for a table with such triggers;
-- names its own `history-writer`, which is called after each row;
-- has a before-commit hook, or an in-transaction hook that is not set-aware, besides change history and undo records;
-- is `deferrable` and has a foreign key to itself, because undo goes back row by row and could not remove a parent that was inserted after its child;
-- has `policy-self-deny`, which checks each stored row before the next is written.
-
-### Updates and deletes with change history
-
-On PostgreSQL, a batch of updates and deletes on a table with [`history`](/BifrostQL/reference/metadata-keys/#history) takes the set-based fast path, under [its rules](#when-the-fast-path-runs). For each run, BifrostQL reads and locks the rows once, applies one statement, reads the updated rows back once and writes their history rows with one `INSERT`, in row order. The trail is the one single writes leave: a row outside the caller's scope, or an update that moves no tracked column, records nothing.
-
-The batch is rolled back to a savepoint and its rows are written and recorded one by one when:
-
-- a row of a run was not written, because it does not exist, is out of the caller's scope or is a second spelling of another row's key;
-- a trigger wrote one of the run's rows again (stamp rows in a `BEFORE` trigger to avoid this second pass);
-- a run deletes several rows of a table with a foreign key to itself;
-- a run of several updates of a `deferrable` table sets a column of a foreign key of the table to itself, for the same reason as with [inserts](#with-change-history);
-- a run of several updates sets a column that a foreign key follows (`ON UPDATE CASCADE`, `SET NULL` or `SET DEFAULT`), because the update then writes other rows too;
-- anything refuses the batch.
-
-One difference from single writes cannot be seen. A trigger runs after the whole run is written, so an `AFTER DELETE` trigger, or a cascade through another table, that would change or delete a later row of its run finds that row gone. The later row is then counted and recorded as deleted, and its `before` image, in the trail and in an undo record, does not show the change. `BEFORE` triggers that hand out numbers may do so in another order than the batch's.
-
-The rows go one by one from the start when:
-
-- they stand in a stretch of updates and deletes, between inserts or upserts, of fewer than `bulk-batch-threshold` actions;
-- an action does not name the full primary key;
-- the table names its own `history-writer`;
-- the write is an erasure purge, which replaces a row's trail.
-
-### With a write scope
-
-A run on a table with [`policy-write-scope`](/BifrostQL/guides/authorization/) is written the same way, with or without history, and its scope is checked as a run: once before the `INSERT`, over each distinct set of scoped values the rows propose, and once after it, over the rows as stored. A row must be in scope both times, with the values it proposed. Otherwise the run is rolled back to a savepoint and its rows are written and judged one by one, so the answer, and the action a refusal names, are those of single inserts. That second pass is what a run costs when:
-
-- a default or a trigger fills or changes a scoped column;
-- a row is only in scope through a membership that the run itself writes, such as a project whose trigger makes its creator a manager;
-- a row is out of scope.
-
-The two checks cannot see a row that was out of scope only at its own turn. It is accepted when triggers of the same run:
-
-- take the caller's membership away and give it, or another one that admits the row, back;
-- move a scoped value out of scope and back;
-- decide a membership by what they count in the table, because an `AFTER` trigger already sees the run's later rows ([the exception](#how-the-fast-path-keeps-document-order)).
-
-Set `bulk-batch-threshold: 0` on a table with such triggers: its rows are then written and judged one by one.
-
-The conditions listed under [change history](#with-change-history) apply here too.
-
-### Batches that mix inserts with updates and deletes
-
-On PostgreSQL, a batch on a table with change history, a write scope, a state machine or `policy-self-deny` is written in document order, one stretch at a time. A stretch of adjacent inserts shares its statements as described under [change history](#with-change-history) and [write scope](#with-a-write-scope). A stretch of adjacent updates and deletes counts as a batch of its own: from `bulk-batch-threshold` actions on, and with at most 8 runs, it takes the fast path when its turn comes, so it sees what the stretches before it wrote. At most 8 stretches of a batch take the fast path, because each run stages its rows in temporary tables whose locks PostgreSQL holds until the batch commits; later ones go row by row. Upserts are written one by one and end a stretch. If one stretch has to go row by row, the others keep their shared statements; if an action is refused, the whole batch is rolled back. Send the updates and deletes next to each other if the batch has a choice.
-
-### Updates and deletes with a write scope
-
-On PostgreSQL, a batch of updates and deletes on a table with [`policy-write-scope`](/BifrostQL/guides/authorization/) takes the set-based fast path, under [its rules](#when-the-fast-path-runs), with or without change history. For each run, BifrostQL reads and locks the rows once and checks that every row is in scope as stored and, for an update, as the update leaves it. The run is then written by one statement that carries the same condition, and checked again: the scope must still admit what the rows held, and every updated row must be stored in scope with the scoped values it was given.
-
-The batch is rolled back to a savepoint and its rows are written and judged one by one when:
-
-- a row is out of scope, or an update would move it out; the refusal then names its action;
-- a row does not exist or is in another tenant, which is skipped and not refused;
-- an earlier row, or its trigger, took away the scope of a later one;
-- a run of several updates may change the memberships its own scope reads: the table is its own membership table, or its partition or inheritance relative, and the run sets a column the scope reads, or one of them is a generated column;
-- the scope reads its memberships from a view, and the run has several rows;
-- a run of several updates sets a column that a foreign key follows (`ON UPDATE CASCADE`, `SET NULL` or `SET DEFAULT`), or a run deletes several rows of a table with a foreign key to itself;
-- a key is found under another spelling than the batch gives it.
-
-What two checks cannot see is the same as for [inserts](#with-a-write-scope), and what a delete's trigger or cascade hides is the same as [with change history](#updates-and-deletes-with-change-history). Set `bulk-batch-threshold: 0` on a table with such triggers, and on one whose deletes give a membership back through `ON DELETE SET DEFAULT`.
-
-The rows go one by one from the start when they stand in a stretch, between inserts or upserts, of fewer than `bulk-batch-threshold` actions, when an action does not name the full primary key, when a row has nothing left to write once the server's own columns are taken out, or when the table has `policy-write-when`.
-
-### Updates and deletes with a state machine
-
-On PostgreSQL, a batch of updates and deletes on a table with a [state machine](/BifrostQL/guides/state-machines/) takes the set-based fast path, under [its rules](#when-the-fast-path-runs), with or without change history and a write scope. BifrostQL reads and locks the rows of all updates once. Each update is then judged as it is alone, against its own row: the transition, its grants, its `transition-not-by` rules and its `transition-actors` record. The statement checks the state again, so rows that leave different states are a run each.
-
-A trigger can change what a later row was judged by. Every run of updates is therefore asked about again: before it is written, unless it is the first, and after it, when it has several rows. The state, the author columns and the actor records must be what the rows were judged by, and afterwards what the run wrote. This holds for a run that leaves the state alone too, because a custom transformer may judge it by `MutationTransformContext.CurrentRow`.
-
-The batch is rolled back to a savepoint and its rows are written and judged one by one when:
-
-- a transition is refused, so the refusal names its action;
-- a row does not exist, is out of the caller's reach, or is found under another spelling of its key;
-- a trigger changed the state, an author or an actor record of a row of the batch.
-
-The checks cannot see a row that was different only at its own turn: a trigger that changes one of these columns of a later row and changes it back within the same run, or one that changes a later row only while that row is still in its old state. What a delete's trigger or cascade hides is the same as [with change history](#updates-and-deletes-with-change-history). Set `bulk-batch-threshold: 0` on a table with such triggers.
-
-The rows go one by one from the start when an update does not name the full primary key, or when the table has `state-audit: in-transaction`.
-
-Inserts share their statements as on any other table, in document order: only adjacent rows with the same columns do. An insert is judged by its own values alone, so its run needs no second look. `bulk-batch-threshold: 0` keeps the inserts of such a table one by one too.
-
-### Updates and deletes with policy-self-deny
-
-On PostgreSQL, a batch of updates and deletes on a table with [`policy-self-deny`](/BifrostQL/guides/authorization/) takes the set-based fast path, under [its rules](#when-the-fast-path-runs). The shared statement carries "not the caller's own row". If a row is not written, or a trigger of the run bound one of its rows to the caller, the batch is rolled back to a savepoint and its rows are written and judged one by one, so the refusal names its action. Updates that give rows to different new owners are a run each, and past 8 runs the rows go one by one. Inserts always do.
-
-The rows are also written one by one when an action does not name the full primary key, when an update has nothing left to write once the server's own columns are taken out, when a run deletes several rows of a table with a foreign key to itself, or when a run of several updates sets a column that a foreign key follows.
-
-What a trigger does to a later row of the same run is not noticed when it:
-
-- binds the row to the caller and releases it again;
-- binds the row to the caller only while it still holds its old values, which the run has already replaced;
-- moves the row out of the caller's reach, to another tenant for example, on a table without change history.
-
-What a delete's trigger or cascade hides is the same as [with change history](#updates-and-deletes-with-change-history). Set `bulk-batch-threshold: 0` on a table with such triggers.
-
-## Streaming staging loads
-
-The staging load streams where the engine allows, and falls back to chunked parameterized INSERTs otherwise. A streamed load writes the same rows as a chunked one; if streaming fails or warns, it is discarded and re-run parameterized:
+BifrostQL streams rows into staging when the driver allows it; otherwise it discards any partial stream and loads staging with chunked parameterized `INSERT`s on the same set-based path:
 
 | Provider | Streaming API | Requirement |
 |----------|---------------|-------------|
-| SQL Server | `SqlBulkCopy` (TDS bulk load) | none — always streams |
-| PostgreSQL | binary `COPY` | none — always streams; falls back if a column type is unmappable |
-| MySQL | `MySqlBulkCopy` (`LOAD DATA LOCAL INFILE`) | `AllowLoadLocalInfile=true` in the connection string **and** `local_infile=1` on the server; otherwise chunked INSERTs (still fast) |
+| SQL Server | `SqlBulkCopy` (TDS bulk load) | SQL Server always streams with no extra connection setting. |
+| PostgreSQL | Binary `COPY` | PostgreSQL always attempts to stream, falling back to chunked `INSERT`s on the same set-based path when a column refuses text input. |
+| MySQL | `MySqlBulkCopy` (`LOAD DATA LOCAL INFILE`) | MySQL needs `AllowLoadLocalInfile=true` in the connection string **and** `local_infile=1` on the server, or it uses chunked `INSERT`s on the same set-based path. |
 
-On PostgreSQL, binary `COPY` refuses text for most non-text columns, and the chunked load then fails too, so the batch takes the per-row loop with no error in the reply (the log carries a warning, below). Measured with text values, as GraphQL sends them, on `date`, `timestamp`, `timestamptz`, `time`, `interval`, `inet`, `cidr`, `macaddr`, `bytea` and `money`. Canonical `uuid` text is converted and stays on the fast path.
-
-Every fallback is logged under the `BifrostQL.BulkBatch` category, so you can see which load ran:
-
-- **Debug** `Bulk batch for <table> streamed <n> rows into staging`: the stream ran.
-- **Warning** `Bulk batch for <table> loaded <n> rows with the chunked INSERT, not the streaming load: <reason>`: the chunked load ran. The reason names the cause, for example a MySQL connection string without `AllowLoadLocalInfile=true`, or a server with `local_infile` off ("Loading local data is disabled").
-- **Warning** `Bulk batch staging failed for <table>; running the <n>-row batch on the per-row path instead`: staging failed outright, with the exception attached.
-- **Debug** `Bulk batch fast path skipped for <table>: <reason>`: the batch never qualified (see [When the fast path runs](#when-the-fast-path-runs)).
-
-## Tuning guidance
-
-Configure batch limits and fast-path thresholds per table in `BifrostQL:Metadata` (see [Metadata Key Reference](/BifrostQL/reference/metadata-keys/#batch)):
-
-| Key | Scope | Type / valid values | Default | Invalid value behavior |
-|-----|-------|---------------------|---------|------------------------|
-| [`batch-max-size`](/BifrostQL/reference/metadata-keys/#batch) | table | positive integer (`> 0`) | `100` | Fails model load (`ModelConfigValidationException`) and runtime batch execution (`BifrostExecutionError`: `Metadata 'batch-max-size' must be a positive integer, but was '<value>'.`) |
-| [`bulk-batch-threshold`](/BifrostQL/reference/metadata-keys/#batch) | table | integer (`<= 0` disables fast path) | `50` | Fails model load (`ModelConfigValidationException`) and runtime batch execution (`BifrostExecutionError`: `Metadata 'bulk-batch-threshold' must be an integer, but was '<value>'.`) |
-| [`batch-duplicate-policy`](/BifrostQL/reference/metadata-keys/#batch) | table | `last-wins` \| `reject` | `last-wins` | Fails model load (`ModelConfigValidationException`: `Metadata 'batch-duplicate-policy' must be 'last-wins' or 'reject', but was '<value>'.`) |
-
-Example table metadata rule:
-
-```text
-dbo.orders { batch-max-size: 5000; bulk-batch-threshold: 50; batch-duplicate-policy: last-wins }
-```
-
-- Raise `batch-max-size` (default 100) on tables that receive genuine bulk traffic — the fast path's advantage grows with batch size, and 100-row batches leave most of it on the table.
-- Lower `bulk-batch-threshold` (default 50) toward 1 if your batches are small but frequent; set `0` to pin a table to the per-row path.
-- On PostgreSQL, an insert-heavy table can raise `bulk-batch-threshold` instead: the per-row loop writes an insert run as one statement with no staging, and it measured faster than the fast path at 100 and 1,000 inserts. Updates and deletes still gain 24–30x from the fast path there, so leave the threshold alone on tables that take mixed batches.
-- For machine-driven ingest, prefer the intent API (or a protocol adapter) over GraphQL text to skip document parsing.
-- The RESP (Redis-protocol) adapter's multi-key `MSET` and `DEL` route as one batch per table, so a command with ≥ threshold keys rides the fast path automatically (see the [RESP guide's write-command table](/BifrostQL/guides/resp/#optional-writes) for their semantics).
-- Tables with approval or CDC hooks always take the per-row loop, as do tables with change history or a write scope outside PostgreSQL. On PostgreSQL that loop still writes a run of inserts as one statement when every in-transaction hook on the table is set-aware, and for tables with [change history](#with-change-history) or a [write scope](#with-a-write-scope); the built-in CDC hook is per-row, so its tables write row by row. For bulk loads there, batch into a staging table of your own and promote via a hook-free table, or disable the feature for the load window deliberately.
+On PostgreSQL, binary `COPY` streams canonical `uuid`, `bytea`, and `yyyy-MM-dd` `date` text values, while refusing text for `timestamp`, `timestamptz`, `time`, `interval`, `inet`, `cidr`, `macaddr`, and non-canonical dates such as `2026-3-5`. Because GraphQL sends text, a GraphQL batch that sends a value for a PostgreSQL `timestamp`, `timestamptz`, or `time` column loads with chunked parameterized `INSERT`s (casting each value to the column type) and logs the chunked-`INSERT` warning each time. That warning is harmless because the batch stays set-based and writes every row with no response error. If you want to silence it, set the `BifrostQL.BulkBatch` log category to `Error` (which also hides the staging-failed warning). The benchmark table in [Measured results](#measured-results) has none of those columns, so its PostgreSQL bulk numbers measure the streamed load.
 
 ## Measured results
 
-- **Method:** median of 5 iterations after 1 warmup, wall clock, via `dotnet run -c Release -- --bulk-paths` in `benchmarks/BifrostQL.Benchmarks`.
-- **Table shape:** four-column table (`INT` PK, `INT`, `VARCHAR(100)`, `DECIMAL(18,2)`), no hooks or tenancy configured. Transformer-heavy tables (tenancy, policy, encryption) add per-row CPU that shifts bulk numbers down somewhat, and hook-bearing tables use the per-row path entirely (see [When the fast path runs](#when-the-fast-path-runs)).
-- **Environment:** one machine (WSL2, 12 cores, load average 3–5 during the run), .NET 10, database servers in local Docker containers.
-- **Images:** `mcr.microsoft.com/mssql/server:2022-latest`, `postgres:16`, and `mysql:8.4` with `--local-infile=1` and `AllowLoadLocalInfile=true` on the connection string (required by the MySQL floor and streaming load).
-- **Date:** 2026-11-20.
-- **Caveat:** treat these numbers as relative, not absolute — loopback networking flatters round-trip costs, and your hardware, network, and schema will shift everything. Re-run the harness against your own environment for capacity planning.
+Every figure in this section was measured on **2026-11-20** on one 12-core WSL2 machine at load average 3 to 5, running .NET 10 against local Docker containers. The containers ran `mcr.microsoft.com/mssql/server:2022-latest`, `postgres:16`, and `mysql:8.4` with `--local-infile=1` and `AllowLoadLocalInfile=true` (required for both the MySQL floor and streaming staging loads). Running `dotnet run -c Release -- --bulk-paths` in `benchmarks/BifrostQL.Benchmarks` executes 1 warmup and 5 timed iterations and reports the wall-clock median against a four-column table (`INT` primary key, `INT`, `VARCHAR(100)`, `DECIMAL(18,2)`) with no hooks or tenancy. Tenancy, policy, or encryption transformers add per-row CPU work, and tables with applicable hooks run per row ([When the fast path runs](#when-the-fast-path-runs)). Because local loopback minimizes network latency, compare paths within one machine and rerun the harness on your own environment for capacity planning.
 
-The three series:
+The harness compares three paths:
 
-- **per-row** — the batch pipeline with the fast path disabled (`bulk-batch-threshold: 0`): one statement per row on a shared transaction. Every deployment gets at least this. On PostgreSQL the per-row loop writes a run of adjacent inserts as one multi-row `INSERT … RETURNING` (see [Insert runs on the per-row loop](#insert-runs-on-the-per-row-loop)), so its "insert per-row" rows are one statement per run, not per row. (In an A/B/A/B check on the same machine, 1,000 PostgreSQL per-row inserts dropped from 1,055–1,127 ms before insert runs to 51–53 ms after — about 21x — while updates at 1,082–1,136 ms vs 1,116–1,121 ms and deletes at 1,058–1,068 ms vs 1,024–1,050 ms were unchanged.)
-- **bulk** — the set-based fast path (full transformer chain per row, staging, set-based apply).
-- **floor** — the provider's native bulk API (`SqlBulkCopy`, binary `COPY`, `MySqlBulkCopy`) writing straight into the target table with no pipeline, transactions-per-op, or result accounting. No pipeline path can be faster than this; the gap between bulk and floor is the cost of the security and consistency pipeline.
+- The `per-row` path runs the pipeline with `bulk-batch-threshold: 0`. SQL Server and MySQL send one statement per row for all verbs in one transaction, while PostgreSQL sends one statement per row for updates and deletes and shares statements for [insert runs](#insert-runs-on-the-per-row-loop).
+- The `bulk` path transforms every remaining row, loads the staging table, and runs set-based SQL statements.
+- The `floor` baseline calls the driver's bulk API (`SqlBulkCopy`, binary `COPY`, `MySqlBulkCopy`) directly into the target table with no pipeline. The gap between `bulk` and `floor` covers rules, staging, the set-based write, conflict probing, the transaction, and row counting, and the benchmark doesn't separate them.
 
 | Provider | Scenario | Rows | Median ms | Rows/s |
 |----------|----------|------|-----------|--------|
@@ -333,15 +226,29 @@ The three series:
 | MySQL | delete bulk | 1,000 | 52.2 | 19,143 |
 | MySQL | insert graphql+bulk | 1,000 | 106.5 | 9,390 |
 
-## Reading the numbers
+In a separate before-and-after run on the same setup (1,000 rows on the PostgreSQL per-row path), adding shared insert runs sped up inserts by about 21x while updates and deletes stayed unchanged:
 
-- **The fast path is 18–30x the per-row path for inserts at 1,000 rows on SQL Server and MySQL** (18x SQL Server, 30x MySQL) and keeps climbing with batch size — the per-row path is flat (round trips dominate) while the bulk path amortizes its fixed cost. On PostgreSQL the per-row loop writes an insert run as one statement too, and at 100 and 1,000 rows it beat the bulk path (35.5 ms against 52.0 ms at 1,000), which pays for staging.
-- **The pipeline reaches roughly 22–41% of the raw floor at 10,000 rows** (bulk/floor: 37% SQL Server, 22% PostgreSQL, 41% MySQL). That gap is real work the floor skips: the per-row transformer chain, staging-table DDL, the transactional set-based apply with joins, the conflict probe, and per-row affected accounting. If you need raw driver speed without the pipeline, use the driver's bulk API directly; this path delivers 22–41% of that speed while keeping tenancy, policy, soft-delete, and concurrency checks.
-- **GraphQL document parsing is the tax on very large `_batch` mutations.** At 1,000 actions the GraphQL layer added roughly 20–70ms on top of the pipeline in our runs (this number is the noisiest in the suite). Server-side callers and protocol adapters (RESP, gRPC, MCP) go through `IMutationIntentExecutor` and skip document parsing entirely; prefer that seam for machine-generated bulk traffic.
-- **Updates and deletes gain 10–30x at 1,000 rows** (SQL Server ~10x, PostgreSQL 24–30x, MySQL 22–24x) — the staged join replaces a thousand keyed statements.
-- **PostgreSQL staging is ANALYZEd after load by design.** Without statistics on the freshly-filled temp table, the planner's join choice for the set-based UPDATE/DELETE was a coin flip between a hash join (~30ms) and a catastrophic nested loop (~200ms). The executor runs `ANALYZE <staging>` after every load, which pinned the fast plan across repeated runs; the ~1ms it costs is included in the numbers above.
+| Operation (1,000 rows, PostgreSQL per-row) | Before insert runs | After insert runs |
+|--------------------------------------------|--------------------|-------------------|
+| Insert | 1,055 to 1,127 ms | 51 to 53 ms |
+| Update | 1,082 to 1,136 ms | 1,116 to 1,121 ms |
+| Delete | 1,058 to 1,068 ms | 1,024 to 1,050 ms |
 
-## Reproducing
+Those 51 to 53 ms came from that separate run, whereas the 35.5 ms in the main table came from the harness run; no cause of the difference was measured.
+
+### Reading the numbers
+
+At 100 rows in these [measurements](#measured-results), set-based inserts already dropped latency from 173.5 ms to 62.7 ms on SQL Server and from 199.4 ms to 24.8 ms on MySQL. At 1,000 rows (the larger of the two sizes measured per row), the speedup grew to 18x on SQL Server and 30x on MySQL because staging costs amortized while per-row round trips grew linearly. On PostgreSQL, the per-row loop beat bulk at both 100 rows (7.2 ms vs 26.0 ms) and 1,000 rows (35.5 ms vs 52.0 ms) by skipping staging and sharing one insert statement.
+
+For updates and deletes at 1,000 rows, one staged join replaced 1,000 keyed statements, yielding ~10x on SQL Server, 24 to 30x on PostgreSQL, and 22 to 24x on MySQL. At 10,000 rows, bulk throughput reached 22 to 41% of the driver floor (37% on SQL Server, 22% on PostgreSQL, and 41% on MySQL) across the unseparated gap described above.
+
+At 1,000 actions, `insert graphql+bulk` took 22 to 71 ms longer than `insert bulk` (and was the noisiest run). That difference covers the whole GraphQL path, parsing included, because the parser wasn't measured on its own. Automated traffic can bypass that path with `IMutationIntentExecutor.ExecuteBatchAsync` or a protocol adapter.
+
+On PostgreSQL, BifrostQL runs `ANALYZE <staging>` after every staging load. Without statistics on a fresh temporary table, PostgreSQL alternated between a hash join (~30 ms) and a nested loop (~200 ms) on updates and deletes. Running `ANALYZE` kept the planner on the faster plan in these runs, though it guarantees nothing about future plans; its ~1 ms cost is included in the timings above.
+
+### Reproducing
+
+Set connection strings for the engines you want to test and run the harness:
 
 ```bash
 export BIFROST_BENCH_SQLSERVER="Server=...;User Id=...;Password=...;TrustServerCertificate=True"
@@ -350,26 +257,217 @@ export BIFROST_BENCH_MYSQL="Server=...;Uid=...;Pwd=..."
 dotnet run --project benchmarks/BifrostQL.Benchmarks -c Release -- --bulk-paths
 ```
 
-Sample output (one markdown table row per provider and scenario):
+The harness prints one markdown table row per provider and scenario with its row count, median milliseconds, and rows per second.
 
-```text
-| Provider | Scenario | Rows | Median ms | Rows/s |
-|----------|----------|------|-----------|--------|
-| PostgreSQL | insert per-row | 100 | 7.2 | 13,906 |
-| PostgreSQL | insert bulk | 1,000 | 52.0 | 19,227 |
+Each provider creates and drops a throwaway database (`bifrost_bench_<guid>`), skips unset providers, and falls back from `BIFROST_BENCH_*` to `BIFROST_TEST_*`. It adds `AllowLoadLocalInfile=true` to MySQL automatically, though the server still needs `local_infile=1` (`--local-infile=1`, as in `docker-compose.test.yml`). If a scenario throws or any bulk batch fails to stream its staging load, the harness prints a `FAILED` row with the exception type, writes the error to stderr, continues, and exits with code `1`.
+
+## When the fast path runs
+
+Before staging, BifrostQL collapses duplicate keys ([Duplicate keys in a batch](#duplicate-keys-in-a-batch)) and runs every remaining row through your mutation transformers (the per-row rules for tenancy, authorization policies, soft delete, audit stamps, and optimistic concurrency).
+
+Within the [`batch-max-size` cap](#sending-a-batch), the fast path runs only when every condition below holds; otherwise BifrostQL runs the per-row loop, giving the same result aside from [constraint and trigger timing differences](#how-the-fast-path-keeps-document-order). On a plain table without hooks or policies, focus on the first five conditions (engine, threshold, no upserts, no `IGNORE_DUP_KEY` on SQL Server, and at most 8 runs); the remaining conditions apply to hooks, transformers, foreign keys, policies, file columns, and empty inserts:
+
+- The engine must be SQL Server, PostgreSQL, or MySQL; SQLite stays per row because an in-process writer has no network round trips to save.
+- The collapsed action count must be at or above `bulk-batch-threshold` (which defaults to `50`, while `<= 0` disables the fast path); BifrostQL checks after duplicate collapse, so 4 actions collapsing to 2 count as 2.
+- The batch can't contain `upsert` actions, because upserts probe row existence per row. On PostgreSQL tables with change history, a write scope, a state machine, or `policy-self-deny`, each stretch is judged by itself, so an upsert runs per row and ends its stretch without blocking other stretches.
+- On SQL Server inserts, the target table can't have an `IGNORE_DUP_KEY` index, because one set-based insert can't report which duplicates that index dropped.
+- The batch can contain at most 8 runs on general tables; past 8 runs, BifrostQL falls back per row. On PostgreSQL feature tables, the limit of 8 applies twice: at most 8 runs per batch or stretch, and at most 8 fast-path stretches per batch.
+- No before-commit or in-transaction [mutation hook](/BifrostQL/guides/mutation-hooks/) (a lifecycle callback around writes) can apply, because approvals and the CDC outbox (the in-transaction change-data-capture event log) need per-row before-images and identities. Built-in hooks register unconditionally and gate per table via `AppliesTo`, while third-party hooks without applicability force per row. On PostgreSQL, change history and undo on a `deferrable` table (a table with a deferred undo window) don't block the fast path.
+- Your own mutation transformers must return `false` from `RequiresWriteTransaction(table)` or opt in via `ChecksBatchBeforeWriting(table)`.
+- BifrostQL's cross-tenant parent check (a foreign key to a `tenant-filter` table) checks distinct parents before and after writing. If a trigger moves a parent, BifrostQL rolls back and reruns per row, or refuses with `ACCESS_DENIED` inside a [server operation](#inside-a-server-operation) ([Triggers the checks can't see](#triggers-the-checks-cant-see)).
+- A plain self-referencing foreign key takes the fast path, while a tenant-scoped self-referencing foreign key (where both ends sit on a `tenant-filter` table), a partial multi-column foreign-key update, or a foreign key with `fk-requires` (a metadata rule requiring the parent row to meet a condition) stays per row.
+- The table can't use `policy-write-when`, and the batch can't update a file column's value or send empty default-values inserts (`insert: {}`).
+- Outside PostgreSQL, tables with a state machine, [`history`](/BifrostQL/reference/metadata-keys/#history), [`policy-write-scope`](/BifrostQL/guides/authorization/), or [`policy-self-deny`](/BifrostQL/guides/authorization/) run per row. On PostgreSQL, updates and deletes run set-based per stretch (unless `state-audit: in-transaction` or a limit in the [PostgreSQL feature section](#postgresql-tables-with-history-write-scope-state-machines-or-policy-self-deny) applies), while inserts use the per-row loop.
+- On general tables, all rows of the batch must share one rendered SQL filter predicate (from tenant scope, policy row scope, and soft-delete guard); on the PostgreSQL feature tables, a different filter starts a new run instead of forcing the whole batch per row. Integer `concurrency-token` columns (`smallint`, `int`, `bigint`) qualify because each row compares against its staged version, whereas varying decimal, date, or `rowversion` tokens fall back per row on general tables (or start a new run on those PostgreSQL feature tables).
+
+### Transformers that read without declaring it
+
+A custom `IMutationTransformer` that reads `Connection` or `Transaction`, or calls `LoadRowForUpdateAsync` or `LoadReferencedRowAsync`, should return `true` from `RequiresWriteTransaction(table)`. Otherwise, BifrostQL catches the first undeclared read while judging rows together on the fast path or in an [insert run](#insert-runs-on-the-per-row-loop). It writes nothing from that pass and switches that row and all later rows to per-row execution, so rules like "at most five open orders" see earlier writes. Because pre-switch rows run twice, the transformer must have no side effects outside the database write. Declaring `RequiresWriteTransaction(table)` avoids the wasted pass, and also returning `true` from `ChecksBatchBeforeWriting(table)` keeps shared statements when earlier rows can't change the answer.
+
+Two limits remain for undeclared reads. BifrostQL doesn't notice a transformer that opens its own external database connection. Also, if the database throws an error during an undeclared read, an insert run on a table without change history, a write scope, or tenant-scoped parents is refused whole, even if the read would have succeeded after earlier rows were written.
+
+## Duplicate keys in a batch
+
+Duplicate update or delete keys resolve deterministically in `BifrostQL.Core` before any SQL runs, on both paths. Configure the rule with `batch-duplicate-policy`:
+
+| `batch-duplicate-policy` | Effect |
+|--------------------------|--------|
+| `last-wins` (default) | BifrostQL collapses duplicates to their net effect: two updates merge per column with the later action and concurrency token winning; an update and delete in either order net to the delete; two deletes collapse to one. Collapsed actions never run, so transformers, hooks, and history never see them. An `insert` supplying the full key ends that key's chain, so `[delete k, insert k, update k]` runs all three and the new row survives. |
+| `reject` | BifrostQL refuses the batch with `BIFROST_EXECUTION_ERROR` and writes nothing; an insert between two duplicates doesn't prevent rejection. |
+
+BifrostQL merges two actions only when their keys certainly name the same row and no potentially matching action stands between them. A `delete` targeting non-key columns may delete any row, so nothing merges past it. Keys that might match include text differing only in case, spaces, punctuation, or leading zeros; all text keys once any key in the batch has a non-ASCII character; and values a column might round or trim (date-times, fractions, `byte[]`). Other array-typed keys never merge, and unmerged actions run in document order.
+
+Combining an `upsert` with another action for the same key is refused under both policies because the net effect depends on row existence. The refusal messages are:
+
+- `Batch for '<schema>.<table>' contains multiple actions for the same key and 'batch-duplicate-policy' is 'reject'.`
+- `Batch for '<schema>.<table>' contains an upsert and another action for the same key; an upsert's net effect depends on row existence, so the duplicate cannot be collapsed deterministically. Split the batch.`
+
+### How keys are compared
+
+On PostgreSQL `uuid` and SQL Server `uniqueidentifier` columns, valid UUID spellings differing in case, hyphens, or braces normalize to one key on both paths, including hyphenless spellings that SQL Server itself refuses. SQLite stores `UUID` as text and MySQL has no native UUID type, so each spelling stays separate on those two engines.
+
+For all other types, pre-SQL merging compares keys as text, so `abc` and `ABC`, or `1.0` and `1.00`, stay unmerged and pass `reject`. On the fast path, BifrostQL checks after staging whether two update or delete keys in one statement compare equal under the column's type and collation. If they do, the batch runs row by row in document order so the later action wins and counts match single writes.
+
+## How the fast path keeps document order
+
+The fast path groups only **adjacent** actions into each run and executes runs in document order, so `[insert x, delete y, insert y]` runs as three statements and matches per-row results on all three engines. One 10,000-row run with one verb and column set runs as one statement. Alternating verbs or optional columns creates one run per row and falls back per row past 8 runs, so group rows setting the same columns next to each other when your caller can order them.
+
+Because constraints and triggers fire per statement, a multi-row run can differ from single-row statements in three cases: foreign keys, non-deferrable unique indexes, and database triggers.
+
+For **foreign keys**, put parents first when inserting and children first when deleting. That order works on every database and on both paths. SQL Server and PostgreSQL check foreign keys at statement end, whereas MySQL checks each row as it goes, so sending a self-referencing table in reverse order behaves differently by engine and path:
+
+| Engine | Path | `[insert child, insert parent]` | `[delete parent, delete child]` |
+|--------|------|---------------------------------|---------------------------------|
+| MySQL | Fast path or per row | The batch fails with `FOREIGN_KEY_VIOLATION` (`actionIndex: 0`) and writes nothing. | The batch fails with `FOREIGN_KEY_VIOLATION` (`actionIndex: 0`) and writes nothing. |
+| SQL Server | Fast path | The batch succeeds. | The batch succeeds (checked with 60 parents before their 60 children). |
+| SQL Server | Per row | The batch fails with `FOREIGN_KEY_VIOLATION` (`actionIndex: 0`) and writes nothing. | The batch fails with `FOREIGN_KEY_VIOLATION` (`actionIndex: 0`) and writes nothing. |
+| PostgreSQL | Fast path | The batch succeeds. | The batch succeeds. |
+| PostgreSQL | Per row | The batch succeeds because adjacent inserts share one statement. | The batch fails with `FOREIGN_KEY_VIOLATION` (`actionIndex: 0`) and writes nothing. |
+
+The constraint holds after commit either way. Because responses don't name the path, a batch relying on statement-level checking works on SQL Server and PostgreSQL only at or above `bulk-batch-threshold` (or for inserts on PostgreSQL).
+
+For **non-deferrable unique indexes**, databases check each row in query-plan order, which doesn't guarantee document order. Update chains passing a value along (`[a -> z, b -> a]` and the reverse) matched per-row results up to 5,000 rows on PostgreSQL, though no test pins a future plan.
+
+For **database triggers**, a trigger sees the whole statement. On SQL Server, an `AFTER` trigger fires once per run with all rows in `inserted` and `deleted`, so `SELECT @id = id FROM inserted` handles only one row. On PostgreSQL, an `AFTER ... FOR EACH ROW` trigger runs after the whole run is stored (so a running total includes later rows), and a `BEFORE` trigger won't see earlier rows' `AFTER` writes (such as a counter advanced by an `AFTER` trigger).
+
+### Pinning a table to the per-row path
+
+When a table relies on row order inside an update run or has triggers that assume one row per statement, set `bulk-batch-threshold: 0` to disable the fast path. On SQL Server and MySQL, `0` keeps every verb row by row. On PostgreSQL, `0` keeps updates, deletes, and inserts on `history`, `policy-write-scope`, and state machine tables row by row (`policy-self-deny` inserts already run per row), while plain PostgreSQL tables without those four features still keep [insert runs](#insert-runs-on-the-per-row-loop) active; for a single-row insert trigger on a plain PostgreSQL table, rewrite the trigger to handle all rows or send inserts as single mutations.
+
+## Insert runs on the per-row loop
+
+On PostgreSQL, each insert run executes inside the batch transaction as one `INSERT ... VALUES (...),(...) RETURNING <keys>` statement and matches returned keys to input rows by their order. Transformers and before-commit hooks still run once per row before the statement, and refusing any row refuses the whole batch.
+
+On any PostgreSQL table, the loop splits an insert run back to one statement per row in these general cases (tables with [change history](#with-change-history), a [write scope](#with-a-write-scope), a [state machine](#postgresql-tables-with-history-write-scope-state-machines-or-policy-self-deny), or [`policy-self-deny`](#postgresql-tables-with-history-write-scope-state-machines-or-policy-self-deny) add more conditions below):
+
+- A non-set-aware in-transaction hook applies (any in-transaction hook besides change history, undo records, or a set-aware hook must run before the next row's statement).
+- The table has a tenant-scoped self-referencing foreign key or a foreign key with `fk-requires`.
+- A custom transformer returns `true` from `RequiresWriteTransaction(table)` without opting in via `ChecksBatchBeforeWriting(table)`.
+- The table has tenant-scoped parents and a before-commit hook applies, because a before-commit hook can't safely run twice if a rollback is needed.
+
+With tenant-scoped parents and no before-commit hook, BifrostQL locks each distinct parent once before the insert run and checks again after; if a trigger moved a parent, it rolls back to a savepoint and writes row by row. `DeltaAsync` inside [server operations](/BifrostQL/guides/server-operations/) uses this same loop. For how `bulk-batch-threshold: 0` affects insert runs on plain versus feature tables, see [Pinning a table to the per-row path](#pinning-a-table-to-the-per-row-path).
+
+### With change history
+
+On PostgreSQL, an insert run on a [`history`](/BifrostQL/reference/metadata-keys/#history) table writes one `INSERT`, reads rows back once, and inserts their trail in row order with one history `INSERT`.
+
+The trail matches single writes, subject to [Triggers the checks can't see](#triggers-the-checks-cant-see). If an `AFTER` trigger rewrites any row in the run (even back to the same values) or anything refuses the run, BifrostQL rolls back to a savepoint and writes and records each row individually.
+
+Inserts start row by row when any of these holds:
+
+- The table sets `bulk-batch-threshold: 0`.
+- The table sets a custom `history-writer`, which runs after every row.
+- A before-commit hook or a non-set-aware in-transaction hook (besides history and undo) applies.
+- The table is `deferrable` with a self-referencing foreign key, because undo steps backward row by row and couldn't remove a parent inserted after its child.
+- The table sets `policy-self-deny`, which checks each stored row before writing the next.
+
+### With a write scope
+
+On PostgreSQL, an insert run on a [`policy-write-scope`](/BifrostQL/guides/authorization/) table shares statements the same way (with or without history). BifrostQL checks scope for the whole run before the `INSERT` (over distinct proposed scoped values) and after (over stored rows). Every row must stay in scope both times with its proposed values, or BifrostQL rolls back to a savepoint and writes and judges row by row so refusals name `actionIndex`.
+
+That second pass runs when a default or trigger fills or alters a scoped column, when a row is only in scope via a membership created by the run itself (such as a project trigger adding its creator as a manager), or when any row is out of scope. The starting conditions under [With change history](#with-change-history) apply here too.
+
+## PostgreSQL tables with history, write scope, state machines, or policy-self-deny
+
+Skip this section if your PostgreSQL tables don't use change history, a write scope, a state machine, or `policy-self-deny`.
+
+| Feature | What inserts do | What updates and deletes do |
+|---------|-----------------|-----------------------------|
+| [`history`](/BifrostQL/reference/metadata-keys/#history) | Shared insert runs on the per-row loop with one history `INSERT` ([With change history](#with-change-history)). | Set-based fast path per stretch with one history `INSERT`. |
+| [`policy-write-scope`](/BifrostQL/guides/authorization/) | Shared insert runs on the per-row loop with before-and-after scope checks ([With a write scope](#with-a-write-scope)). | Set-based fast path per stretch with before-and-after scope checks. |
+| [State machine](/BifrostQL/guides/state-machines/) | Shared insert runs on the per-row loop, judged by each row's own values with no second check (`bulk-batch-threshold: 0` splits them). | Set-based fast path per stretch (unless `state-audit: in-transaction`) with pre- and post-write state checks. |
+| [`policy-self-deny`](/BifrostQL/guides/authorization/) | Per-row inserts only. | Set-based fast path per stretch with the self-exclusion guard. |
+
+### Triggers the checks can't see
+
+Before-and-after checks (write scope, state machines, `policy-self-deny`, and cross-tenant parent checks) compare snapshots around a run, and statement-level deletes run triggers after the whole delete run finishes. Across all four PostgreSQL features (inserts, updates, and deletes) as well as cross-tenant parent checks, four trigger patterns slip past them:
+
+- A trigger that makes a transient flip and undoes it before the run ends goes unnoticed, whether it revokes and restores a membership (or grants another qualifying one), moves a scoped value or parent out of bounds and back, alters and restores a state, author, or actor column, or binds a row to the caller and releases it.
+- A trigger that depends on replaced values or table row counts goes unnoticed when it alters or binds a later row only while that row still holds its old values, or when it decides membership by counting rows in the table (an `AFTER` trigger sees later rows; see database triggers under [How the fast path keeps document order](#how-the-fast-path-keeps-document-order)).
+- Because `AFTER DELETE` triggers and foreign-key cascades fire after the whole delete run completes, a trigger or cascade targeting a later row finds it already gone. That later row is still counted and recorded as deleted, and its before-image in history and undo records omits the trigger's change.
+- `BEFORE` triggers assigning sequential numbers can fire out of input order. When an `AFTER` trigger modifies a history-tracked row again (even back to the same values), BifrostQL rolls back to a savepoint and retries row by row, so put column stamps in `BEFORE` triggers to avoid that retry.
+
+On tables with triggers like these, [pin the table to the per-row path](#pinning-a-table-to-the-per-row-path).
+
+### Batches that mix inserts with updates and deletes
+
+On these PostgreSQL tables, mixed batches run in document order one stretch at a time. Adjacent inserts use insert runs as summarized above, and when a stretch has at least `bulk-batch-threshold` actions and at most 8 runs, it takes the fast path when its turn arrives and sees earlier stretches' writes.
+
+At most 8 stretches per batch take the fast path because PostgreSQL holds each staging table's locks until commit; later stretches run per row. Upserts run per row and end the stretch. One stretch falling back leaves others fast, while any refused action rolls back the whole batch.
+
+Across all four features below, updates and deletes share the same baseline. A stretch smaller than `bulk-batch-threshold`, or an action omitting part of the primary key, starts row by row. Otherwise, BifrostQL locks target rows once per run, executes one set-based statement, and verifies its checks. If a row isn't written (missing, outside scope or tenant, or matching another key under a different spelling), if a trigger invalidates a check, or if anything refuses the batch, BifrostQL rolls back to a savepoint and reruns row by row so refusals name `actionIndex` and skipped rows match single writes.
+
+Cascading updates and self-referencing deletes also step down on these tables. A multi-row update to a column another foreign key follows (`ON UPDATE CASCADE`, `SET NULL`, or `SET DEFAULT`) rolls back to the savepoint on `history`, `policy-write-scope`, and state machine tables, and starts per row on `policy-self-deny`. A multi-row delete on a self-referencing table triggers a savepoint rollback on `history`, `policy-write-scope`, and state machine tables, and starts per row on `policy-self-deny`.
+
+### Updates and deletes with change history
+
+On a PostgreSQL [`history`](/BifrostQL/reference/metadata-keys/#history) table, each run reads updated rows back once and inserts their history rows in row order with one `INSERT`. Out-of-scope rows and updates changing no tracked column record nothing.
+
+Beyond the shared baseline, BifrostQL rolls back to a savepoint and reruns row by row when a trigger rewrites a run's row or when a multi-row update on a `deferrable` table sets a self-referencing foreign-key column. Updates and deletes also start per row for a custom `history-writer` or an **erasure purge** (which deletes a row and replaces its history trail).
+
+### Updates and deletes with a write scope
+
+On a PostgreSQL [`policy-write-scope`](/BifrostQL/guides/authorization/) table (with or without history), BifrostQL checks that every locked row is in scope as stored and (for updates) as proposed, applies one scoped statement, and checks afterward that both prior and stored values stay in scope.
+
+Beyond the shared baseline, BifrostQL rolls back to a savepoint and reruns row by row when a row is out of scope or moved out, or when an earlier row or trigger revokes scope for a later row. It also rolls back when a multi-row update could alter memberships its own scope reads (the table is its own membership table, partition, or inheritance relative writing a scope or generated column), or when the scope reads memberships from a view on a multi-row run.
+
+Updates and deletes also start per row when an update leaves no writable columns after server-managed columns are removed, or on a `policy-write-when` table. If deletes restore a membership via `ON DELETE SET DEFAULT`, [pin the table to the per-row path](#pinning-a-table-to-the-per-row-path).
+
+### Updates and deletes with a state machine
+
+On a PostgreSQL [state machine](/BifrostQL/guides/state-machines/) table (with or without history and a write scope), BifrostQL locks updated rows once and judges each update's transition, grants, `transition-not-by` rules, and `transition-actors` records. Because the statement rechecks prior state, rows leaving different states form separate runs.
+
+To catch triggers that alter state between runs, BifrostQL re-verifies every update run before writing (except the first) and after writing (on multi-row runs), confirming state, author columns, and actor records still match. This check also runs on updates leaving state unchanged because custom transformers can inspect `MutationTransformContext.CurrentRow`.
+
+Beyond the shared baseline, BifrostQL rolls back to a savepoint and reruns row by row on a refused transition or if a trigger changed state, author columns, or actor records. Updates and deletes also start per row when the table sets `state-audit: in-transaction`.
+
+### Updates and deletes with policy-self-deny
+
+On a PostgreSQL [`policy-self-deny`](/BifrostQL/guides/authorization/) table, the shared statement excludes the caller's own rows. Updates transferring rows to different new owners form separate runs, falling back per row past 8 runs. Beyond the shared baseline, BifrostQL rolls back to a savepoint and reruns row by row if a trigger binds a row in the run to the caller.
+
+Updates and deletes also start per row when an update leaves no writable columns after server-managed columns are removed, and inserts always run per row. On a table without change history, the before-and-after checks can't catch a trigger moving a later row out of the caller's reach (such as to another tenant), so [pin those tables to the per-row path](#pinning-a-table-to-the-per-row-path).
+
+## Configuration and tuning
+
+Configure per-table batch limits in `BifrostQL:Metadata` ([Metadata Key Reference](/BifrostQL/reference/metadata-keys/#batch)):
+
+| Key | Scope | Valid values | Default | Purpose |
+|-----|-------|--------------|---------|---------|
+| [`batch-max-size`](/BifrostQL/reference/metadata-keys/#batch) | table | Positive integer (`> 0`) | `100` | This key caps actions per batch (oversized batches are refused; see [Sending a batch](#sending-a-batch)). |
+| [`bulk-batch-threshold`](/BifrostQL/reference/metadata-keys/#batch) | table | Integer (`<= 0` disables fast path) | `50` | This key sets the minimum collapsed action count needed to start the fast path. |
+| [`batch-duplicate-policy`](/BifrostQL/reference/metadata-keys/#batch) | table | `last-wins` or `reject` | `last-wins` | This key controls whether duplicate update and delete keys collapse to the last action or refuse the batch. |
+
+Example table metadata rule in `appsettings.json`:
+
+```json
+{
+  "BifrostQL": {
+    "Metadata": [
+      "dbo.orders { batch-max-size: 5000; bulk-batch-threshold: 50; batch-duplicate-policy: last-wins }"
+    ]
+  }
+}
 ```
 
-Each provider gets a throwaway database (`bifrost_bench_<guid>`), dropped afterward. Unset providers are skipped. Without a `BIFROST_BENCH_*` variable, the harness reads the matching `BIFROST_TEST_*` one.
+When any of these keys has an invalid value, the web host still starts, though BifrostQL serves nothing on that endpoint. Every request gets HTTP 200 with one error: `The server's BifrostQL configuration is invalid; an operator must correct it. The server log names the problem.` Check the server log for the table, key, and reason, for example:
 
-The harness adds `AllowLoadLocalInfile=true` to the MySQL connection string itself. The MySQL server must still run with `local_infile=1` (`--local-infile=1`, as `docker-compose.test.yml` does).
+- `dbo.products [batch-max-size]: '0' - Metadata 'batch-max-size' must be a positive integer, but was '0'.`
+- `dbo.products [bulk-batch-threshold]: 'many' - Metadata 'bulk-batch-threshold' must be an integer, but was 'many'.`
+- `dbo.products [batch-duplicate-policy]: 'first-wins' - Metadata 'batch-duplicate-policy' must be 'last-wins' or 'reject', but was 'first-wins'.`
 
-A scenario that throws prints a `FAILED` row naming the exception type, writes the full error to stderr, and the remaining scenarios still run. A bulk scenario also fails when any of its batches did not stream the staging load, so a "bulk" row never times the chunked fallback or the per-row path. The process exits 1 when any scenario failed.
+Practical tuning choices:
+
+- On SQL Server and MySQL in the measured four-column table, the default cap of `100` left most of the fast path's gain unused because staging overhead amortized best at hundreds or thousands of rows, so raise `batch-max-size` on tables that accept large batches.
+- No update or delete was measured below 1,000 rows, and at 100 rows only inserts were measured, so measure your own workload before lowering `bulk-batch-threshold` below `50` (for disabling the fast path, see [Pinning a table to the per-row path](#pinning-a-table-to-the-per-row-path)).
+- Because PostgreSQL's per-row loop beat bulk at 100 and 1,000 inserts ([Measured results](#measured-results)), consider raising `bulk-batch-threshold` on insert-heavy PostgreSQL tables; keep the default on mixed-write tables because updates and deletes still gained 24 to 30x there.
+- For large automated batches, call `IMutationIntentExecutor.ExecuteBatchAsync` or use a protocol adapter to avoid the GraphQL path overhead measured above.
+- Approval and CDC tables always run per row, and change history or write scope tables run per row outside PostgreSQL (on PostgreSQL, inserts stay shared when all in-transaction hooks are set-aware, unlike the built-in CDC hook). For heavy loads on those tables, load into your own hook-free staging table and promote from there, or turn the feature off during the load window; rows loaded while a feature is off get no history, approval, or outbox events.
 
 ## Related
 
-- [Batch Mutations](/BifrostQL/guides/mutations/#batch-mutations) — `<table>_batch`, `delta`, operation ids, and mutation error codes.
-- [Server Operations](/BifrostQL/guides/server-operations/) — `DeltaAsync` and transactional application-defined mutations.
-- [Mutation Hooks](/BifrostQL/guides/mutation-hooks/) — `AppliesTo` applicability gating and `IInTransactionSetMutationHook`.
-- [Redis Wire Protocol (RESP)](/BifrostQL/guides/resp/#optional-writes) — `MSET` and `DEL` batch routing semantics.
-- [Metadata Key Reference](/BifrostQL/reference/metadata-keys/#batch) — all batch metadata keys and scopes.
-- [Configuration Reference](/BifrostQL/reference/configuration/) — `BifrostQL:Metadata` rule syntax and connection strings.
+- [Batch Mutations](/BifrostQL/guides/mutations/#batch-mutations): `<table>_batch`, `delta`, operation ids, and mutation error codes.
+- [Server Operations](/BifrostQL/guides/server-operations/): `DeltaAsync` and transactional application-defined mutations.
+- [Mutation Hooks](/BifrostQL/guides/mutation-hooks/): `AppliesTo` applicability gating and `IInTransactionSetMutationHook`.
+- [Redis Wire Protocol (RESP)](/BifrostQL/guides/resp/#optional-writes): `MSET` and `DEL` batch routing semantics.
+- [Metadata Key Reference](/BifrostQL/reference/metadata-keys/#batch): all batch metadata keys and scopes.
+- [Configuration Reference](/BifrostQL/reference/configuration/): `BifrostQL:Metadata` rule syntax and connection strings.

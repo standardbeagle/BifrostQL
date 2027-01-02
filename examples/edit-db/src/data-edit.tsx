@@ -48,6 +48,8 @@ import { ContentEditor } from "@/components/content-editor";
 import { detectContentKind, isBinaryDbType, isLongTextDbType, isJsonColumn } from "@/lib/content-detect";
 import { isBooleanScalar, isExactScalar, isIntegerScalar, isNumericScalar } from "@/lib/scalar-types";
 import { isPresent } from "@/lib/presence";
+import { isStaleRowError, tokenSelection } from "./lib/concurrency-token";
+import { StaleRowNotice } from "./components/stale-row-notice";
 
 
 // Sentinel for the "(none)" option in FK/enum selects. Radix's Select rejects an
@@ -180,11 +182,12 @@ interface ColumnJoin {
  * The columns a record form writes. A key column the database does not
  * generate is written on insert (a natural or composite key: `Course(Code,
  * Year, Section)`), and never on update, where it is the row's address, not a
- * value: the form shows it read-only instead ({@link KeyFields}). Exported for
- * its test.
+ * value: the form shows it read-only instead ({@link KeyFields}). The row's
+ * version column is written on insert alone: an update sends the version the
+ * row was read with. Exported for its test.
  */
 export function formEditColumns(table: Pick<Table, 'columns'>, isInsert: boolean): Column[] {
-    return table.columns.filter((c: Column) => !c.isReadOnly && !c.isIdentity && (isInsert || !c.isPrimaryKey));
+    return table.columns.filter((c: Column) => !c.isReadOnly && !c.isIdentity && (isInsert || !(c.isPrimaryKey || c.isConcurrencyToken)));
 }
 
 /**
@@ -239,6 +242,47 @@ function useTable(schema: SchemaContextValue, tableName: string, isInsert: boole
     }, [schema, tableName, isInsert]);
 }
 
+/** The form's seed for a stored row (`{}` on an insert), with type-correct NULL handling. */
+function recordFormValues(value: Record<string, unknown>, editColumns: ColumnJoin[], isInsert: boolean): Record<string, unknown> {
+    const values: Record<string, unknown> = {};
+    for (const { column: c, fkRole } of editColumns) {
+        const isFkOrEnum = isFkOrEnumColumn(c, fkRole);
+        if (isInsert && dbSuppliesInsertValue(c)) {
+            // Untouched, the insert leaves the column out and its DEFAULT
+            // applies; the field shows "Database default" until edited.
+            values[c.name] = null;
+        } else if (isDateColumn(c)) {
+            values[c.name] = toDateInputValue(value[c.name] as string | undefined, isDateTimeColumn(c));
+        } else if (isBooleanScalar(c.paramType)) {
+            // Preserve NULL for nullable booleans so re-saving an unrelated
+            // field doesn't silently coerce an unset boolean to false.
+            const raw = value[c.name];
+            values[c.name] = c.isNullable && (raw === null || raw === undefined)
+                ? null
+                : !!raw;
+        } else if (isJsonColumn(c)) {
+            // JSON columns arrive already parsed (object/array/number/string).
+            // Always serialize — including string values — so the editor shows
+            // canonical JSON (a stored JSON string "123" reads as "123", not the
+            // bare 123), keeping the parse-back on save lossless.
+            const raw = value[c.name];
+            values[c.name] = raw === undefined || raw === null
+                ? ''
+                : JSON.stringify(raw, null, 2);
+        } else if (isFkOrEnum) {
+            // Keep NULL for an unset FK/enum so re-saving an untouched row
+            // doesn't turn it into '' (a bogus value / FK violation).
+            const raw = value[c.name];
+            values[c.name] = raw === null || raw === undefined ? null : raw;
+        } else {
+            // Nullable text holds NULL as null: its "Set NULL" control and
+            // the '' a user clears to are two different values.
+            values[c.name] = value[c.name] ?? (offersExplicitNull(c) ? null : '');
+        }
+    }
+    return values;
+}
+
 /**
  * Loads the row being edited (by its composite-aware PK route) and derives
  * everything the form needs to bind: the raw stored `value`, the form's
@@ -270,7 +314,7 @@ function useEditRecord(dataTable: Table, editColumns: ColumnJoin[], idColumns: C
         const paramDecls = pkEq.params.length > 0 ? pkEq.params.join(", ") : "";
         // The key columns too: the form shows them read-only, and the title
         // names the row by them when the table has no label column.
-        const fields = [...idColumns.map((c) => c.name), ...editColumns.map(({ column: c }) => c.name)];
+        const fields = [...idColumns.map((c) => c.name), ...editColumns.map(({ column: c }) => c.name), ...tokenSelection(dataTable)];
         return `query GetSingleEdit_${dataTable.name}(${paramDecls}){
             value: ${dataTable.name}(filter: ${pkEq.filterText || "{}"}) {
                 data { ${[...new Set(fields)].join(" ")} }
@@ -295,51 +339,28 @@ function useEditRecord(dataTable: Table, editColumns: ColumnJoin[], idColumns: C
     // into `?? {}` made a deleted/out-of-scope row indistinguishable from a loading
     // one: every field fell back to its blank default and Save wrote those blanks
     // over the real row. Keep the row undefined and report notFound separately.
-    const row = data?.value?.data?.at(0);
+    //
+    // The form keeps the row it opened on. A later read of it in the background
+    // (another window's write, a refocus) would hand a save the newer version
+    // with the older values the user is looking at.
+    const latest = data?.value?.data?.at(0);
+    const recordKey = `${queryStr}\u0000${JSON.stringify(pkEq.variables)}`;
+    const [opened, setOpened] = useState<{ recordKey: string; row: Record<string, unknown> } | null>(null);
+    if (latest && opened?.recordKey !== recordKey) setOpened({ recordKey, row: latest });
+    const row = opened?.recordKey === recordKey ? opened.row : latest;
+    const reload = async () => {
+        const res = await fetcher.query<{ value: { data: Record<string, unknown>[] } }>(queryStr, pkEq.variables);
+        const current = res?.value?.data?.at(0);
+        if (!current) throw new Error('the row was deleted, or you can no longer see it.');
+        setOpened({ recordKey, row: current });
+        return recordFormValues(current, editColumns, isInsert);
+    };
     const recordNotFound = !isInsert && data !== undefined && row === undefined;
     const value = useMemo(() => row ?? {}, [row]);
 
-    const defaultValues = useMemo(() => {
-        const values: Record<string, unknown> = {};
-        for (const { column: c, fkRole } of editColumns) {
-            const isFkOrEnum = isFkOrEnumColumn(c, fkRole);
-            if (isInsert && dbSuppliesInsertValue(c)) {
-                // Untouched, the insert leaves the column out and its DEFAULT
-                // applies; the field shows "Database default" until edited.
-                values[c.name] = null;
-            } else if (isDateColumn(c)) {
-                values[c.name] = toDateInputValue(value[c.name] as string | undefined, isDateTimeColumn(c));
-            } else if (isBooleanScalar(c.paramType)) {
-                // Preserve NULL for nullable booleans so re-saving an unrelated
-                // field doesn't silently coerce an unset boolean to false.
-                const raw = value[c.name];
-                values[c.name] = c.isNullable && (raw === null || raw === undefined)
-                    ? null
-                    : !!raw;
-            } else if (isJsonColumn(c)) {
-                // JSON columns arrive already parsed (object/array/number/string).
-                // Always serialize — including string values — so the editor shows
-                // canonical JSON (a stored JSON string "123" reads as "123", not the
-                // bare 123), keeping the parse-back on save lossless.
-                const raw = value[c.name];
-                values[c.name] = raw === undefined || raw === null
-                    ? ''
-                    : JSON.stringify(raw, null, 2);
-            } else if (isFkOrEnum) {
-                // Keep NULL for an unset FK/enum so re-saving an untouched row
-                // doesn't turn it into '' (a bogus value / FK violation).
-                const raw = value[c.name];
-                values[c.name] = raw === null || raw === undefined ? null : raw;
-            } else {
-                // Nullable text holds NULL as null: its "Set NULL" control and
-                // the '' a user clears to are two different values.
-                values[c.name] = value[c.name] ?? (offersExplicitNull(c) ? null : '');
-            }
-        }
-        return values;
-    }, [value, editColumns, isInsert]);
+    const defaultValues = useMemo(() => recordFormValues(value, editColumns, isInsert), [value, editColumns, isInsert]);
 
-    return { isLoading, error, value, defaultValues, pkResolveFailed, recordNotFound, parsedPk };
+    return { isLoading, error: row ? null : error, value, defaultValues, pkResolveFailed, recordNotFound, parsedPk, reload };
 }
 
 function DataEditDetail({ table, schema, editId, onClose }: { table: string, schema: SchemaContextValue, editId: string, onClose: () => void }) {
@@ -355,7 +376,10 @@ function DataEditDetail({ table, schema, editId, onClose }: { table: string, sch
     const saveRefusal = isInsert ? access.reason.create : access.reason.update;
     const saveReasonId = useId();
 
-    const { isLoading, error, value, defaultValues, pkResolveFailed, recordNotFound, parsedPk } = useEditRecord(dataTable, editColumns, idColumns, editId);
+    const { isLoading, error, value, defaultValues, pkResolveFailed, recordNotFound, parsedPk, reload } = useEditRecord(dataTable, editColumns, idColumns, editId);
+
+    // The last save was refused because the row changed after this form read it.
+    const [isStale, setIsStale] = useState(false);
 
     const form = useForm({
         defaultValues,
@@ -380,10 +404,11 @@ function DataEditDetail({ table, schema, editId, onClose }: { table: string, sch
                 onClose();
                 return;
             }
-            const mutate = isInsert ? mutation.insert : mutation.update;
+            setIsStale(false);
             try {
-                await mutate(detail);
+                await (isInsert ? mutation.insert(detail) : mutation.update(detail, value));
             } catch (error) {
+                setIsStale(isStaleRowError(error));
                 // Shown under its field as the field's own error (the server
                 // slot, so the next client validation does not wipe it), and
                 // still in the banner via mutation.error.
@@ -521,7 +546,12 @@ function DataEditDetail({ table, schema, editId, onClose }: { table: string, sch
                 {/* role=alert: a refused save (a constraint, a duplicate key) is
                     announced, not just painted; the full reason wraps instead of
                     being truncated. UI-061. */}
-                {mutation.error && (
+                {isStale && (
+                    <div className="px-5 py-2 border-b border-border shrink-0">
+                        <StaleRowNotice onLoad={async () => { form.reset(await reload()); setIsStale(false); }} />
+                    </div>
+                )}
+                {mutation.error && !isStaleRowError(mutation.error) && (
                     <div role="alert" className="flex items-start gap-2 px-5 py-2 bg-destructive/10 border-b border-destructive/20 text-destructive text-sm shrink-0">
                         <AlertCircle className="size-3.5 shrink-0 mt-0.5" aria-hidden="true" />
                         <span className="min-w-0 break-words">{mutation.error.message}</span>

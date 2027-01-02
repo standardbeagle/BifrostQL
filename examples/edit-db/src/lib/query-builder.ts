@@ -870,8 +870,8 @@ function buildDataColumns(table: Table, schema: SchemaContextValue, tableSchema:
         // size badge for them, and the viewer fetches the real value on demand
         // (isDeferredGridColumn). Large text is selected, so a cell can show it and a
         // NULL reads as NULL. PK columns are always kept: they carry row identity and
-        // drive links.
-        .filter((x: Column) => x.isPrimaryKey || !isDeferredGridColumn(x))
+        // drive links, and the row's version, which an edit of the row sends back.
+        .filter((x: Column) => x.isPrimaryKey || x.isConcurrencyToken || !isDeferredGridColumn(x))
         .map((x: Column): ColumnWithJoin => {
             const joinTable = anchorJoinFor(tableSchema.singleJoins, x.name);
             if (!joinTable) return x;

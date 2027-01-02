@@ -13,6 +13,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   press its button.
 
 ### Fixed
+- A row of a table with a `concurrency-token` can be saved. Every update was refused, because the editor left the
+  token out. It now sends the value the row was read with, and the token is not an editable field on an existing row.
+  When someone else changed the row first, the editor says so, keeps what was typed and offers to load the current row.
+  When the saved rows cannot be read again, the save still counts, and a form waits for a successful read before it
+  takes another edit.
+  Against a server up to NuGet 0.4.1326 this works for admin callers only, because that server does not name the token
+  column to others.
 - A foreign key of 0 in a numeric column that names no linked row shows a muted 0 (`(none)` in text and for screen
   readers), not "no match". The text `0` in a text column keeps the mark.
 - A column heading's info card opens above the heading, not over the first rows, where it took the click.

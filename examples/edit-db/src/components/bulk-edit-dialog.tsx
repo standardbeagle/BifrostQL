@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import {
     Dialog,
     DialogContent,
@@ -12,18 +13,24 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import type { Column, Table } from '../types/schema';
-import { pkColumnsOf, type PkFilter } from '../lib/row-id';
+import { pkColumnsOf, rowIdOf, type PkFilter } from '../lib/row-id';
 import { buildRowsByPkQuery } from '../lib/query-builder';
 import { buildBulkUpdatePayloads } from '../lib/mutation-payload';
 import { isBinaryDbType } from '../lib/content-detect';
 import { useDeltaMutation } from '../hooks/useDeltaMutation';
 import { useFetcher } from '../common/fetcher';
 import { useToast } from '../hooks/useToast';
+import { isStaleRowError, tokenInput, tokenSelection, type ReadRow } from '../lib/concurrency-token';
+import { rereadShownRows } from '../lib/invalidate';
+import { useEditorCacheScope } from '../lib/query-keys';
+import { StaleRowNotice } from './stale-row-notice';
 
 interface BulkEditDialogProps {
     table: Table;
     /** Primary-key filters of the selected rows (composite-safe, from pkFilterFor). */
     pks: PkFilter[];
+    /** The selected rows as the grid showed them, by row id: each update sends its row's version. */
+    shownRows?: ReadonlyMap<string, ReadRow>;
     onClose: () => void;
 }
 
@@ -40,20 +47,26 @@ interface FieldState {
  * batch scale. Each payload is the chosen changes and the row's key, nothing
  * else (an update is sparse; echoing other columns wrote back what the grid
  * could not read exactly, H-34). Before saving, the selected keys are re-read
- * in one query, so a row deleted meanwhile refuses the whole save.
+ * in one query, so a row deleted meanwhile refuses the whole save. That read
+ * never supplies a row's version: the version is the one the grid showed.
  */
-export function BulkEditDialog({ table, pks, onClose }: BulkEditDialogProps) {
+export function BulkEditDialog({ table, pks, shownRows, onClose }: BulkEditDialogProps) {
     const fetcher = useFetcher();
     const { toast } = useToast();
     const deltaMutation = useDeltaMutation(table);
     const [fields, setFields] = useState<Record<string, FieldState>>({});
     const [error, setError] = useState<string | null>(null);
     const [isFetching, setIsFetching] = useState(false);
+    const queryClient = useQueryClient();
+    const cacheScope = useEditorCacheScope();
+    const [reads, setReads] = useState(shownRows);
+    // The last save was refused because a row changed after the grid read it.
+    const [isStale, setIsStale] = useState(false);
 
     // Binary columns take no typed value here, so they are not offered.
     const editableColumns = useMemo(
         () => table.columns.filter((c: Column) =>
-            !c.isReadOnly && !c.isIdentity && !c.isPrimaryKey && !isBinaryDbType(c.dbType)),
+            !c.isReadOnly && !c.isIdentity && !c.isPrimaryKey && !c.isConcurrencyToken && !isBinaryDbType(c.dbType)),
         [table],
     );
     const idColumns = useMemo(() => pkColumnsOf(table), [table]);
@@ -74,8 +87,28 @@ export function BulkEditDialog({ table, pks, onClose }: BulkEditDialogProps) {
         return state.value;
     };
 
+    const readSelected = async (fields: string[]) => {
+        const rowsQuery = buildRowsByPkQuery(table, pks, fields);
+        if (!rowsQuery) throw new Error('The selected rows have no resolvable primary keys.');
+        const res = await fetcher.query<{ value: { data: Record<string, unknown>[] } }>(
+            rowsQuery.query, rowsQuery.variables);
+        const freshRows = res?.value?.data ?? [];
+        if (freshRows.length !== pks.length)
+            throw new Error(`Only ${freshRows.length} of ${pks.length} selected rows still exist. Refresh and retry.`);
+        return freshRows;
+    };
+
+    // Asked for by the user after a refusal, never by the save itself.
+    const loadCurrentRows = async () => {
+        const current = await readSelected([...(table.primaryKeys ?? []), ...tokenSelection(table)]);
+        await rereadShownRows(queryClient, cacheScope);
+        setReads(new Map(current.map((row) => [rowIdOf(row, table, -1), row])));
+        setIsStale(false);
+    };
+
     const handleSave = async () => {
         setError(null);
+        setIsStale(false);
         if (enabledColumns.length === 0) {
             setError('Choose at least one field to change.');
             return;
@@ -88,18 +121,17 @@ export function BulkEditDialog({ table, pks, onClose }: BulkEditDialogProps) {
             // The write set is the changed columns alone; the keys are read
             // back to confirm every selected row still exists.
             const writeColumns = enabledColumns;
-            const rowsQuery = buildRowsByPkQuery(table, pks, [...(table.primaryKeys ?? [])]);
-            if (!rowsQuery) throw new Error('The selected rows have no resolvable primary keys.');
-            const res = await fetcher.query<{ value: { data: Record<string, unknown>[] } }>(
-                rowsQuery.query, rowsQuery.variables);
-            const freshRows = res?.value?.data ?? [];
-            if (freshRows.length !== pks.length)
-                throw new Error(`Only ${freshRows.length} of ${pks.length} selected rows still exist. Refresh and retry.`);
+            const freshRows = await readSelected([...(table.primaryKeys ?? [])]);
 
-            const updated = buildBulkUpdatePayloads(table, writeColumns, idColumns, freshRows, changes);
+            const updated = buildBulkUpdatePayloads(table, writeColumns, idColumns, freshRows, changes,
+                (row) => tokenInput(table, reads?.get(rowIdOf(row, table, -1))));
             await deltaMutation.saveDelta({ updated });
             onClose();
         } catch (e: unknown) {
+            if (isStaleRowError(e)) {
+                setIsStale(true);
+                return;
+            }
             const message = (e as Error).message ?? String(e);
             setError(message);
             toast(`Bulk edit failed: ${message}`, 'error');
@@ -166,6 +198,12 @@ export function BulkEditDialog({ table, pks, onClose }: BulkEditDialogProps) {
                         );
                     })}
                 </div>
+                {isStale && (
+                    <StaleRowNotice actionLabel="Load current rows" onLoad={loadCurrentRows}>
+                        Someone else changed at least one of these rows after you opened it, so nothing was saved. What you
+                        chose is still here. Load the current rows, check them in the table, then apply again.
+                    </StaleRowNotice>
+                )}
                 {error && <p className="text-sm text-destructive">{error}</p>}
                 <DialogFooter>
                     <Button variant="outline" onClick={onClose} disabled={isPending}>

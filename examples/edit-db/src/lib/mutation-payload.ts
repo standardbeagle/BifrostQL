@@ -147,6 +147,12 @@ export function coerceDetail(
 }
 
 /**
+ * The version a row's update carries (`tokenInput`), by the key in the given snapshot. It comes
+ * from the read the user edited, never from the snapshot, which was read for the save.
+ */
+type VersionOf = (row: Record<string, unknown>) => Record<string, unknown>;
+
+/**
  * Builds the `updated:` payload list for a bulk edit: for each FRESH row
  * snapshot, the shared change set alone, validated and coerced, with the
  * primary key taken from the snapshot itself (composite-safe), so a payload can
@@ -163,6 +169,7 @@ export function buildBulkUpdatePayloads(
     idColumns: Column[],
     freshRows: readonly Record<string, unknown>[],
     changes: Record<string, unknown>,
+    versionOf: VersionOf = () => ({}),
 ): Record<string, unknown>[] {
     const changed = writeColumns.filter((column) => column.name in changes);
     const editColumns: ColumnJoin[] = changed.map((column) => ({ column }));
@@ -173,7 +180,7 @@ export function buildBulkUpdatePayloads(
         for (const column of changed) detail[column.name] = changes[column.name];
         const validationErrors = validateRowValues(changed, detail);
         if (validationErrors.length > 0) throw new Error(validationErrors.join(' '));
-        return coerceDetail(detail, editColumns, idColumns, pkFilter, false);
+        return { ...coerceDetail(detail, editColumns, idColumns, pkFilter, false), ...versionOf(row) };
     });
 }
 
@@ -191,6 +198,7 @@ export function buildStagedUpdatePayloads(
     idColumns: Column[],
     freshRows: readonly Record<string, unknown>[],
     changesForRow: (row: Record<string, unknown>) => Record<string, unknown> | undefined,
+    versionOf: VersionOf = () => ({}),
 ): Record<string, unknown>[] {
     return freshRows.map((row) => {
         const changes = changesForRow(row);
@@ -203,7 +211,7 @@ export function buildStagedUpdatePayloads(
         for (const column of writeColumns) detail[column.name] = changes[column.name];
         const validationErrors = validateRowValues(writeColumns, detail);
         if (validationErrors.length > 0) throw new Error(validationErrors.join(' '));
-        return coerceDetail(detail, writeColumns.map((column) => ({ column })), idColumns, pkFilter, false);
+        return { ...coerceDetail(detail, writeColumns.map((column) => ({ column })), idColumns, pkFilter, false), ...versionOf(row) };
     });
 }
 

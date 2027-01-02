@@ -65,6 +65,10 @@ public abstract class DeferredErasureDialectTestBase : IAsyncLifetime
             $"CREATE TABLE customers (id {Identity}, email {ShortText} NOT NULL, deleted_at {Time} NULL, version INT NOT NULL DEFAULT 1)",
             $"CREATE TABLE sessions (id INT PRIMARY KEY, email {ShortText} NOT NULL, expires_at {Time} NOT NULL, version INT NOT NULL DEFAULT 1)",
             $"CREATE TABLE visits (id INT PRIMARY KEY, email {ShortText} NOT NULL, expires_at {Time} NOT NULL, deleted_at {Time} NULL, version INT NOT NULL DEFAULT 1)",
+            $"CREATE TABLE rooms (code {ShortText} PRIMARY KEY, account_id {ShortText} NOT NULL, email {ShortText} NOT NULL, expires_at {Time} NOT NULL, version INT NOT NULL DEFAULT 1)",
+            $"CREATE TABLE vaults (code {ShortText} PRIMARY KEY, account_id {ShortText} NOT NULL, email {ShortText} NOT NULL, deleted_at {Time} NULL, version INT NOT NULL DEFAULT 1)",
+            $"CREATE TABLE blocks (id INT PRIMARY KEY, account_id {ShortText} NOT NULL, expires_at {Time} NOT NULL)",
+            $"CREATE TABLE units (code {ShortText} PRIMARY KEY, block_id INT NOT NULL, account_id {ShortText} NOT NULL, email {ShortText} NOT NULL, version INT NOT NULL DEFAULT 1, FOREIGN KEY (block_id) REFERENCES blocks(id) ON DELETE CASCADE)",
             $"CREATE TABLE notes (id INT PRIMARY KEY, account_id {ShortText} NOT NULL, email {ShortText} NOT NULL, stage {ShortText} NULL, salary INT NULL, version INT NOT NULL DEFAULT 1)",
             // A household keeps no history itself. Its rows go with it over two levels, one way through a keyless hidden table.
             $"CREATE TABLE households (id INT PRIMARY KEY, label {ShortText} NOT NULL, expires_at {Time} NOT NULL)",
@@ -96,6 +100,10 @@ public abstract class DeferredErasureDialectTestBase : IAsyncLifetime
             $"{Schema}.customers {{ {deferrable}; {retained}; hold-events: until-approved; approver-role: manager; emit-events: insert,update,delete }}",
             $"{Schema}.sessions {{ {deferrable}; ttl: 1d after expires_at }}",
             $"{Schema}.visits {{ {deferrable}; soft-delete: deleted_at; ttl: 1d after expires_at }}",
+            $"{Schema}.rooms {{ {deferrable}; tenant-filter: account_id; ttl: 1d after expires_at }}",
+            $"{Schema}.vaults {{ {deferrable}; tenant-filter: account_id; {retained} }}",
+            $"{Schema}.blocks {{ tenant-filter: account_id; ttl: 1d after expires_at }}",
+            $"{Schema}.units {{ {deferrable}; tenant-filter: account_id }}",
             $"{Schema}.notes {{ {deferrable}; tenant-filter: account_id; policy-actions: read, create[editor], update[editor], delete[editor] }}",
             $"{Schema}.notes.stage {{ writable-values: open,closed }}",
             $"{Schema}.notes.salary {{ write-requires: payroll }}",
@@ -143,6 +151,104 @@ public abstract class DeferredErasureDialectTestBase : IAsyncLifetime
             await _services.DisposeAsync();
         if (_created)
             await DropDatabaseAsync();
+    }
+
+    private static Dictionary<string, object?> As(string tenant) => new() { ["tenant_id"] = tenant, ["roles"] = new[] { "purger" } };
+
+    /// <summary>A row under key K of the table, whose rows a retention rule removes in the given way.</summary>
+    private static (string Table, Dictionary<string, object?> Row) RowUnderK(string way, string tenant, string email, bool expired)
+    {
+        var row = new Dictionary<string, object?> { ["code"] = "K", ["account_id"] = tenant, ["email"] = email };
+        switch (way)
+        {
+            case "retain": return ("vaults", row);
+            case "cascade": row["block_id"] = expired ? 2 : 1; return ("units", row);
+            default: row["expires_at"] = expired ? LongAgo : Later; return ("rooms", row);
+        }
+    }
+
+    private async Task HardDeleteAsync(string table, Dictionary<string, object?> caller)
+        => (await _mutations.ExecuteAsync(new MutationIntent
+        {
+            Table = table, Action = MutationIntentAction.Delete, Data = new Dictionary<string, object?> { ["code"] = "K" }, UserContext = caller,
+            ModuleArguments = new Dictionary<string, object?> { ["hard_delete"] = true },
+        })).AffectedRows.Should().Be(1);
+
+    private async Task InsertBlocksAsync()
+    {
+        await ExecAsync("INSERT INTO blocks (id, account_id, expires_at) VALUES (1, 'zenith', '2100-01-01 00:00:00')");
+        await ExecAsync("INSERT INTO blocks (id, account_id, expires_at) VALUES (2, 'acme', '2000-01-01 00:00:00')");
+    }
+
+    private Task<long> DeltasHoldingAsync(string name)
+        => CountAsync("change_set_deltas", $"before_image LIKE '%{name}%' OR after_image LIKE '%{name}%'");
+
+    /// <summary>A key names one row after another, and the two can hold different tenants.</summary>
+    [Theory]
+    [InlineData("ttl", false)]
+    [InlineData("retain", false)]
+    [InlineData("cascade", false)]
+    [InlineData("ttl", true)]
+    [InlineData("retain", true)]
+    [InlineData("cascade", true)]
+    public async Task AnErasure_ClearsTheDeltasOfItsRow_NotThoseOfAnEarlierRowWithAnotherTenant(string way, bool byTheScrub)
+    {
+        Assert.SkipUnless(Available, "test database environment variable not set");
+        if (way == "cascade")
+            await InsertBlocksAsync();
+        var (table, earlier) = RowUnderK(way, "zenith", "zoe@example.com", expired: false);
+        await WriteAsync(MutationIntentAction.Insert, table, earlier, As("zenith"));
+        if (way == "retain")
+            await HardDeleteAsync(table, As("zenith"));
+        else
+            await WriteAsync(MutationIntentAction.Delete, table, new() { ["code"] = "K" }, As("zenith"));
+        var deleted = await LatestAsync();
+        await WriteAsync(MutationIntentAction.Insert, table, RowUnderK(way, "acme", "ann@example.com", expired: true).Row, As("acme"));
+        if (way == "retain")
+            await WriteAsync(MutationIntentAction.Delete, table, new() { ["code"] = "K" }, As("acme"));
+        else
+            await WriteAsync(MutationIntentAction.Update, table, new() { ["code"] = "K", ["email"] = "ann2@example.com", ["version"] = 1 }, As("acme"));
+        (await DeltasHoldingAsync("zoe")).Should().Be(2, "control");
+        (await DeltasHoldingAsync("ann")).Should().Be(2, "control");
+
+        if (!byTheScrub)
+            await PurgeAsync(1);
+        else
+        {
+            // The row went without its deltas: the undo store is of another day than the table and its history.
+            await Task.Delay(20);
+            var (erased, key) = way == "cascade" ? ("blocks", "{\"id\":2}") : (table, "{\"code\":\"K\"}");
+            await ExecAsync(way == "cascade" ? "DELETE FROM blocks WHERE id = 2" : $"DELETE FROM {table}");
+            await ExecAsync("INSERT INTO history (entity, entity_id, op, changed_at, account_id) " +
+                $"VALUES ('{Schema}.{erased}', '{key}', 'erase', '{DateTime.UtcNow:yyyy-MM-dd HH:mm:ss.ffffff}', 'acme')");
+            (await DeferredErasedRows.ClearRecordedErasuresAsync(_model, _connections)).Should().Be(2);
+        }
+
+        (await CountAsync(table, "1=1")).Should().Be(0, "control: the row is gone");
+        (await DeltasHoldingAsync("ann")).Should().Be(0, "these are the erased row's");
+        (await DeltasHoldingAsync("zoe")).Should().Be(2);
+        var undo = await new DeferredUndoEngine(_model, _connections, _mutations).UndoAsync(deleted, As("zenith"));
+        undo.Conflicts.Should().BeEmpty();
+        (await CountAsync(table, "email = 'zoe@example.com' AND account_id = 'zenith'")).Should().Be(1, "the earlier row's delete can still be undone");
+    }
+
+    /// <summary>A tenant is one in any spelling that the tenant column takes for it, and another when its text was changed beyond that.</summary>
+    [Theory]
+    [InlineData("ACME", true)]
+    [InlineData("zenith", false)]
+    public async Task APurge_ComparesTheTenantAsItsColumnDoes(string changedTo, bool spelling)
+    {
+        Assert.SkipUnless(Available, "test database environment variable not set");
+        var (table, row) = RowUnderK("ttl", "acme", "ann@example.com", expired: true);
+        await WriteAsync(MutationIntentAction.Insert, table, row, As("acme"));
+        // A write through the server keeps a row's tenant.
+        await ExecAsync($"UPDATE rooms SET account_id = '{changedTo}'");
+        await WriteAsync(MutationIntentAction.Update, table, new() { ["code"] = "K", ["email"] = "ann2@example.com", ["version"] = 1 }, As(changedTo));
+
+        await PurgeAsync(1);
+
+        (await DeltasHoldingAsync("ann2")).Should().Be(0, "control: the delta since the change is the row's");
+        (await DeltasHoldingAsync("ann@")).Should().Be(spelling && KeysIgnoreCase ? 0 : 1);
     }
 
     [Fact]
@@ -576,7 +682,7 @@ public abstract class DeferredErasureDialectTestBase : IAsyncLifetime
             string Rows(Func<int, string> row) => string.Join(",", ids.Select(id => $"({row(id)})"));
             await ExecAsync($"INSERT INTO residents (id, household_id, account_id, email) VALUES {Rows(id => $"{id}, 1, 'acme', 'ann@example.com'")}");
             await ExecAsync($"INSERT INTO change_set_deltas (change_set_id, {Quoted("table")}, pk, op, inverse_op, after_image, created_at) VALUES " +
-                Rows(id => $"1, '{Schema}.residents', '{{\"id\":{id}}}', 'insert', 'delete', '{{\"id\":{id},\"email\":\"ann@example.com\"}}', '2026-01-01 00:00:00'"));
+                Rows(id => $"1, '{Schema}.residents', '{{\"id\":{id}}}', 'insert', 'delete', '{{\"id\":{id},\"email\":\"ann@example.com\",\"account_id\":\"acme\"}}', '2026-01-01 00:00:00'"));
             await ExecAsync($"INSERT INTO history (entity, entity_id, op, changed_at, {Quoted("after")}, account_id) VALUES " +
                 Rows(id => $"'{Schema}.residents', '{{\"id\":{id}}}', 'insert', '2026-01-01 00:00:00', '{{\"email\":\"ann@example.com\"}}', 'acme'"));
         }

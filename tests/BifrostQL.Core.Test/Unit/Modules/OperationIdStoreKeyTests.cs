@@ -1,6 +1,8 @@
 using BifrostQL.Core.Model;
 using BifrostQL.Core.Modules.OperationId;
 using BifrostQL.Core.QueryModel.TestFixtures;
+using BifrostQL.Sqlite;
+using BifrostQL.SqlServer;
 using FluentAssertions;
 using Xunit;
 
@@ -24,15 +26,21 @@ public sealed class OperationIdStoreKeyTests
     [InlineData("int", 7, "8", false)]
     [InlineData("nvarchar", null, "", false)]
     public void AKeyValue_IsTheSame_OnlyCharacterForCharacter(string type, object? stored, string asked, bool same)
-        => OperationIdStore.IsSameKeyValue(Store(type).GetTableFromDbName("operation_ids"), "caller", stored, asked).Should().Be(same);
+        => OperationIdStore.IsSameKeyValue(SqlServerDialect.Instance, Store(type).GetTableFromDbName("operation_ids"), "caller", stored, asked).Should().Be(same);
+
+    [Theory]
+    [InlineData("char")]
+    [InlineData("CHAR(20)")]
+    public void OnSqlite_ACharColumnKeepsItsTrailingSpaces(string type)
+        => OperationIdStore.IsSameKeyValue(SqliteDialect.Instance, Store(type).GetTableFromDbName("operation_ids"), "caller", "anna ", "anna").Should().BeFalse();
 
     [Fact]
     public void AKeyReadAsAGuid_IsTheSameInEitherCase()
     {
         var store = Store("char").GetTableFromDbName("operation_ids");
 
-        OperationIdStore.IsSameKeyValue(store, "operation_id", Guid.Parse(Id), Id.ToUpperInvariant()).Should().BeTrue();
-        OperationIdStore.IsSameKeyValue(store, "operation_id", Guid.Parse(Id), "other").Should().BeFalse();
+        OperationIdStore.IsSameKeyValue(SqlServerDialect.Instance, store, "operation_id", Guid.Parse(Id), Id.ToUpperInvariant()).Should().BeTrue();
+        OperationIdStore.IsSameKeyValue(SqlServerDialect.Instance, store, "operation_id", Guid.Parse(Id), "other").Should().BeFalse();
     }
 
     [Theory]

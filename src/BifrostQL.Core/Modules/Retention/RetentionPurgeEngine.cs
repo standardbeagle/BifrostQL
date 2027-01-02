@@ -2,7 +2,6 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Data.Common;
-using System.Globalization;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -448,7 +447,7 @@ namespace BifrostQL.Core.Modules.Retention
         }
 
         /// <summary>
-        /// Purges one (table, tenant) for both retention modes under a synthesized per-tenant system
+        /// Sweeps one (table, tenant) for every retention mode it declares under a synthesized per-tenant system
         /// context. Internal so a test can prove tenant isolation is STRUCTURAL: running this under
         /// tenant A's synthesized context leaves tenant B's expired rows untouched because the
         /// pipeline narrows every delete to tenant A — not because the engine filtered.
@@ -463,11 +462,13 @@ namespace BifrostQL.Core.Modules.Retention
             var purged = 0;
             failures ??= new PurgeFailures();
 
+            var sweep = new TableSweep(model, table, config, tenantColumn, tenantValue, endpoint, now);
+
             if (config.PurgesSoftDeleted)
-                purged += await PurgeRetainAsync(model, table, config, tenantColumn, tenantValue, endpoint, now, cancellationToken, dryRun, candidates, failures);
+                purged += await SweepExpiredAsync(sweep, RetainMode(sweep), dryRun, candidates, failures, cancellationToken);
 
             if (config.ExpiresLiveRows)
-                purged += await PurgeTtlAsync(model, table, config, tenantColumn, tenantValue, endpoint, now, cancellationToken, dryRun, candidates, failures, waiting);
+                purged += await SweepExpiredAsync(sweep, TtlMode(sweep, waiting), dryRun, candidates, failures, cancellationToken);
 
             return purged;
         }
@@ -475,62 +476,55 @@ namespace BifrostQL.Core.Modules.Retention
         // retain: hard-purge rows already soft-deleted before the cutoff. The scoped read targets
         // ONLY-deleted rows (default reads hide them); the delete uses the pipeline's declared
         // hard-delete route so it reaches a row a soft-delete UPDATE could never match.
-        private async Task<int> PurgeRetainAsync(
-            IDbModel model, IDbTable table, RetentionConfig config, string? tenantColumn,
-            object? tenantValue, string? endpoint, DateTime now, CancellationToken cancellationToken,
-            bool dryRun, List<RetentionCandidate>? candidates, PurgeFailures failures)
+        private static ModeSweep RetainMode(TableSweep sweep)
         {
-            var cutoff = now - config.RetainWindow!.Value;
-            var readContext = BuildTenantContext(model, tenantColumn, tenantValue);
+            var readContext = sweep.TenantContext();
             // Flip the soft-delete read filter to IS NOT NULL so the scoped read returns the
             // already-soft-deleted rows retain exists to purge.
             readContext[SoftDeleteModuleApi.OnlyDeletedKey] = true;
 
-            var hardRole = table.GetMetadataValue(MetadataKeys.SoftDelete.HardDeleteRole);
+            var hardRole = sweep.Table.GetMetadataValue(MetadataKeys.SoftDelete.HardDeleteRole);
 
-            return await PurgeExpiredAsync(table, RetentionMode.Retain, config.RetainAnchorColumn!, cutoff, readContext,
-                tenantValue, endpoint, dryRun, candidates, failures, cancellationToken, row =>
-            {
-                var deleteContext = BuildTenantContext(model, tenantColumn, tenantValue);
-                // Grant EXACTLY the table's declared hard-delete role (nothing broader) so the
-                // pipeline's role gate authorizes the system purge. A table with no declared role
-                // refuses every hard delete, so model load requires the role on a retain table.
-                if (!string.IsNullOrWhiteSpace(hardRole))
-                    deleteContext["roles"] = new[] { hardRole };
-                // Mark this delete an erasure so the change-history writer tombstones the trail
-                // instead of re-persisting the before-image of the PII being purged.
-                deleteContext[HistoryErasure.ContextKey] = HistoryErasure.Marker;
-
-                return new MutationIntent
+            return new ModeSweep(
+                RetentionMode.Retain,
+                new ExpiredRowRead(sweep.Config.RetainAnchorColumn!, sweep.Now - sweep.Config.RetainWindow!.Value, readContext),
+                row =>
                 {
-                    Table = QualifiedName(table),
-                    Action = MutationIntentAction.Delete,
-                    Data = row.StillExpired,
-                    PrimaryKey = row.PrimaryKey,
-                    ModuleArguments = HardDeleteArguments,
-                    UserContext = deleteContext,
-                    Endpoint = endpoint,
-                    HiddenTableAccess = HiddenTableAccess.Granted,
-                };
-            });
+                    var deleteContext = sweep.TenantContext();
+                    // Grant EXACTLY the table's declared hard-delete role (nothing broader) so the
+                    // pipeline's role gate authorizes the system purge. A table with no declared role
+                    // refuses every hard delete, so model load requires the role on a retain table.
+                    if (!string.IsNullOrWhiteSpace(hardRole))
+                        deleteContext["roles"] = new[] { hardRole };
+                    // Mark this delete an erasure so the change-history writer tombstones the trail
+                    // instead of re-persisting the before-image of the PII being purged.
+                    deleteContext[HistoryErasure.ContextKey] = HistoryErasure.Marker;
+
+                    return new MutationIntent
+                    {
+                        Table = QualifiedName(sweep.Table),
+                        Action = MutationIntentAction.Delete,
+                        Data = row.StillExpired,
+                        PrimaryKey = row.PrimaryKey,
+                        ModuleArguments = HardDeleteArguments,
+                        UserContext = deleteContext,
+                        Endpoint = sweep.Endpoint,
+                        HiddenTableAccess = HiddenTableAccess.Granted,
+                    };
+                });
         }
 
         // ttl: expire live rows anchored on the explicit ttl column. Route a PLAIN Delete intent and
-        // let the pipeline decide hard-vs-soft — the engine never special-cases soft-delete.
-        private async Task<int> PurgeTtlAsync(
-            IDbModel model, IDbTable table, RetentionConfig config, string? tenantColumn,
-            object? tenantValue, string? endpoint, DateTime now, CancellationToken cancellationToken,
-            bool dryRun, List<RetentionCandidate>? candidates, PurgeFailures failures, IReadOnlySet<string>? waiting)
-        {
-            var cutoff = now - config.TtlWindow!.Value;
+        // let the pipeline decide hard-vs-soft — the engine never special-cases soft-delete. Rows in
+        // waiting already have a purge queued for approval.
+        private static ModeSweep TtlMode(TableSweep sweep, IReadOnlySet<string>? waiting) => new(
+            RetentionMode.Ttl,
             // Default read context: the soft-delete filter (if any) hides already-deleted rows, which
             // is correct — ttl targets LIVE rows.
-            var readContext = BuildTenantContext(model, tenantColumn, tenantValue);
-
-            return await PurgeExpiredAsync(table, RetentionMode.Ttl, config.TtlAnchorColumn!, cutoff, readContext,
-                tenantValue, endpoint, dryRun, candidates, failures, cancellationToken, row =>
+            new ExpiredRowRead(sweep.Config.TtlAnchorColumn!, sweep.Now - sweep.Config.TtlWindow!.Value, sweep.TenantContext()),
+            row =>
             {
-                var deleteContext = BuildTenantContext(model, tenantColumn, tenantValue);
+                var deleteContext = sweep.TenantContext();
                 // Mark this delete an erasure. When the pipeline hard-deletes (a ttl table with
                 // no soft-delete), the history writer tombstones the trail; when it SOFT-deletes
                 // (ttl on a soft-delete table), the writer records normally — the erasure branch
@@ -539,18 +533,18 @@ namespace BifrostQL.Core.Modules.Retention
 
                 return new MutationIntent
                 {
-                    Table = QualifiedName(table),
+                    Table = QualifiedName(sweep.Table),
                     Action = MutationIntentAction.Delete,
                     Data = row.StillExpired,
                     PrimaryKey = row.PrimaryKey,
                     UserContext = deleteContext,
-                    Endpoint = endpoint,
+                    Endpoint = sweep.Endpoint,
                     HiddenTableAccess = HiddenTableAccess.Granted,
                 };
-            }, waiting);
-        }
+            },
+            waiting);
 
-        // The one read-then-delete loop both modes share. Reads expired rows in key order, a batch
+        // The one read-then-write loop every mode shares. Reads expired rows in key order, a batch
         // at a time, each read starting after the last key the previous one returned, until a read
         // comes back short or the pass has visited _maxRowsPerPass rows. Each delete commits on its
         // own; one that throws (a row an FK or trigger refuses to let go) is logged, counted and
@@ -558,16 +552,14 @@ namespace BifrostQL.Core.Modules.Retention
         // nor pins every later batch behind it. A pass that used up its rows leaves its last key in
         // _resumeAfter; the next one starts there, and at the lowest key again once the end is reached.
         // Dry-run walks the identical reads and reports them, and leaves _resumeAfter as it is.
-        private async Task<int> PurgeExpiredAsync(
-            IDbTable table, RetentionMode mode, string anchorColumn, DateTime cutoff,
-            IDictionary<string, object?> readContext, object? tenantValue, string? endpoint,
-            bool dryRun, List<RetentionCandidate>? candidates, PurgeFailures failures,
-            CancellationToken cancellationToken, Func<ExpiredRow, MutationIntent> deleteIntent,
-            IReadOnlySet<string>? waiting = null)
+        private async Task<int> SweepExpiredAsync(
+            TableSweep target, ModeSweep mode, bool dryRun, List<RetentionCandidate>? candidates,
+            PurgeFailures failures, CancellationToken cancellationToken)
         {
+            var (table, waiting) = (target.Table, mode.Waiting);
             var purged = 0;
             var visited = 0;
-            var sweep = new SweepKey(endpoint, table.TableSchema, table.DbName, mode, tenantValue?.ToString());
+            var sweep = new SweepKey(target.Endpoint, table.TableSchema, table.DbName, mode.Mode, target.TenantValue?.ToString());
             var after = _resumeAfter.GetValueOrDefault(sweep);
             var resumed = after is not null;
             while (visited < _maxRowsPerPass)
@@ -578,7 +570,7 @@ namespace BifrostQL.Core.Modules.Retention
                 // batch then, so a small remainder does not walk past them one by one.
                 var remaining = _maxRowsPerPass - visited;
                 var limit = waiting is { Count: > 0 } ? _batchSize : Math.Min(_batchSize, remaining);
-                var read = await ReadExpiredKeysAsync(_reader, table, anchorColumn, cutoff, readContext, endpoint, after, limit, cancellationToken);
+                var read = await ReadExpiredKeysAsync(_reader, table, mode.Read, target.Endpoint, after, limit, cancellationToken);
                 var rows = waiting is { Count: > 0 }
                     ? read.Where(row => !waiting.Contains(PendingChangeStore.RowKey(row.PrimaryKey))).Take(remaining).ToList()
                     : read;
@@ -587,20 +579,20 @@ namespace BifrostQL.Core.Modules.Retention
                 // Dry-run reports the SAME candidate set the reads produce and routes NO delete —
                 // see PurgeOnceAsync(dryRun).
                 if (dryRun)
-                    purged += ReportCandidates(candidates!, table, mode, tenantValue, rows);
+                    purged += ReportCandidates(candidates!, table, mode.Mode, target.TenantValue, rows);
                 else
                     foreach (var row in rows)
                     {
                         cancellationToken.ThrowIfCancellationRequested();
                         try
                         {
-                            purged += DeletedRowCount(await _writer.ExecuteAsync(deleteIntent(row), cancellationToken));
+                            purged += (await _writer.ExecuteAsync(mode.Write(row), cancellationToken)).AffectedRows ?? 0;
                         }
                         catch (Exception ex) when (ex is not OperationCanceledException)
                         {
                             // The key stays out of the log: it can be a personal identifier.
                             _logger?.LogWarning(ex, "Retention {Mode} purge could not delete a row of '{Schema}.{Table}'; skipping it this pass.",
-                                mode, table.TableSchema, table.DbName);
+                                mode.Mode, table.TableSchema, table.DbName);
                             failures.Rows++;
                         }
                     }
@@ -656,22 +648,24 @@ namespace BifrostQL.Core.Modules.Retention
             if (!config.ExpiresLiveRows)
                 return null;
             var rows = await ReadExpiredKeysAsync(
-                reader, table, config.TtlAnchorColumn!, now - config.TtlWindow!.Value,
-                BuildTenantContext(model, NormalizeTenantColumn(table), tenantValue), endpoint,
-                afterKey: null, limit: 1, cancellationToken, onlyKey: key);
+                reader, table,
+                new ExpiredRowRead(config.TtlAnchorColumn!, now - config.TtlWindow!.Value,
+                    BuildTenantContext(model, NormalizeTenantColumn(table), tenantValue)),
+                endpoint, afterKey: null, limit: 1, cancellationToken, onlyKey: key);
             return rows.Count == 0 ? null : rows[0].StillExpired;
         }
 
         // Reads up to _batchSize expired rows through the scoped read seam. The tenant/
-        // soft-delete/policy transformers apply from readContext; the engine adds ONLY the cutoff
+        // soft-delete/policy transformers apply from the read's context; the engine adds ONLY the cutoff
         // predicate (anchor < cutoff) as a parameterized GqlObjectQuery filter — no hand-built SQL.
         // Each row carries the anchor value the read saw: the delete runs later, in its own
         // transaction, and matches the row only while that anchor is unchanged (see ExpiredRow).
         private static async Task<List<ExpiredRow>> ReadExpiredKeysAsync(
-            IQueryIntentExecutor reader, IDbTable table, string anchorColumn, DateTime cutoff,
-            IDictionary<string, object?> readContext, string? endpoint, IReadOnlyList<object?>? afterKey, int limit,
+            IQueryIntentExecutor reader, IDbTable table, ExpiredRowRead read, string? endpoint,
+            IReadOnlyList<object?>? afterKey, int limit,
             CancellationToken cancellationToken, IReadOnlyList<object?>? onlyKey = null)
         {
+            var anchorColumn = read.AnchorColumn;
             var keyColumns = table.KeyColumns.ToList();
             if (keyColumns.Count == 0)
                 throw new BifrostExecutionError(
@@ -679,7 +673,7 @@ namespace BifrostQL.Core.Modules.Retention
 
             var filter = new Dictionary<string, object?>
             {
-                [anchorColumn] = new Dictionary<string, object?> { ["_lt"] = cutoff },
+                [anchorColumn] = new Dictionary<string, object?> { ["_lt"] = read.Cutoff },
             };
             if (afterKey is not null)
                 filter = new Dictionary<string, object?>
@@ -721,7 +715,7 @@ namespace BifrostQL.Core.Modules.Retention
             var result = await reader.ExecuteAsync(new QueryIntent
             {
                 Query = query,
-                UserContext = readContext,
+                UserContext = read.Context,
                 Endpoint = endpoint,
                 HiddenTableAccess = HiddenTableAccess.Granted,
             }, cancellationToken);
@@ -820,12 +814,6 @@ namespace BifrostQL.Core.Modules.Retention
             return string.IsNullOrWhiteSpace(tenantColumn) ? null : tenantColumn.Trim();
         }
 
-        // For a Delete the mutation field's scalar Value IS the affected-row count (unlike Update,
-        // whose Value is the key — see MutationIntentResult). A tenant/policy-scoped-away delete
-        // reports 0, so a cross-tenant key contributes nothing to the purge count.
-        private static int DeletedRowCount(MutationIntentResult result)
-            => result.Value is null ? 0 : Convert.ToInt32(result.Value, CultureInfo.InvariantCulture);
-
         // Schema-qualified, so the purge names exactly the table it read — never another schema's
         // table of the same name, exposed or hidden.
         private static string QualifiedName(IDbTable table) => $"{table.TableSchema}.{table.DbName}";
@@ -836,6 +824,22 @@ namespace BifrostQL.Core.Modules.Retention
         // expired. A session touched after the read, or a soft-deleted row restored after it,
         // no longer matches and is left alone; the next pass re-reads it.
         private sealed record ExpiredRow(IReadOnlyList<object?> PrimaryKey, IReadOnlyDictionary<string, object?> StillExpired);
+
+        // One (table, tenant) of one pass: what every mode's sweep of it shares.
+        private sealed record TableSweep(
+            IDbModel Model, IDbTable Table, RetentionConfig Config, string? TenantColumn, object? TenantValue,
+            string? Endpoint, DateTime Now)
+        {
+            public IDictionary<string, object?> TenantContext() => BuildTenantContext(Model, TenantColumn, TenantValue);
+        }
+
+        // Which rows one mode finds expired, and the system context it reads them under.
+        private sealed record ExpiredRowRead(string AnchorColumn, DateTime Cutoff, IDictionary<string, object?> Context);
+
+        // What sets one mode apart in SweepExpiredAsync: its read, the write one expired row gets, and
+        // the rows (PendingChangeStore.RowKey) it passes over because that write waits for approval.
+        private sealed record ModeSweep(
+            RetentionMode Mode, ExpiredRowRead Read, Func<ExpiredRow, MutationIntent> Write, IReadOnlySet<string>? Waiting = null);
 
         private sealed record EndpointModel(string? Path, IDbModel Model, IDbConnFactory ConnFactory);
 

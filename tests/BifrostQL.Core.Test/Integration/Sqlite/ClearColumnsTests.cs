@@ -256,15 +256,15 @@ public sealed class ClearColumnsTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task AConcurrencyToken_IsSentAndMoved_AndARowWithoutOneIsRefused()
+    public async Task AConcurrencyToken_IsSentAndMoved_AlsoInARowThatHoldsNoVersionYet()
     {
         await ExecAsync("UPDATE clients SET version = 7 WHERE id = 1; UPDATE clients SET version = NULL WHERE id = 2");
 
         var outcome = await PassAsync(await EngineAsync($"concurrency-token: version; {Clear}"));
 
-        outcome.Should().BeEquivalentTo(new { RowsCleared = 1, RowsFailed = 1 });
+        outcome.Should().BeEquivalentTo(new { RowsCleared = 2, RowsFailed = 0 });
         (await ClearedAsync("id = 1 AND version = 8")).Should().Be(1);
-        (await CountAsync("clients", "id = 2 AND name = 'bob' AND version IS NULL")).Should().Be(1);
+        (await ClearedAsync("id = 2 AND version = 1")).Should().Be(1);
     }
 
     [Fact]

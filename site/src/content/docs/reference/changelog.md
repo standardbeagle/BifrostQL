@@ -171,6 +171,11 @@ their fixes are in the full changelog.
   must also hold the row's tenant. An entry of the same key with `NULL` or another tenant stays, and the server logs a
   warning with the counts and the first entry ids: fill in the tenant of older entries before you purge, and delete the
   entries the log names if they belong to an erased row.
+- **Clearing the undo records of a purged or cleared row compares the tenant too.** On a tenant-filtered table a purge,
+  a clear of `clear-columns`, and `bifrost undo-scrub` now empty a record when its key and the tenant in its stored row
+  are that row's. A record of the same key that holds another tenant, or none, stays, and the server logs a warning with
+  the counts and the first record ids: delete the records it names if they belong to a purged or cleared row. Tables
+  without `tenant-filter` see no change.
 - **A purge finds the history entries in a MySQL history table whose `entity_id` is a `JSON` column.** It compared the
   key as text, which MySQL never takes for a JSON object, so the entries of a purged row stayed beside its erase marker.
 - **An update of a row with a binary primary key is recorded in the change history.** On a table with `history: enabled`,

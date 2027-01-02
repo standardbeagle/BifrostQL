@@ -489,7 +489,7 @@ Once the claim timestamp is older than five minutes, the lease has lapsed. Calli
 A retention purge that removes a row for good (`retain`, or `ttl` on a table without `soft-delete`) erases that row from the undo store as well. In the transaction that deletes the row:
 
 - BifrostQL records no change set and no delta, so the purge itself can't be undone.
-- Every older delta for that row loses its `before_image` and `after_image`, and its `inverse_op` changes to `erased`. Its table, primary key, and `op` stay.
+- Every older delta for that row loses its `before_image` and `after_image`, and its `inverse_op` changes to `erased`. Its table, primary key, and `op` stay. In versions after NuGet `0.4.1326`, on a tenant-filtered table, a delta is that row's only when its stored image also holds the row's tenant. Another delta under the same key stays, and the server logs a warning with the counts and the first delta ids.
 - On a table with `hold-events`, the purge's own `delete` event isn't held. It still waits behind earlier held events for the same row.
 
 If the purge rolls back, all of those changes roll back with it. A `ttl` rule that soft-deletes the row erases nothing: BifrostQL records it like any other write, so it can still be undone.
@@ -504,7 +504,7 @@ Each purged row reads the keys of its table's deltas. Add the `table` index from
 
 ### Clear the store by the history
 
-`bifrost undo-scrub` brings the undo store in line with the history tables: it reads each table's `erase` entries and clears the deltas written before them. Run it once after an upgrade, and again whenever you restore the undo store from a backup:
+`bifrost undo-scrub` brings the undo store in line with the history tables: it reads each table's `erase` entries and clears those rows' deltas written before them. Run it once after an upgrade, and again whenever you restore the undo store from a backup:
 
 ```bash
 bifrost undo-scrub --config bifrostql.json

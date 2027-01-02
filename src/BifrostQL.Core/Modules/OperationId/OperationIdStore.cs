@@ -3,7 +3,6 @@ using System.Globalization;
 using BifrostQL.Core.Model;
 using BifrostQL.Core.QueryModel;
 using BifrostQL.Core.Resolvers;
-using BifrostQL.Core.Utils;
 using Microsoft.Extensions.Logging;
 using Col = BifrostQL.Core.Model.MetadataKeys.OperationId.Column;
 
@@ -29,7 +28,7 @@ namespace BifrostQL.Core.Modules.OperationId
                 connection, transaction, dialect, store, RecordColumns, key.Columns(), cancellationToken: cancellationToken);
             if (row is null)
                 return null;
-            var isForKey = key.Columns().All(part => IsSameKeyValue(store, part.Key, row[part.Key], (string)part.Value!));
+            var isForKey = key.Columns().All(part => IsSameKeyValue(dialect, store, part.Key, row[part.Key], (string)part.Value!));
             if (!isForKey)
                 BifrostErrorSink.Logger?.LogWarning(
                     "A write was refused: its key differs from a record in the operation-id store {Store} only in a way the " +
@@ -50,19 +49,15 @@ namespace BifrostQL.Core.Modules.OperationId
         /// the column's type itself changes is allowed for: a fixed-length column pads with spaces, and
         /// a driver reads a GUID column (MySQL's <c>CHAR(36)</c> too) as a <see cref="Guid"/>.
         /// </summary>
-        internal static bool IsSameKeyValue(IDbTable store, string column, object? stored, string expected) => stored switch
+        internal static bool IsSameKeyValue(ISqlDialect dialect, IDbTable store, string column, object? stored, string expected) => stored switch
         {
             null => false,
             string text => string.Equals(text, expected, StringComparison.Ordinal)
-                || (IsFixedLength(store, column) && string.Equals(text.TrimEnd(' '), expected, StringComparison.Ordinal)),
+                || (store.ColumnLookup.TryGetValue(column, out var keyColumn) && DeclaredTypeFacts.PadsText(dialect, keyColumn)
+                    && string.Equals(text.TrimEnd(' '), expected, StringComparison.Ordinal)),
             Guid guid => Guid.TryParse(expected, out var parsed) && parsed == guid,
             _ => string.Equals(Convert.ToString(stored, CultureInfo.InvariantCulture), expected, StringComparison.Ordinal),
         };
-
-        private static bool IsFixedLength(IDbTable store, string column)
-            => StringNormalizer.NormalizeType(store.Columns.FirstOrDefault(
-                    c => string.Equals(c.DbName, column, StringComparison.OrdinalIgnoreCase))?.DataType)
-                is "char" or "nchar" or "character" or "bpchar";
 
         private static string Text(IReadOnlyDictionary<string, object?> row, string column)
             => row[column] as string

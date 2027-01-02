@@ -1,0 +1,3 @@
+ALTER TABLE products ADD stock INT NOT NULL CONSTRAINT df_stock DEFAULT 0 CONSTRAINT ck_stock CHECK (stock >= 0);
+GO
+UPDATE products SET stock = CASE id WHEN 1 THEN 5 WHEN 2 THEN 10 ELSE 2 END;

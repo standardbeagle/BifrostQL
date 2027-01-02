@@ -1,0 +1,85 @@
+{
+  "name": "self-approval",
+  "posterAt": 52.0,
+  "setup": {
+    "upstream": "./upstream.mjs",
+    "waitFor": "http://127.0.0.1:5401/",
+    "upstreamReadyMs": 180000
+  },
+  "segments": [
+    {
+      "id": "film",
+      "type": "browser",
+      "raw": true,
+      "contentFrame": "app",
+      "url": "http://127.0.0.1:5401/",
+      "script": "./segments/film.mjs",
+      "keep": [
+        [
+          "mark:open",
+          "end"
+        ]
+      ],
+      "endAt": "mark:tagline-0.7"
+    },
+    {
+      "id": "card-outro",
+      "title": "Nobody approves their own change",
+      "sub": "BifrostQL is a .NET library that serves your SQL schema as a GraphQL API with table-level write approvals."
+    }
+  ],
+  "narration": {
+    "segments": [
+      {
+        "id": "n1",
+        "text": "Dana wants the $249 trail tent on sale for $229, but typed <#0.2#> $22.90. If that request hits SQL Server, customers see a $22.90 tent."
+      },
+      {
+        "id": "n2",
+        "text": "This shop writes through BifrostQL, a .NET library that reads your SQL schema and serves a GraphQL API. One line in appsettings.json holds dbo.products changes until a manager approves them. Dana's a manager, <#0.2#> but nobody can approve their own."
+      },
+      {
+        "id": "n3",
+        "text": "Dana sends it with their sign-in token and gets <#0.2#> PENDING_APPROVAL. Since the update's held for a manager, BifrostQL returns an error on purpose so the app won't think the price saved. The tent stays at $249.00."
+      },
+      {
+        "id": "n4",
+        "text": "On the right, pending_changes shows Dana's request as number 1. Dana tries approving number 1. <#0.2#> BifrostQL refuses: \"The requester cannot approve their own change.\" <#0.25#> Even a manager can't wave their own typo through.",
+        "minimax": {
+          "emotion": "happy"
+        }
+      },
+      {
+        "id": "n5",
+        "text": "Priya's the other manager. They query pending_changes and spot Dana's $22.90 price."
+      },
+      {
+        "id": "n6",
+        "text": "Priya rejects it and adds a reason: \"Did you mean $229?\" The tent's still $249.00."
+      },
+      {
+        "id": "n7",
+        "text": "Dana sends $229 this time, and that waits as request 2. Since Priya didn't submit it, they're allowed to approve it, and they do."
+      },
+      {
+        "id": "n8",
+        "text": "SQL Server lists products again, and the trail tent is <#0.2#> $229.00.",
+        "minimax": {
+          "emotion": "happy"
+        }
+      },
+      {
+        "id": "n9",
+        "text": "In pending_changes, both rows stay timestamped: one rejected with Priya's reason, one approved. You create the pending_changes table with SQL from the docs. <#0.2#> This only covers BifrostQL writes, so SQL run straight on the database isn't held.",
+        "minimax": {
+          "emotion": "calm"
+        }
+      },
+      {
+        "id": "n10",
+        "at": "card-outro+0.35",
+        "text": "Dana's sale price went live, and the typo didn't."
+      }
+    ]
+  }
+}

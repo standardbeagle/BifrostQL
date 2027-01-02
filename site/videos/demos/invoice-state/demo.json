@@ -1,0 +1,85 @@
+{
+  "name": "invoice-state",
+  "posterAt": 50,
+  "setup": {
+    "upstream": "./upstream.mjs",
+    "waitFor": "http://127.0.0.1:5421/",
+    "upstreamReadyMs": 180000
+  },
+  "segments": [
+    {
+      "id": "film",
+      "type": "browser",
+      "raw": true,
+      "contentFrame": "app",
+      "url": "http://127.0.0.1:5421/",
+      "script": "./segments/film.mjs",
+      "keep": [
+        [
+          "mark:open",
+          "end"
+        ]
+      ],
+      "endAt": "mark:tagline-0.7"
+    },
+    {
+      "id": "card-outro",
+      "title": "BifrostQL won't un-pay a paid invoice",
+      "sub": "BifrostQL is a .NET library that serves your SQL schema as a GraphQL API and enforces allowed status moves and roles on its writes."
+    }
+  ],
+  "narration": {
+    "segments": [
+      {
+        "id": "n1",
+        "text": "Beside a shop's SQL Server invoice report, Sam's GraphQL update sets invoice one back to draft. <#0.15#> It was paid. Sam's in sales, and their cleanup script moves 313 dollars from paid to draft."
+      },
+      {
+        "id": "n2",
+        "text": "The customer paid, and the report has no paid invoice now. Status is a plain text column with no rule, so the change went through."
+      },
+      {
+        "id": "n3",
+        "text": "The shop's screens and scripts already write through BifrostQL, a .NET library that serves your SQL schema as a GraphQL API. It had no invoice rule. Now one line on dbo.invoices lists the states, allowed moves, and roles. <#0.2#> Nothing leads out of paid."
+      },
+      {
+        "id": "n4",
+        "text": "Ana's in accounts, so they move invoice one to sent, then paid. The report shows 313 dollars paid again."
+      },
+      {
+        "id": "n5",
+        "text": "Now Sam's script runs again. <#0.25#> BifrostQL refuses the update, and the report doesn't budge. That's a relief.",
+        "minimax": {
+          "emotion": "happy"
+        }
+      },
+      {
+        "id": "n6",
+        "text": "Ana sends Sam's update, and it's refused too. Accounts can mark an invoice paid, yet nobody can take it back."
+      },
+      {
+        "id": "n7",
+        "text": "Screens can ask for next moves and offer only those. For Ana, a paid invoice has none. A sent one can become paid or void."
+      },
+      {
+        "id": "n8",
+        "text": "This rule only covers BifrostQL writes, though. <#0.15#> Direct SQL Server access still lets someone change invoice one.",
+        "minimax": {
+          "emotion": "calm"
+        }
+      },
+      {
+        "id": "n9",
+        "text": "Back on the report, 313 dollars is still in the paid row.",
+        "minimax": {
+          "emotion": "happy"
+        }
+      },
+      {
+        "id": "n10",
+        "at": "card-outro+0.35",
+        "text": "Invoice one stays paid, even when Sam's script runs."
+      }
+    ]
+  }
+}

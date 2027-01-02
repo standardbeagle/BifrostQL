@@ -65,7 +65,7 @@ export function consolePage({title = 'Console'} = {}) {
   .note{display:none;align-items:baseline;gap:14px;padding:10px 18px;border-top:1px solid var(--line);background:#11161d;font:600 17px 'JetBrains Mono','DejaVu Sans Mono',monospace;color:var(--mut)}
   .note.on{display:flex}.note code{color:var(--ink)}
   .hero.small strong{font-size:34px;color:var(--ink)}
-  .hero.bad strong{color:var(--bad);font-size:34px;line-height:1.2;white-space:normal;overflow-wrap:anywhere}
+  .hero.bad strong{color:var(--bad);font-size:34px;line-height:1.2;white-space:normal;min-width:0;overflow-wrap:anywhere}
   .hero.flash strong{animation:f .9s ease-out}@keyframes f{from{background:rgba(63,185,80,.35)}to{background:transparent}}
   .hero.bad.flash strong{animation-name:fb}@keyframes fb{from{background:rgba(255,123,114,.3)}to{background:transparent}}
   .idle{color:var(--mut)}
@@ -74,7 +74,7 @@ export function consolePage({title = 'Console'} = {}) {
   .who.on{display:flex}.who i{font-style:normal;font-weight:600;color:var(--mut)}
   .foot{display:flex;flex-wrap:wrap;align-items:stretch;border-top:1px solid var(--line);background:var(--panel)}
   .foot .hero{flex:1 1 auto;border-top:0}
-  .check{display:none;flex:none;flex-direction:column;justify-content:center;gap:4px;padding:12px 28px;border-left:1px solid var(--line)}
+  .check{display:none;flex:none;margin-left:auto;flex-direction:column;justify-content:center;gap:4px;padding:12px 28px;border-left:1px solid var(--line)}
   .check.on{display:flex}
   .check span{font:600 16px 'JetBrains Mono','DejaVu Sans Mono',monospace;color:var(--mut);white-space:nowrap}
   .check strong{font:800 56px/1 'JetBrains Mono','DejaVu Sans Mono',monospace;color:var(--ink);font-variant-numeric:tabular-nums}
@@ -335,7 +335,9 @@ export function settingsPage(title, file, json, {mark = [], footer = '', size = 
     .replace(new RegExp(`: ${str}(,?)$`), ': <span class="s">$1</span>$2')
     .replace(new RegExp(`^(\\s*)${str}(,?)$`), '$1<span class="s">$2</span>$3')
     // A long value (a connection string) wraps after a semicolon, not mid-word.
-    .replace(/(?<!&(?:amp|lt|gt));/g, ';<wbr>');
+    .replace(/(?<!&(?:amp|lt|gt));/g, ';<wbr>')
+    // A state machine's move, sent->paid[accounts], stays on one line.
+    .replace(/(\w+-&gt;\w+(?:\[[^\]]*\])?)(\|?)/g, '<span style="white-space:nowrap">$1</span>$2<wbr>');
   let lines = JSON.stringify(json, null, 2).split('\n').map((text) => ({n: null, text}));
   for (const key of collapse) {
     const open = lines.findIndex((l) => l.text && new RegExp(`^\\s*"${key}": [\\[{]$`).test(l.text));
@@ -484,14 +486,15 @@ export function beforeAfterPage({before, after}) {
 }
 
 // A terminal in large type. The take prints what it really ran and what came
-// back: window.termSet([{t: 'cmd'|'ok'|'out', s}]). `title` is the window's; `prompt`
-// is what the client itself shows before a command.
-export function terminalPage(title = 'Terminal', {prompt = '$'} = {}) {
+// back: window.termSet([{t: 'cmd'|'ok'|'out'|'err', s}]). `title` is the
+// window's, `prompt` what the client itself shows before a command; a smaller `size`
+// (px) leaves room for long answers.
+export function terminalPage(title = 'Terminal', {prompt = '$', size = 34} = {}) {
   return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${title}</title><style>
   html,body{margin:0;height:100%;background:#010409;color:#e6edf3;overflow:hidden}
   header{padding:10px 18px;background:#161b22;border-bottom:1px solid #2a313c;color:#8b949e;font:600 15px Inter,'Segoe UI',system-ui,sans-serif}
-  main{padding:56px 56px;font:34px/1.6 'JetBrains Mono','DejaVu Sans Mono',ui-monospace,monospace;white-space:pre-wrap;word-break:break-word}
-  .cmd::before{content:'${prompt} ';color:#3fb950}.ok{color:#3fb950}.ok::before{content:'✓ '}.out{color:#8b949e}
+  main{padding:${size < 34 ? 30 : 56}px;font:${size}px/1.6 'JetBrains Mono','DejaVu Sans Mono',ui-monospace,monospace;white-space:pre-wrap;word-break:break-word}
+  .cmd::before{content:'${prompt} ';color:#3fb950}.ok{color:#3fb950}.ok::before{content:'✓ '}.out{color:#8b949e}.err{color:#ff7b72}
   .caret{display:inline-block;width:.6em;height:1.1em;background:#e6edf3;vertical-align:text-bottom;animation:b 1s steps(1) infinite}@keyframes b{50%{opacity:0}}
 </style></head><body><header>${title}</header><main id="m"><div class="cmd"><span class="caret"></span></div></main>
 <script>

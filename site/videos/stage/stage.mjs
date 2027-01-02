@@ -431,9 +431,11 @@ export class Stage {
     this.actions['sql'] = async ({sql}) => ({out: run(sql)});
     this.actions['sql-rows'] = async ({sql}) => {
       const columns = selectColumns(sql);
-      const rows = run(sql).split('\n').map((l) => l.replace(/\r$/, '')).filter((l) => l.trim())
-        .map((l) => Object.fromEntries(l.split('\t').map((v, i) => [columns[i], v.trim()])));
-      return {columns, rows};
+      const rows = run(sql).split('\n').map((l) => l.replace(/\r$/, '')).filter((l) => l.trim()).map((l) => l.split('\t'));
+      // A list this can't read would film a table with the wrong headings.
+      const odd = rows.find((r) => r.length !== columns.length);
+      if (odd) throw new Error(`sql-rows read ${columns.length} columns (${columns.join(', ')}) but a row has ${odd.length}: ${odd.join(' | ')}`);
+      return {columns, rows: rows.map((r) => Object.fromEntries(r.map((v, i) => [columns[i], v.trim()])))};
     };
     if (!people) return;
     this.actions['claims'] = async () => people.claims;

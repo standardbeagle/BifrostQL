@@ -362,7 +362,9 @@ export function DataTableColumnHeader<TData extends RowData, TValue>({
                 </span>
             </HoverCardTrigger>
             {columnSchema && (
-                <HoverCardContent align="start" className="w-64" onPointerEnter={pointerEnter} onPointerLeave={pointerLeave}>
+                // Above the header: below it, the card covered the first rows, and a
+                // pointer on its way down to a cell landed on the card instead.
+                <HoverCardContent side="top" align="start" className="w-64" onPointerEnter={pointerEnter} onPointerLeave={pointerLeave}>
                     <ColumnMetadataTooltip column={columnSchema} fkMeta={fkMeta} />
                 </HoverCardContent>
             )}

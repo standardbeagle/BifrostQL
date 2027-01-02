@@ -1,0 +1,554 @@
+---
+title: "Require Approval for GraphQL Writes"
+description: "Hold risky BifrostQL writes in a queue until a reviewer approves or rejects them. Set reviewer roles, self-approval rules, tenant scope, and expiry."
+---
+
+import DemoVideo from '../../../components/DemoVideo.astro';
+
+When an API writes straight to your database, one mistyped price goes live the moment it commits. Approval gating lets you mark a table as gated (meaning its writes wait for review): BifrostQL saves one row in `pending_changes` per written row, so a single mutation can queue several rows that reviewers decide individually while the target table stays untouched. If you want writes to go live right away and hold only outbound events for review, use [Deferred and Reversible Change Sets](/BifrostQL/guides/deferred-effects/) instead (compared [below](#approval-gating-versus-deferred-effects)).
+
+<DemoVideo
+  scene="self-approval"
+  title="Nobody approves their own change"
+  description="Dana mistypes a tent price as $22.90 and can't approve the queued change, so Priya rejects the typo and later approves Dana's $229 update."
+/>
+
+## Before you start
+
+Configure sign-in before you gate a table, because approval checks each caller's `user_id` and roles from their token (see [Authentication](/BifrostQL/guides/authentication/)). On a host with sign-in enabled, a write to a gated table from someone who isn't signed in returns HTTP 401 before the approval gate runs, so nothing lands in `pending_changes`.
+
+In the examples below, sending a request as Dana, Priya, or Sam means sending it with that person's own token. To follow the walkthrough, give Dana and Priya two different `user_id` values, either in the same tenant or both without one. Dana needs permission to update `products`, and Priya needs the `manager` role plus permission to read and update `products`. Give Dana the `manager` role too so you can see the self-approval refusal; Sam holds `clerk`.
+
+## Set up approval gating
+
+### 1. Create the `pending_changes` table
+
+BifrostQL doesn't create the queue table for you. It looks up `pending_changes` in any schema, so keep only one queue table in your database. There is no metadata key to rename it. If `pending_changes` is missing from the model, every write to a gated table fails closed and is refused rather than slipping past approval.
+
+Keep `intended_payload` and `requester_context` as text columns (`NVARCHAR(MAX)` or `TEXT`), because BifrostQL writes serialized JSON strings into those columns and reads them back as strings. BifrostQL fills `tenant` from the user-context claim set by [`tenant-context-key`](/BifrostQL/guides/modules/#tenant-isolation) (which names the tenant claim; default `tenant_id`), and leaves it `NULL` when the requester has no tenant claim. The `requested_at` column is optional; BifrostQL doesn't require it, and filling it with a database default lets you sort the queue by age or expire stale rows later.
+
+SQL Server:
+
+```sql
+CREATE TABLE dbo.pending_changes (
+    id                BIGINT IDENTITY(1,1) PRIMARY KEY,
+    [table]           NVARCHAR(256)        NOT NULL,
+    op                NVARCHAR(16)         NOT NULL,
+    intended_payload  NVARCHAR(MAX)        NOT NULL,
+    requester         NVARCHAR(256)        NOT NULL,
+    tenant            NVARCHAR(256)        NULL,
+    requester_context NVARCHAR(MAX)        NOT NULL,
+    state             NVARCHAR(32)         NOT NULL,
+    approver          NVARCHAR(256)        NULL,
+    decided_at        DATETIMEOFFSET       NULL,
+    reason            NVARCHAR(MAX)        NULL,
+    requested_at      DATETIMEOFFSET       NOT NULL DEFAULT SYSDATETIMEOFFSET()
+);
+
+CREATE INDEX IX_pending_changes_tenant_state
+    ON dbo.pending_changes (tenant, state, id);
+```
+
+PostgreSQL:
+
+```sql
+CREATE TABLE public.pending_changes (
+    id                BIGSERIAL    PRIMARY KEY,
+    "table"           TEXT         NOT NULL,
+    op                TEXT         NOT NULL,
+    intended_payload  TEXT         NOT NULL,
+    requester         TEXT         NOT NULL,
+    tenant            TEXT         NULL,
+    requester_context TEXT         NOT NULL,
+    state             TEXT         NOT NULL,
+    approver          TEXT         NULL,
+    decided_at        TIMESTAMPTZ  NULL,
+    reason            TEXT         NULL,
+    requested_at      TIMESTAMPTZ  NOT NULL DEFAULT now()
+);
+
+CREATE INDEX ix_pending_changes_tenant_state
+    ON public.pending_changes (tenant, state, id);
+```
+
+### 2. Gate a table in metadata
+
+Metadata rules are strings in the `BifrostQL:Metadata` array inside `appsettings.json`. To hold every write to `dbo.products` for a `manager` and stop requesters from approving their own edits, add one rule:
+
+```json
+{
+  "BifrostQL": {
+    "Metadata": [
+      "dbo.products { approval: enabled; approver-role: manager; self-approve: false }"
+    ]
+  }
+}
+```
+
+On PostgreSQL, write `public.products` in place of `dbo.products`. Keep these rule limits in mind:
+
+- `approver-role` takes a single role name, matched case-insensitively; comma-separated lists aren't split.
+- `self-approve` defaults to `true`, so any setup that needs two-person review (maker-checker) must set `self-approve: false` explicitly. With `self-approve: false`, a requester can't reject their own queued change either.
+- A table can't combine `approval: enabled` with [`operation-id`](/BifrostQL/guides/mutations/#operation-ids) (`optional` or `required`), the key that lets a client safely retry a write. The pending row and the operation-id record share one transaction, and the `PENDING_APPROVAL` answer would undo both.
+- A table can't combine `approval: enabled` with [`retain`](/BifrostQL/guides/retention/) (the retention rule that sets how long a row that is already soft-deleted is kept before it is deleted for good). Use one or the other; combining them stops the model from loading (see [Invalid metadata rules](#invalid-metadata-rules)).
+- A nested `sync` or `save` writes ungated tables in the tree right away while gated ones wait; see [Batch mutations and nested saves](#batch-mutations-and-nested-saves).
+- Approval guards writes made through BifrostQL; someone with a direct SQL login to the database can still go around it.
+
+You don't need extra dependency-injection registration. Both `AddBifrostQL` and `AddBifrostEndpoints` wire up the approval gate automatically.
+
+## Walk through a price change
+
+The examples below use the shop database from [Quickstart](/BifrostQL/getting-started/) (`customers`, `products`, `orders`, `order_items`) with `pending_changes` added. Your own table works the same way; swap in its schema, table name, and primary key. Product `1` is the Trail tent at `$249.00`.
+
+Once any table is gated, BifrostQL adds two root mutations to the GraphQL schema:
+
+```graphql
+approve(pendingChangeId: ID!): Boolean!
+reject(pendingChangeId: ID!, reason: String!): Boolean!
+```
+
+### Dana submits a mistyped price
+
+Dana wants to mark the Trail tent down to `229` for the weekend, and types `22.90` instead:
+
+```graphql
+mutation {
+  products(update: { id: 1, price: 22.90 })
+}
+```
+
+BifrostQL commits one `pending` row to `pending_changes`, skips the `UPDATE` on `dbo.products`, and returns HTTP 200 with a `PENDING_APPROVAL` error (see [Error codes](/BifrostQL/reference/graphql-api/#error-codes)):
+
+```json
+{
+  "data": {
+    "products": null
+  },
+  "errors": [
+    {
+      "message": "Change to 'dbo.products' requires approval: it was submitted as a pending change (state 'pending') and is pending approval — it is not applied until approved.",
+      "extensions": {
+        "code": "PENDING_APPROVAL",
+        "codes": [
+          "PENDING_APPROVAL",
+          "BIFROST_EXECUTION_ERROR"
+        ]
+      }
+    }
+  ]
+}
+```
+
+`PENDING_APPROVAL` means the change is saved in the queue. A client should display a "waiting for approval" state and shouldn't send the mutation again, because retrying queues a second pending row.
+
+Querying product `1` by its primary key with `_primaryKey` ([Looking up a row by primary key](/BifrostQL/guides/queries/#looking-up-a-row-by-primary-key)) confirms the live price hasn't changed. `DECIMAL` values come back as strings:
+
+```graphql
+{
+  products(_primaryKey: ["1"]) {
+    data {
+      id
+      name
+      price
+    }
+  }
+}
+```
+
+```json
+{
+  "data": {
+    "products": {
+      "data": [
+        {
+          "id": 1,
+          "name": "Trail tent",
+          "price": "249.00"
+        }
+      ]
+    }
+  }
+}
+```
+
+BifrostQL emits no webhooks, `IMutationObserver` notifications (in-process C# hooks that react to committed writes), workflow triggers, or change-data-capture (CDC) outbox events when it diverts a write. Reviewers find waiting changes by querying `pending_changes`, or through a polling or notification job you run in the host.
+
+### Priya inspects the queue
+
+The `PENDING_APPROVAL` error doesn't include the new queue id, so read it from `pending_changes` before calling `approve` or `reject`. Priya queries `pending_changes` for rows waiting in state `pending`:
+
+```graphql
+{
+  pending_changes(filter: { state: { _eq: "pending" } }) {
+    data {
+      id
+      table
+      op
+      intended_payload
+      requester
+      state
+    }
+    total
+  }
+}
+```
+
+```json
+{
+  "data": {
+    "pending_changes": {
+      "data": [
+        {
+          "id": "1",
+          "table": "dbo.products",
+          "op": "update",
+          "intended_payload": "{\"price\":22.9,\"id\":1}",
+          "requester": "dana",
+          "state": "pending"
+        }
+      ],
+      "total": 1
+    }
+  }
+}
+```
+
+Because `id` is a `BIGINT`, GraphQL returns it as a string (`"1"`). Both `approve` and `reject` take this `pending_changes.id` instead of the product id inside `intended_payload`; on this fresh queue table, Dana's first change gets id `"1"` and the corrected update later gets `"2"`. Here `intended_payload` holds only `price` and `id` because `dbo.products` has no tenant or audit columns; on a table with tenant or audit columns, those values are already filled into the payload.
+
+If Sam (`clerk`) runs the same query, BifrostQL returns `"data": []` and `"total": 0` with no error, because Sam neither requested this change nor holds `manager` to review `dbo.products`. Sam still sees changes Sam requested (see [Queue access and lifecycle](#queue-access-and-lifecycle) for the visibility rules).
+
+### Dana can't self-approve, and Priya rejects
+
+Dana holds `manager`, so Dana tries approving change `1`:
+
+```graphql
+mutation {
+  approve(pendingChangeId: 1)
+}
+```
+
+Because `self-approve` is `false`, BifrostQL refuses it with `BIFROST_EXECUTION_ERROR`:
+
+```json
+{
+  "data": null,
+  "errors": [
+    {
+      "message": "The requester cannot approve their own change.",
+      "extensions": {
+        "code": "BIFROST_EXECUTION_ERROR",
+        "codes": [
+          "BIFROST_EXECUTION_ERROR"
+        ]
+      }
+    }
+  ]
+}
+```
+
+Dana can't reject their own change either. Because `reject` runs the same checks as `approve`, setting `self-approve: false` stops a requester from taking back a queued edit, so another reviewer has to reject it.
+
+If Sam tries to approve it, BifrostQL refuses the call with `BIFROST_EXECUTION_ERROR` (`The caller is not an approval-role holder.`) because Sam doesn't hold `manager`.
+
+Priya spots the typo and rejects change `1` with a reason:
+
+```graphql
+mutation {
+  reject(pendingChangeId: 1, reason: "Missing a digit?")
+}
+```
+
+```json
+{
+  "data": {
+    "reject": true
+  }
+}
+```
+
+Sending an empty or whitespace `reason` fails with `BIFROST_EXECUTION_ERROR`, because the reason is the audit record of why the write never ran. The Trail tent stays at `"249.00"`.
+
+### Dana submits 229, and Priya approves
+
+Dana sends `mutation { products(update: { id: 1, price: 229 }) }`. Priya reads the new id from `pending_changes` and approves change `2`:
+
+```graphql
+mutation {
+  approve(pendingChangeId: 2)
+}
+```
+
+```json
+{
+  "data": {
+    "approve": true
+  }
+}
+```
+
+Querying product `1` now returns `"price": "229.00"`. Querying `pending_changes` with `sort: [id_asc]` ([Sorting](/BifrostQL/guides/queries/#sorting)) shows the full audit trail on both rows:
+
+```graphql
+{
+  pending_changes(sort: [id_asc]) {
+    data {
+      id
+      state
+      approver
+      decided_at
+      reason
+    }
+  }
+}
+```
+
+```json
+{
+  "data": {
+    "pending_changes": {
+      "data": [
+        {
+          "id": "1",
+          "state": "rejected",
+          "approver": "priya",
+          "decided_at": "2026-12-31T20:14:58.5402969+00:00",
+          "reason": "Missing a digit?"
+        },
+        {
+          "id": "2",
+          "state": "approved",
+          "approver": "priya",
+          "decided_at": "2026-12-31T20:14:58.6511835+00:00",
+          "reason": null
+        }
+      ]
+    }
+  }
+}
+```
+
+`approver` is who decided, `decided_at` is when they decided, and an approved row leaves `reason` as `null`. Requesters check the outcome by querying their own rows in `pending_changes` and looking at `state`. Trying to approve or reject either row again fails with `BIFROST_EXECUTION_ERROR`.
+
+## When a write fails at approval
+
+BifrostQL doesn't check a queued write against database constraints until someone approves it. For example, an update setting `price` to `-5` on a table with `CHECK (price > 0)` queues in `pending_changes` like any other edit.
+
+When Priya approves a change that violates a database rule, the write runs, the database refuses it, and the entire transaction rolls back. The queue row stays `pending` with `approver` and `decided_at` still `null`, and `approve` returns the write's own error:
+
+- A failed `CHECK` constraint returns code `CHECK_VIOLATION` with `"The change does not satisfy a rule the database checks."`
+- A blocked delete, such as deleting a customer who still has orders, returns code `FOREIGN_KEY_VIOLATION` with `"This Customers record is still referenced by Orders (Customer ID). Delete or reassign those Orders first."`
+
+The same rollback happens when a queued `update` or `delete` writes no row by the time someone approves it, because the row is gone, a condition or concurrency token no longer matches, or the row is out of the requester's reach. In that case, `approve` returns code `CONFLICT` (full message in [Error codes and messages](#error-codes-and-messages)). No decision is recorded: `state` stays `pending`, and `approver` and `decided_at` stay `null`.
+
+For updates, only a table with [`concurrency-token`](/BifrostQL/guides/mutations/#optimistic-concurrency) checks whether the row changed while it waited. On those tables, the queued update keeps the version the requester read, and `approve` answers `CONFLICT` when the row has moved on. Without a concurrency token, approving a queued update overwrites a later edit of the same column.
+
+A queued delete preserves every match condition from the requester's mutation. For example, if someone queues `orders(delete: { id: 1, status: "draft" })` and the order's status changes before review, approving it deletes no row, returns `CONFLICT`, and leaves the change `pending`.
+
+An update that sets the values the row already holds still matches the row and is approved as usual. On SQL Server, an insert that an `INSTEAD OF` trigger drops still counts as written, so that change is marked `approved`.
+
+Whenever a failed write leaves the queue row `pending`, the reviewer can either reject it with a reason asking the requester for a valid edit, or leave it pending and call `approve` again once the row can be written.
+
+## Invalid metadata rules
+
+When an approval rule is invalid, the host starts and every request to that endpoint returns HTTP 200 with one error: `The server's BifrostQL configuration is invalid; an operator must correct it. The server log names the problem.` This happens if `approval` isn't `enabled`, `approver-role` is missing, `self-approve` isn't a recognized boolean token, or `operation-id` or `retain` is set on the same table. Check the server log for the table, the key, and what's wrong, for example `dbo.products [approval]: 'yes' - 'approval' on 'dbo.products' must be 'enabled'`.
+
+## How approval replays the write
+
+When BifrostQL diverts a write, it stores the transformed payload alongside a small snapshot of the requester's identity: `user_id`, `roles`, `permissions`, the `tenant-context-key` claim, and the [`user-audit-key`](/BifrostQL/guides/modules/#audit-columns) claim (which names the claim written into audit columns). When an approver accepts the row, BifrostQL replays that write through the normal write pipeline under the requester's snapshot.
+
+Audit columns and change history always name the requester, never the approver. `created-by`, `updated-by`, `deleted-by`, and change-history records reflect who asked for the change. The approver appears only in `pending_changes.approver` and `decided_at`, and the approver's permissions never widen what the replayed write can do.
+
+Table rules run again at approval time. Tenant scoping, row scope (when backed by those stored claims), soft delete, and state-machine checks all apply to the replayed write. If the requester supplied a reason for a state-machine transition, replay writes that reason to the state audit row. For a delete, replay keeps every match condition the requester sent, while the table's metadata still decides whether the approved delete is hard or soft: on a soft-delete table, it runs as a soft delete.
+
+Passing `_hardDelete` (the flag that bypasses soft delete) on a table with `approval: enabled` fails with `ACCESS_DENIED` and queues nothing. For example, on `dbo.orders` BifrostQL answers `"Hard delete on 'dbo.orders' is not available: deletes of this table wait for approval, and an approved delete is a soft delete. Send the delete without '_hardDelete'."` The same refusal applies to a single delete, `<table>_batch`, and `delta` (change-set) mutations.
+
+Field encryption doesn't run again on replay. BifrostQL encrypts the column before queuing the write, so `intended_payload` already holds ciphertext and approval writes those encrypted bytes unchanged. A reviewer can't read an encrypted column's new value in the queue, while every other column in the payload stays readable there alongside the requester's roles and permissions.
+
+Custom claims outside those five stored keys and the raw authentication principal are never saved or replayed. That means custom transformers, claim-based [`auto-filter`](/BifrostQL/reference/metadata-keys/#security) rules, and row-level [`policy-row-scope`](/BifrostQL/guides/authorization/) expressions won't see any other claim during replay.
+
+Two reviewers who approve the same row at the same moment can't apply the change twice. The replayed write and the `pending` to `approved` update share one transaction guarded by `WHERE state = 'pending'`. One reviewer succeeds; the second transition affects zero rows, rolls the replayed write back, and returns `BIFROST_EXECUTION_ERROR`.
+
+## Who may decide
+
+`approve` and `reject` run the same authorization checks, in this order:
+
+1. After loading the row, BifrostQL checks that the caller's `tenant-context-key` claim equals `pending_changes.tenant`. Three cases return the same not-found error as an unknown id, so callers can't probe ids in other tenants:
+   - The row belongs to another tenant.
+   - The row has a tenant, and the caller has no tenant claim.
+   - The row's `tenant` column disagrees with its stored `requester_context`.
+
+   If a change was queued without a tenant, a reviewer with a tenant claim won't see it in the queue, yet this tenant check doesn't stop them from deciding it if they know the id; the other checks still apply.
+2. BifrostQL refuses a row whose `requester` column is null, because it can't verify self-approval or replay identity without one.
+3. BifrostQL refuses a row that is already `approved`, `rejected`, or `expired`.
+4. When `self-approve: false`, BifrostQL compares the decider's `user_id` now with the requester's `user_id` stored in `pending_changes.requester`, and refuses the call if they match. Pointing `user-audit-key` at another claim such as `email` changes only the audit columns and doesn't let a requester approve their own change.
+5. The caller must hold the table's configured `approver-role`.
+6. The caller must pass the target table's authorization policy for the queued operation (`insert` checks `create`, `update` checks `update`, `delete` checks `delete`).
+
+Because `reject` runs the exact same checks, a caller who can't approve a change can't reject it either.
+
+Viewing a row in `pending_changes` and deciding it check different permissions on the target table. Queue visibility (see [Queue access and lifecycle](#queue-access-and-lifecycle)) requires `read` permission on the target table, while `approve` and `reject` check the queued write verb (`create`, `update`, or `delete`). A reviewer who can read a table without `delete` permission sees a pending delete in the queue, yet `approve` and `reject` refuse it.
+
+## Queue access and lifecycle
+
+Every row in `pending_changes` starts in `pending` and makes at most one final transition: `pending → approved`, `pending → rejected`, or `pending → expired`. Once a row reaches a final state, no later decision can change it, and two concurrent decisions can't both succeed.
+
+On every endpoint that serves it, a table named `pending_changes` with the queue's columns is written only by the approval engine and is read-only across every API surface, regardless of its own metadata and even when no table is approval-gated. Every write through BifrostQL is refused with `ACCESS_DENIED`: GraphQL insert, update, and delete; batch and bulk mutations; nested `sync` and `save`; filtered updates; file mutations; and protocol adapters and Model Context Protocol (MCP) calls. That includes a `retain` or `ttl` purge of `pending_changes` itself: clean it up with your own SQL. That guard is the same one protecting change-history and deferred-effects tables. Only the approval gate inserts rows into `pending_changes`, and only `approve`, `reject`, and `ExpireAsync` transition them.
+
+Reads stay open so requesters and reviewers can inspect the queue, and BifrostQL enforces two rules together on every read surface (regardless of which filter transformers the host registered). A row must pass both:
+
+- The row's `tenant` must match the caller's tenant claim (`tenant-context-key`). A caller with no tenant claim sees only rows queued without a tenant (`tenant IS NULL`).
+- Inside that tenant, the caller must either be the requester (`requester` equals their `user_id`) or be able to review the target table (holding its `approver-role` and `read` permission). On an endpoint without `approval`, a caller reads only their own changes. On a host that allows unauthenticated reads, an anonymous caller has no `user_id` and no roles, so there is nothing they may review and they see no rows.
+
+Because `pending_changes` holds intended payloads and requester roles and permissions, a tenant member who is neither the requester nor a reviewer for that table sees empty `data` and `total: 0` with no error. Adding a read policy on `pending_changes` (for example `policy-actions: read[manager]`) narrows reads further, and `approve` and `reject` don't require any write grant on `pending_changes`.
+
+## Batch mutations and nested saves
+
+:::caution[Mixed nested saves apply in part]
+In a nested `sync` or `save` without an operation id, BifrostQL writes ungated tables in the tree right away while gated tables wait in `pending_changes`. Gate every table in the tree if the whole change has to wait for review.
+:::
+
+Each action in a gated batch (`products_batch`, or `<table>_batch` on any gated table) writes its own row into `pending_changes` inside the batch transaction. None of the target writes apply, and after committing the pending rows the batch returns one `PENDING_APPROVAL` error. For example, a `products_batch` with one update and one insert queues two pending rows (one `update`, one `insert`) and leaves `products` untouched. Reviewers approve or reject each queued row individually.
+
+Nested graph mutations (`sync` and `save`, which write a parent row and its nested child rows in one request) evaluate each table in the tree on its own. For example, if the parent table is ungated and a child table is gated, the parent commits right away while the child waits in the queue. Even when every table in the tree is gated, reviewers approve each queued row on its own instead of approving the tree as a unit.
+
+If a nested `save` that records an operation id touches any approval-gated table, BifrostQL refuses it with `OPERATION_ID_UNSUPPORTED` and rolls back the entire request. Neither the ungated tables nor `pending_changes` get a row.
+
+## Expiry
+
+BifrostQL ships no expiry sweeper and no expiry-window metadata key, and approval never infers expiry from a timestamp. With the optional `requested_at` column from step 1, the database fills the timestamp on every held write, approving still works, and you can sort or filter the queue by age:
+
+```graphql
+{
+  pending_changes(filter: { state: { _eq: "pending" } }, sort: [requested_at_asc]) {
+    data {
+      id
+      requester
+      requested_at
+    }
+  }
+}
+```
+
+When your app needs stale requests to lapse, call `ApprovalDecisionService.ExpireAsync` on your own schedule. `ExpireAsync` uses the same `WHERE state = 'pending'` guard as `approve` and `reject`, moving a `pending` row to `expired`, setting `approver` to `NULL`, setting `decided_at` to UTC now, and recording your `reason`. Passing a null, empty, or whitespace reason throws `ArgumentException` (`"An expiry reason is required."`), and calling `ExpireAsync` on an already-decided row throws `BifrostExecutionError`.
+
+`ApprovalDecisionService` isn't registered directly in dependency injection. Instead, the background service below injects `PathCache<Inputs>` (BifrostQL's per-endpoint cache of the loaded model and connection registered by `AddBifrostQL`) and reads `"model"` (`IDbModel`) and `"connFactory"` (`IDbConnFactory`) from it. Because the job reads `pending_changes` with raw SQL, it finds and expires old rows across every tenant. `ExpireAsync` checks no caller identity, tenant, `self-approve`, `approver-role`, or target-table policy, so only trusted host code may call it:
+
+```csharp
+using BifrostQL.Core.Model;
+using BifrostQL.Core.Modules.Approval;
+using BifrostQL.Core.Resolvers;
+using BifrostQL.Core.Schema;
+using GraphQL;
+
+public sealed class PendingChangeExpiryJob(
+    PathCache<Inputs> paths,
+    IMutationIntentExecutor mutations,
+    ILogger<PendingChangeExpiryJob> log) : BackgroundService
+{
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromHours(1));
+        do
+        {
+            try { await ExpireStaleAsync(stoppingToken); }
+            catch (Exception e) when (e is not OperationCanceledException) { log.LogError(e, "Expiring pending changes failed"); }
+        }
+        while (await timer.WaitForNextTickAsync(stoppingToken));
+    }
+
+    private async Task ExpireStaleAsync(CancellationToken token)
+    {
+        var inputs = await paths.GetFirstValueAsync()
+            ?? throw new InvalidOperationException("No BifrostQL endpoint is configured.");
+        var model = (IDbModel)inputs["model"]!;
+        var connections = (IDbConnFactory)inputs["connFactory"]!;
+
+        var stale = new List<long>();
+        await using (var connection = connections.GetConnection())
+        {
+            await connection.OpenAsync(token);
+            await using var command = connection.CreateCommand();
+            command.CommandText = """
+                SELECT id FROM dbo.pending_changes
+                WHERE state = 'pending' AND requested_at < DATEADD(day, -7, SYSDATETIMEOFFSET())
+                """;
+            await using var reader = await command.ExecuteReaderAsync(token);
+            while (await reader.ReadAsync(token))
+                stale.Add(reader.GetInt64(0));
+        }
+
+        var decisions = new ApprovalDecisionService(model, connections, mutations);
+        foreach (var id in stale)
+        {
+            try { await decisions.ExpireAsync(id, "No decision within 7 days", token); }
+            catch (BifrostExecutionError e) { log.LogWarning(e, "Pending change {Id} was not expired", id); }
+        }
+    }
+}
+```
+
+Register the job in `Program.cs` with `builder.Services.AddHostedService<PendingChangeExpiryJob>();`. The SQL above uses SQL Server syntax; on PostgreSQL, write `requested_at < now() - interval '7 days'` against `public.pending_changes`. On a multi-endpoint host, look up the target endpoint with `await paths.GetValueAsync("/graphql/sales")` and pass `endpoint: "/graphql/sales"` to `ApprovalDecisionService`.
+
+## Retention
+
+A table with `approval: enabled` can still use [`ttl`](/BifrostQL/guides/retention/) (the retention rule that purges a live row once the period you set after a timestamp column on the row has passed). Each purge waits in `pending_changes` for a reviewer like any other delete. While a pending purge is waiting, later passes won't queue a second entry for the same row.
+
+When a reviewer approves a purge, BifrostQL deletes the row and clears its values from change history and the undo store. If a reviewer rejects it, the next retention pass queues the row again.
+
+If the retention rule no longer marks the row for purge by the time someone calls `approve`, BifrostQL returns `CONFLICT` and leaves the change `pending` so a reviewer can reject it (full message in [Error codes and messages](#error-codes-and-messages)).
+
+A table with `visibility: hidden` and `approval: enabled` has no fields of its own in the schema, so its changes come from `ttl` purges. The table itself stays out of the schema, while `approve` and `reject` are still in the schema even when the only table with approval is hidden. A caller who holds that table's `approver-role` and whose policy lets them read the table finds its changes in `pending_changes`, with the stored values, and decides them with `approve` or `reject`, as for a published table. Requesters still see their own changes. To anyone without `approver-role`, `approve` and `reject` answer `"The approval target table is unavailable."`, the same error as for a table that doesn't exist. In versions up to NuGet 0.4.1326, a hidden table's change can't be decided.
+
+If your host constructs `ApprovalDecisionService` directly, set its `Reader` property so it can approve retention purges.
+
+## Approval gating versus deferred effects
+
+| Aspect | Approval gating | [Deferred effects](/BifrostQL/guides/deferred-effects/) |
+|---|---|---|
+| Is the data live before review? | No. The target table stays untouched until approved. | Yes. The write commits right away and ordinary reads see it. |
+| What waits for review? | The row mutation itself waits in `pending_changes`. | Downstream CDC events wait in the outbox (`hold-events: until-approved`), which webhook and message-bus delivery read from. |
+| What happens on rejection? | The queue row stays marked `rejected` with its reason, and the write never runs. | BifrostQL runs a compensating undo against the live data. |
+| When should you use it? | Use this when unapproved values must stay invisible in the target table. | Use this when data must go live right away while external side effects wait for human confirmation. |
+
+## Reference
+
+### Metadata keys
+
+| Key | Type | Valid values | Default | Required |
+|---|---|---|---|---|
+| `approval` | string | `enabled` | none (ungated) | Yes, to opt in |
+| `approver-role` | string | One role name, matched case-insensitively | none | Yes, when `approval: enabled` is set |
+| `self-approve` | boolean token | Truthy: `true`, `yes`, `on`, `1`, `enabled`. Falsy: `false`, `no`, `off`, `0`, `disabled` (case-insensitive). | `true` | No |
+
+See the [Approval metadata keys reference](/BifrostQL/reference/metadata-keys/#approval) for the full validator contract.
+
+### Error codes and messages
+
+When `approve` or `reject` refuses the decision itself, it returns GraphQL error code `BIFROST_EXECUTION_ERROR` and the error message tells the refusals apart. When `approve` accepts the decision and replays the write, yet the write fails (a missing row or a database rule violation), the change stays `pending` and `approve` returns the write's own error code and message.
+
+| Operation | Condition | Error code | Error message |
+|---|---|---|---|
+| Gated write (`insert`, `update`, `delete`, `<table>_batch`) | A gated write is diverted to the queue. | `PENDING_APPROVAL` | `Change to '<table>' requires approval: it was submitted as a pending change (state 'pending') and is pending approval — it is not applied until approved.` |
+| Direct write to `pending_changes` | A client writes directly to the queue table. | `ACCESS_DENIED` | `Access denied: the approval queue is written only by approve and reject.` |
+| Delete with `_hardDelete` (single delete, `<table>_batch`, or `delta`) | A caller passes `_hardDelete` on a table with `approval: enabled`; nothing is queued. | `ACCESS_DENIED` | `Hard delete on '<table>' is not available: deletes of this table wait for approval, and an approved delete is a soft delete. Send the delete without '_hardDelete'.` |
+| Nested `save` with operation id | The request touches an approval-gated table. | `OPERATION_ID_UNSUPPORTED` | `This write requires approval, so it cannot record an operation id.` |
+| `approve`, `reject` | The id doesn't exist, the caller is in another tenant, the caller has no tenant claim on a tenant row, or the row `tenant` disagrees with `requester_context`. | `BIFROST_EXECUTION_ERROR` | `The pending change was not found.` |
+| `approve`, `reject` | The stored `requester` column is null. | `BIFROST_EXECUTION_ERROR` | `The pending change is missing its requester identity.` |
+| `approve`, `reject`, `ExpireAsync` | The row is already `approved`, `rejected`, or `expired`. | `BIFROST_EXECUTION_ERROR` | `The pending change has already been decided.` |
+| `approve` | Another reviewer decided or removed the change while this approval was running; the replayed write rolls back. | `BIFROST_EXECUTION_ERROR` | `The pending change could not be transitioned to approved (it was already decided or removed); the approval is refused and the replayed write is rolled back.` |
+| `approve`, `reject` | `self-approve` is `false` and the decider's `user_id` equals `requester`. | `BIFROST_EXECUTION_ERROR` | `The requester cannot approve their own change.` |
+| `approve`, `reject` | The target table doesn't exist, or has `visibility: hidden` and the caller doesn't hold its `approver-role`. | `BIFROST_EXECUTION_ERROR` | `The approval target table is unavailable.` |
+| `approve`, `reject` | The caller doesn't hold the table's `approver-role` on a published table. | `BIFROST_EXECUTION_ERROR` | `The caller is not an approval-role holder.` |
+| `approve`, `reject` | The target table policy denies `create`, `update`, or `delete`. | `BIFROST_EXECUTION_ERROR` | `The caller is not authorized to approve this change.` |
+| `approve`, `reject` | The target table policy throws `InvalidOperationException` during evaluation. | `BIFROST_EXECUTION_ERROR` | `The approval policy could not be evaluated.` |
+| `reject` | The `reason` argument is empty or whitespace. | `BIFROST_EXECUTION_ERROR` | `A rejection reason is required.` |
+| `approve` | A queued `update` or `delete` writes no row because the row is gone, a condition or concurrency token no longer matches, or the row is out of the requester's reach; the change stays `pending`. | `CONFLICT` | `The change wrote no row, so it was not applied and is still pending. Its row may be gone, changed since the request, or out of the requester's reach. Reject the change, or approve it again once the row can be written.` |
+| `approve` | A queued retention purge no longer matches its retention rule when approved; the change stays `pending`. | `CONFLICT` | `The retention rule does not purge this row now, so the change was not applied and is still pending. Reject the change.` |
+| `approve` | The decision passes all checks, yet the replayed write fails a database rule (for example a `CHECK` or foreign-key constraint); the transaction rolls back and the change stays `pending`. | Write's own code (for example `CHECK_VIOLATION` or `FOREIGN_KEY_VIOLATION`) | Write's own message (for example `The change does not satisfy a rule the database checks.`) |
+
+## Related
+
+- [Deferred and Reversible Change Sets](/BifrostQL/guides/deferred-effects/): use this when writes should go live right away while downstream events wait for review.
+- [Metadata-Defined State Machines](/BifrostQL/guides/state-machines/): define allowed state transitions and audit reasons on your tables.
+- [Authorization Policies](/BifrostQL/guides/authorization/): configure the table policies evaluated on every `approve` and `reject` call.
+- [Approval Metadata Keys](/BifrostQL/reference/metadata-keys/#approval): see the full validator contract for `approval`, `approver-role`, and `self-approve`.

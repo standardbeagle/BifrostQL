@@ -1,0 +1,504 @@
+---
+title: "State Machines: Enforce Row Status Transitions"
+description: "Enforce allowed row status transitions in BifrostQL metadata with role grants, separation of duties, _availableTransitions queries, and audit logging."
+---
+
+import DemoVideo from '../../../components/DemoVideo.astro';
+
+An invoice moves from `draft` to `sent` to `paid`, and once it's paid, callers shouldn't be able to flip it back to `draft`. BifrostQL state-machine rules enforce which status changes are legal and who can make them on every write that goes through BifrostQL; scripts writing straight to the database aren't checked. Because a state machine guards only the status column, pair it with [authorization policies](/BifrostQL/guides/authorization/#close-a-row-to-further-writes) when a paid row also needs protection against edits to other columns or deletes.
+
+<DemoVideo
+  scene="invoice-state"
+  title="An invoice can't be un-paid"
+  description="Ana from accounts marks an invoice paid, and Sam's script can't send it back to draft."
+/>
+
+## Add a state machine to `invoices`
+
+To run these examples, you need:
+
+- **The SQL Server `shop` database:** The sample database from the [Quickstart](/BifrostQL/getting-started/#install) already has a `customers` table with ids 1, 2, and 3.
+- **Ana (`accounts`):** Ana is signed in with the `accounts` role and the mapped user id `ana`.
+- **Sam (`sales`):** Sam is signed in with the `sales` role, and is needed only where this page compares roles.
+
+BifrostQL reads a caller's roles from the `roles` key and the audit row's user id from the `user_id` key of the mapped identity. Configure [JWT bearer tokens](/BifrostQL/guides/authentication/#jwt-bearer-tokens) or local login in [Authentication](/BifrostQL/guides/authentication/) to issue those claims. Send every GraphQL request below to `/graphql`, and restart the host after any change to `BifrostQL:Metadata` so BifrostQL reloads the rules.
+
+Create `dbo.invoices` with a database `DEFAULT` on `status` matching your initial state, because BifrostQL doesn't fill in `initial-state` when an insert leaves the column out, and seed the four sample rows:
+
+```sql
+CREATE TABLE dbo.invoices (
+  id INT IDENTITY PRIMARY KEY,
+  customer_id INT NOT NULL REFERENCES customers(id),
+  number NVARCHAR(20) NOT NULL,
+  total DECIMAL(10,2) NOT NULL,
+  status NVARCHAR(20) NOT NULL DEFAULT 'draft'
+);
+
+INSERT INTO dbo.invoices (customer_id, number, total, status) VALUES
+  (1, 'INV-1001', 313.00, 'paid'),
+  (2, 'INV-1002', 64.50, 'sent'),
+  (3, 'INV-1003', 32.00, 'sent'),
+  (1, 'INV-1004', 249.00, 'draft');
+```
+
+Now add the state-machine rule in `appsettings.json` under [`BifrostQL:Metadata`](/BifrostQL/reference/configuration/#metadata-rule-syntax) (BifrostQL's CSS-like table configuration rules), then restart the host. Every state-machine table needs four required keys together: `state-column`, `initial-state`, `states`, and `transitions`.
+
+```json
+{
+  "BifrostQL": {
+    "Metadata": [
+      "dbo.invoices { state-column: status; initial-state: draft; states: draft,sent,paid,void; transitions: draft->sent[sales,accounts]|sent->paid[accounts]|draft->void[accounts]|sent->void[accounts] }"
+    ]
+  }
+}
+```
+
+Later rules on this page are wrapped across multiple lines for readability; each rule is still one string in the `Metadata` array, and `...` stands for the keys the table already has.
+
+Inside `transitions`, each entry has the shape `from->to[grants]` (with an optional `@event` suffix for [audit logs](#record-an-audit-trail) and workflow triggers):
+
+- `from->to` names the source and target states, both declared in `states`.
+- `[grants]` is optional and lists comma-separated roles or permissions; omit it to allow any caller who passes table policy.
+
+Both `|` and `;` separate transitions. Because `;` ends a property in a metadata rule, it works only when the whole value stands in backticks, which tells BifrostQL to take the value as is. Nothing leads out of `paid`: you leave outgoing transitions off the list instead of writing a deny rule.
+
+## Try an allowed move and a refused move
+
+In the seeded table, invoice 1 is `paid`, invoices 2 and 3 are `sent`, and invoice 4 is `draft`. BifrostQL records each transition in `audit_log`; if that table doesn't exist yet, the move still succeeds and the host logs a failed audit write (see [Record an audit trail](#record-an-audit-trail)).
+
+Ana (`accounts`) marks invoice 2 as `paid`:
+
+```graphql
+mutation {
+  invoices(update: { id: 2, status: "paid" })
+}
+```
+
+Because `sent->paid[accounts]` allows `accounts`, BifrostQL updates the row and returns its primary key:
+
+```json
+{
+  "data": {
+    "invoices": 2
+  }
+}
+```
+
+Now have Ana try to move paid invoice 1 back to `draft`. Because nothing leads out of `paid`, BifrostQL refuses the write:
+
+```graphql
+mutation {
+  invoices(update: { id: 1, status: "draft" })
+}
+```
+
+```json
+{
+  "errors": [
+    {
+      "message": "State transition is not permitted.",
+      "locations": [
+        {
+          "line": 2,
+          "column": 3
+        }
+      ],
+      "path": [
+        "invoices"
+      ],
+      "extensions": {
+        "code": "VALIDATION_FAILED",
+        "codes": [
+          "VALIDATION_FAILED",
+          "BIFROST_EXECUTION_ERROR"
+        ]
+      }
+    }
+  ],
+  "data": {
+    "invoices": null
+  }
+}
+```
+
+The error omits the table, the states, and any missing grant, so from the answer alone Sam can't tell which of those blocked the write. Sam (`sales`) gets the exact same refusal when trying `sent->paid` without the `accounts` role, though Sam could send draft invoice 4 because `draft->sent[sales,accounts]` includes `sales` (leave invoice 4 in `draft` for now so you can inspect its available transitions in the next query). Older versions up to NuGet 0.4.1326 return `BIFROST_EXECUTION_ERROR` for refused transitions.
+
+Now that transitions are enforced, here is where to go next:
+
+- **Action buttons in a UI:** query [`_availableTransitions`](#query-the-allowed-next-states) so each caller only sees legal moves.
+- **Separation of duties:** add [`transition-not-by` and `transition-actors`](#block-self-approval-separation-of-duties) to stop callers from approving their own work.
+- **Audit trail:** record transitions to `audit_log` or a custom table, with optional reasons, in [Record an audit trail](#record-an-audit-trail).
+
+### If a rule is invalid
+
+When a state-machine rule has a typo, a missing required key, or a nonexistent column, the web host process still starts, though it runs no query on that endpoint. Every request gets HTTP 200 with one error: `The server's BifrostQL configuration is invalid; an operator must correct it. The server log names the problem.`
+
+Check the server log for a line that names the table, the key that is wrong, its value, and the reason:
+
+```text
+dbo.invoices [transitions]: 'draft->sendt' - 'sendt' is not in 'states'
+dbo.invoices [states]: '' - required key is missing
+dbo.invoices [initial-state]: 'drft' - 'drft' is not in 'states'
+dbo.invoices [state-column]: 'stauts' - state column does not exist
+```
+
+Fix the key in `appsettings.json` and restart the host.
+
+## Query the allowed next states
+
+Every table with a state machine exposes an `_availableTransitions` field (`[String!]`) that returns the target states the current caller can move each row to. Build UI action buttons from this list so users only see valid actions.
+
+When Ana queries `invoices` after marking invoice 2 `paid`:
+
+```graphql
+{
+  invoices {
+    data {
+      id
+      number
+      status
+      _availableTransitions
+    }
+  }
+}
+```
+
+Ana gets the transitions `accounts` can take from each row's current state, and `[]` on both paid invoices:
+
+```json
+{
+  "data": {
+    "invoices": {
+      "data": [
+        {
+          "id": 1,
+          "number": "INV-1001",
+          "status": "paid",
+          "_availableTransitions": []
+        },
+        {
+          "id": 2,
+          "number": "INV-1002",
+          "status": "paid",
+          "_availableTransitions": []
+        },
+        {
+          "id": 3,
+          "number": "INV-1003",
+          "status": "sent",
+          "_availableTransitions": ["paid", "void"]
+        },
+        {
+          "id": 4,
+          "number": "INV-1004",
+          "status": "draft",
+          "_availableTransitions": ["sent", "void"]
+        }
+      ]
+    }
+  }
+}
+```
+
+When Sam (`sales`) runs the same query, invoice 4 returns `["sent"]`. Invoice 3 returns `[]` because Sam holds no grant on `sent->paid` or `sent->void`, and invoices 1 and 2 return `[]` because nothing leads out of `paid`.
+
+A few details matter when building UIs around `_availableTransitions`:
+
+- **Empty list vs. `null`:** Terminal states and rows where the caller holds no qualifying grant return `[]`. A row whose state column is `null` or empty returns `null`.
+- **Admin role:** A caller holding the [admin role](#who-can-move-a-row) passes transition grant checks, while [separation-of-duties rules](#block-self-approval-separation-of-duties) about who may not approve still apply.
+- **Hidden author columns:** When a column policy hides an author column, the transitions guarded by that column drop out of the list. If the column uses `deny-mode: refuse` (which rejects reads of a denied column instead of masking it to `null`; see [Mask or refuse](/BifrostQL/guides/authorization/#mask-or-refuse)), BifrostQL refuses the `_availableTransitions` field itself.
+- **Stale reads:** The list is computed when the row is read and can go stale before the user acts. BifrostQL validates the mutation again under the row lock.
+
+## Who can move a row
+
+The qualifiers inside `[...]` are grants, matched the same way as `policy-actions` brackets: a grant can be a role or a permission, including permissions returned by a [grant resolver](/BifrostQL/guides/authentication/#loading-grants-per-request-igrantresolver) (for example `submitted->approved[orders.approve]`). A role and a permission with the same name both satisfy the qualifier.
+
+The role named in the model-wide selector `:root { policy-admin-role }` bypasses grant checks on declared transitions, matching the rest of the [authorization pipeline](/BifrostQL/guides/authorization/#the-admin-role). With no `policy-admin-role`, no role bypasses grants. Even the admin role can't take an undeclared transition like `paid->draft`, can't bypass [`transition-not-by`](#block-self-approval-separation-of-duties), and has client-sent [`transition-actors`](#who-moved-the-row-into-a-state) values dropped.
+
+The `_policyGrants` query field lists every grant name your policy rules use so profile editors can offer them (see [Ask first](/BifrostQL/guides/authorization/#ask-first)). It leaves out transition grants, so add any transition grant you want in that list under `:root { policy-extra-grants }`.
+
+## How every mutation type checks transitions
+
+State comparisons against `states`, `initial-state`, and `transitions` are case-insensitive. Each write stores the state with the spelling declared in `states`, whatever case the client sent, or the value stored in the lookup table when the column's values come from one. When a client sends the state column, blank, `null`, and unlisted values are refused; when an insert leaves the column out, the database `DEFAULT` from [setup](#add-a-state-machine-to-invoices) is stored without a state check.
+
+- **Inserts:** When an insert sends the state column, BifrostQL accepts only `initial-state`. When an insert leaves the column out, a [`transition-actors`](#who-moved-the-row-into-a-state) record still treats that insert as starting in `initial-state`.
+- **Updates and upserts:** An update (or an `upsert` that updates an existing row) reads the current row, compares its state to the requested state, and accepts only a declared transition. Updating other fields without sending the state column is allowed, and writing the current state back is allowed under the concurrency check below.
+- **Deletes:** State-machine rules don't apply to `delete` mutations, including soft-delete rewrites. Block deletes with `policy-actions` (for example `policy-actions: read,create,update`).
+- **Batches (`_batch` and `delta`):** Both `_batch` and `delta` (the [mutation](/BifrostQL/guides/mutations/#collection-diff-saves-delta) that sends inserts, updates, and deletes in one call) run inside one transaction, validate every row's transition, and roll back the entire batch on any illegal transition or `CONFLICT`. The error adds `extensions.actionIndex` (the 0-based index of the refused action). For example, when Ana (`accounts`) sends a batch that moves invoice 3 to `paid` and tries to move paid invoice 1 back to `draft`:
+
+  ```graphql
+  mutation {
+    invoices_batch(actions: [
+      { update: { id: 3, status: "paid" } },
+      { update: { id: 1, status: "draft" } }
+    ])
+  }
+  ```
+
+  BifrostQL refuses the batch with `State transition is not permitted.`, code `VALIDATION_FAILED`, and `extensions.actionIndex: 1`, and invoice 3 stays `sent`. On PostgreSQL, large batches of updates and deletes [share their statements](/BifrostQL/reference/bulk-batch-performance/#updates-and-deletes-with-a-state-machine); other engines write row by row.
+- **Nested `save` and `sync`:** The [`save`](/BifrostQL/guides/mutations/#explicit-ops-graph-saves-save) and [`sync`](/BifrostQL/guides/mutations/#reconcile-a-tree-sync) mutations, which write a parent row together with its child rows, validate each updated parent or child row against its stored state. One refused transition rolls back the whole tree.
+- **Filtered updates (`updateWhere`):** Filtered set-updates (available only where `filtered-update: enabled`) are refused on state-machine tables, even when changing a non-state column, with `Filtered update of 'dbo.invoices' is not available on a state-machine table — transitions validate per row. Use the batch mutation instead.` and code `BIFROST_EXECUTION_ERROR`.
+
+### Concurrent updates and `CONFLICT`
+
+The current-state read runs inside the update's transaction and takes the dialect's update lock (`WITH (UPDLOCK)` on SQL Server, `FOR UPDATE` on PostgreSQL and MySQL; SQLite serializes writers). A second writer targeting the same row waits instead of validating against stale state.
+
+The `UPDATE` also re-checks the loaded state in its `WHERE` clause (`state = <loaded state>`), including on same-state updates so writing `sent` over an invoice that just moved to `paid` can't slip through. If the row changed state or was deleted between the read and the write, the update affects zero rows, rolls back, and returns `CONFLICT`:
+
+```json
+{
+  "errors": [
+    {
+      "message": "The concurrency token no longer matches — the row was modified or removed since it was read. Reload and retry.",
+      "locations": [
+        {
+          "line": 2,
+          "column": 3
+        }
+      ],
+      "path": [
+        "invoices"
+      ],
+      "extensions": {
+        "code": "CONFLICT",
+        "codes": [
+          "CONFLICT",
+          "BIFROST_EXECUTION_ERROR"
+        ]
+      }
+    }
+  ],
+  "data": {
+    "invoices": null
+  }
+}
+```
+
+When you get `CONFLICT`, re-query the row (including `_availableTransitions`) to read its current state before retrying.
+
+## Block self-approval (separation of duties)
+
+When one person shouldn't approve their own work (separation of duties), add `transition-not-by` alongside `populate: created-by` and `:root { user-audit-key }`. The `dbo.claims` and `dbo.week_submissions` tables in this section look like `dbo.invoices`, plus a `created_by` column that holds the author's user id and, where the sample uses it, a nullable `submitted_by` text column. Here `populate: created-by` automatically stamps the caller's identity onto the column at insert, and `user-audit-key` names the identity claim that `populate: created-by`, `transition-not-by`, and `transition-actors` read:
+
+```text
+:root { user-audit-key: user_id }
+dbo.claims {
+  state-column: status;
+  initial-state: draft;
+  states: draft,submitted,approved;
+  transitions: draft->submitted|submitted->approved[manager];
+  transition-not-by: submitted->approved:created_by
+}
+dbo.claims.created_by { populate: created-by }
+```
+
+On `submitted->approved`, BifrostQL reads the row's `created_by` inside the update transaction and compares it with the caller's audit actor. The comparison ignores case and compares UUIDs and numbers by value.
+
+The author column must declare `populate: created-by` or be a [`transition-actors`](#who-moved-the-row-into-a-state) column recording the transition's `from` state. A client-writable column would let the author name someone else, and `updated-by` records the last editor rather than the author. Otherwise the configuration is invalid and the server log reports:
+
+```text
+dbo.claims [transition-not-by]: 'created_by' - author column must declare populate: created-by, or be a 'transition-actors' column recording the transition's from state
+```
+
+If the caller matches the stored author, BifrostQL refuses the move with `State transition is not permitted.` or with a custom sentence (see [Say what to do next](#say-what-to-do-next)). It fails closed: a caller with no audit actor, or a row whose author column is empty, is refused because separation can't be proved.
+
+`_availableTransitions` leaves out transitions a `transition-not-by` rule would refuse, and it reads those author columns on its own so your query doesn't need to select them (column policies on those columns still apply as noted under [Query the allowed next states](#query-the-allowed-next-states)).
+
+### Who moved the row into a state
+
+In `dbo.week_submissions`, a weekly timesheet starts as `submitted`, an approver can reopen it to `open` for edits or move it to `approved`, and a reopened week can be submitted again. `created_by` names only the row's creator: if Ana creates a week, an approver reopens it, and Sam resubmits it, a check on `created_by` alone would still let Sam approve their own submission.
+
+`transition-actors` records everyone who moved a row into a given state so `transition-not-by` can check that list too:
+
+```text
+:root { user-audit-key: user_id }
+dbo.week_submissions {
+  state-column: status;
+  initial-state: submitted;
+  states: open,submitted,approved;
+  transitions: submitted->open[approver]|open->submitted|submitted->approved[approver]|approved->open[approver];
+  transition-actors: submitted:submitted_by;
+  transition-not-by: submitted->approved:created_by, submitted->approved:submitted_by
+}
+dbo.week_submissions.created_by { populate: created-by }
+```
+
+`submitted_by` belongs to BifrostQL: create it as a nullable column with no database default (`jsonb` on PostgreSQL, `json` on MySQL, text elsewhere). It stores a JSON array of audit actors such as `["sam","appb"]`. Inside the write's transaction under the row lock:
+
+- An insert into `submitted` records `[caller]`, and an insert into any other state records `[]`; an insert that omits the state column counts as `initial-state`.
+- An update into `submitted` appends the caller to the array, and every other write keeps the array unchanged.
+- A `null` record stays `null` because earlier entrants are unknown, and an update into `submitted` by a caller with no audit actor sets it to `null`.
+- Any value the client sends for `submitted_by` is dropped on every write. An update that sends only this column is refused with `The update writes only a field the server records. Leave it out and send the fields to change.` and code `COLUMN_READ_ONLY`.
+
+A `transition-not-by` rule may name a `transition-actors` column on any transition leaving the state it records, and a transition may list multiple columns. For the approval above to succeed, the caller must be someone other than `created_by` and everyone recorded in `submitted_by`, using the same comparison as `created_by`. The record must be a nonempty JSON array of strings or numbers; if it is missing, empty, or unreadable, BifrostQL refuses the move for everyone with `State transition is not permitted.`.
+
+In this example, neither the creator nor anyone who ever submitted or resubmitted the week can approve it.
+
+> **Warning: Backfill existing rows before turning this rule on.** A row whose actor record is empty or `null` can't be approved by anyone through BifrostQL. Resubmitting the row doesn't repair it because `null` stays `null`. Before you add `transition-actors` to a table that already has rows, fill the column in SQL with a JSON array of the people who submitted each row (for example `["sam"]`). For any row nobody can vouch for, leave the record `null` and start a new submission, and make sure any external writer that inserts a row or moves it into the tracked state updates the actor array or sets it to `null`.
+
+The record stays on the row for as long as the row exists. Change history can't stand in for it, because history starts only when enabled and operators prune it.
+
+### Say what to do next
+
+By default, a `transition-not-by` refusal returns the generic message. Add `transition-not-by-messages` to give callers a clear sentence explaining why and what to do next, separating multiple rules with `|` because a sentence may contain commas:
+
+```text
+dbo.week_submissions {
+  ...
+  transition-not-by-messages: submitted->approved = You are recorded as this week's submitter, so another approver has to approve it.
+}
+```
+
+The custom sentence answers only a caller named by one of the rule's columns (the stored author or an actor in the record). Every other refusal keeps `State transition is not permitted.`, including an undeclared transition, a missing grant, an unknown author, an empty or missing record, and a caller with no audit actor. The error code stays `VALIDATION_FAILED`.
+
+## Record an audit trail
+
+BifrostQL supports two audit modes via `state-audit`:
+
+| Mode | When the row is written | If writing fails | Custom columns and reasons |
+| --- | --- | --- | --- |
+| `after-commit` (default) | BifrostQL writes to `audit_log` after the transition commits. | The transition stays committed and the host logs the failure. | BifrostQL writes only the default `audit_log` columns and accepts no `_transitionReason`. |
+| `in-transaction` | BifrostQL writes inside the update's transaction right after the row changes. | The transition rolls back with code `DATABASE_ERROR`. | You can map your own audit table and columns, including `from`, `to`, and `_transitionReason`. |
+
+The default after-commit audit writer writes nothing for `in-transaction` tables, while other transition observers still run after commit. In both modes, only a transition that changes a row from one state to another writes an audit entry; inserts and updates that leave the state unchanged write none.
+
+First, create the `audit_log` table with the columns BifrostQL writes:
+
+```sql
+CREATE TABLE audit_log (
+    audit_id      INT IDENTITY PRIMARY KEY,
+    tenant_id     INT NULL,
+    actor_user_id NVARCHAR(100) NULL,
+    action        NVARCHAR(200) NOT NULL,
+    entity_type   NVARCHAR(200) NOT NULL,
+    entity_id     NVARCHAR(200) NOT NULL,
+    summary       NVARCHAR(400) NULL,
+    created_at    DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME()
+);
+```
+
+By default, `summary` records `StateTransitioned`. To record named events instead, add an `@event` suffix to each transition by replacing the `dbo.invoices` string in the `Metadata` array of `appsettings.json`, then restart the host:
+
+```text
+dbo.invoices {
+  state-column: status;
+  initial-state: draft;
+  states: draft,sent,paid,void;
+  transitions: draft->sent[sales,accounts]@invoice.sent|sent->paid[accounts]@invoice.paid|draft->void[accounts]@invoice.voided|sent->void[accounts]@invoice.voided
+}
+```
+
+Now have Ana (`accounts`) mark invoice 3 as `paid` (it stayed `sent` when the earlier batch rolled back):
+
+```graphql
+mutation {
+  invoices(update: { id: 3, status: "paid" })
+}
+```
+
+After the transition commits, BifrostQL writes the row into `audit_log` itself, whether or not callers may read or insert into it. In versions after NuGet `0.4.1326`, `audit_log` is closed to API callers on a host where any table has a `state-column`, until a base rule names it without a wildcard, such as `dbo.audit_log { policy-actions: read }`. Give `read` only to people who should query the log, using a grant in brackets such as `read[auditor]`. For Ana's move of invoice 3, `audit_log` records `dbo.invoices.sent->paid`, `dbo.invoices`, `{"id":3}`, `ana`, and `invoice.paid`, plus the UTC timestamp.
+
+The table below lists every audit field, the default `audit_log` column it fills, and the value BifrostQL writes. Both audit modes use the first seven columns by default; the last three fields (`from`, `to`, and `reason`) are available when you map custom columns under [Commit the audit row with the transition](#commit-the-audit-row-with-the-transition).
+
+| Field | Default `audit_log` column | Value written |
+| --- | --- | --- |
+| `action` | `action` | The transition label formatted as `<schema>.<table>.<from>-><to>` (for example `dbo.invoices.sent->paid`). |
+| `entity` | `entity_type` | The schema-qualified table name (for example `dbo.invoices`). |
+| `entity-id` | `entity_id` | The row's full primary key serialized as a JSON object (for example `{"id":3}`), matching change history so composite keys include every key column. |
+| `actor` | `actor_user_id` | The caller's user ID (`"anonymous"` when absent), stored as a number when numeric. `:root { user-audit-key }` doesn't change this value. Use a text column when a user ID can be text. A numeric column refuses a text value, so in `after-commit` mode that audit row isn't written and the failure is logged. |
+| `tenant` | `tenant_id` | The request's tenant value (stored as a number when numeric). In `after-commit` mode it is written only when `tenant-context-key` resolves a non-null tenant; in `in-transaction` mode it is `null` when absent. |
+| `event` | `summary` | The transition's `@event` suffix, or `"StateTransitioned"` when `@event` is omitted. |
+| `at` | `created_at` | The UTC time of the write: formatted as `yyyy-MM-dd HH:mm:ss` in `after-commit` mode, and accepted by columns with or without a time zone in `in-transaction` mode. |
+| `from` | *(none)* | The state before the transition (`in-transaction` custom mapping only). |
+| `to` | *(none)* | The state after the transition (`in-transaction` custom mapping only). |
+| `reason` | *(none)* | The caller's `_transitionReason` text (described below), or `null` when omitted (`in-transaction` custom mapping only). |
+
+When an after-commit observer throws, BifrostQL catches the exception, leaves the committed transition in place, and logs a line like `State-transition observer BifrostQL.Server.StateTransitionAuditObserver threw on dbo.members pending->active.` with the exception.
+
+### Commit the audit row with the transition
+
+With `state-audit: in-transaction`, the audit insert shares the `UPDATE`'s database connection and transaction. If it fails, BifrostQL rolls the transition back and returns `This change could not be recorded in its audit log, so it was not made.` with code `DATABASE_ERROR`.
+
+This setting applies to single-row updates, upserts, `_batch`, `delta`, `save`, `sync`, and [server operations](/BifrostQL/guides/server-operations/) (C# code calling the pipeline directly), writing one audit row per transition. All three `state-audit*` keys can be set on `:root` as defaults for every state-machine table, and a table's own value wins:
+
+```text
+:root { state-audit: in-transaction }
+```
+
+With no `state-audit-columns`, BifrostQL writes to `audit_log` using all seven default columns from the table above, so `audit_log` needs a `tenant_id` column (nullable is fine) even when nothing in your database is tenanted. Without `tenant_id`, the configuration is invalid and the server log reports `[state-audit-columns]: 'tenant=tenant_id' - the column does not exist on 'audit_log'`.
+
+To write to a custom audit table or pick your own columns, add `state-audit-table` and `state-audit-columns` to the table's rule:
+
+```text
+dbo.members {
+  ...
+  state-audit: in-transaction;
+  state-audit-table: dbo.member_moves;
+  state-audit-columns: entity-id=member_key, actor=moved_by, from=old_status, to=new_status, at=moved_at, reason=reason
+}
+```
+
+`state-audit-columns` maps field names from the table above to your own columns and replaces the default column list, so name every column you want filled. When a field has no value (such as no tenant or no reason), the column gets its database default, or `null`. BifrostQL casts each value to its target column type, so a non-numeric actor ID into an `INT` column fails the transition.
+
+**Transition reasons:** Mapping `reason` adds a `_transitionReason: String` argument to that table's mutation fields:
+
+```graphql
+mutation {
+  members(update: { member_id: 2, status: "inactive" }, _transitionReason: "Moved away")
+}
+```
+
+Reasons follow these rules:
+
+- **Length limit:** A reason holds up to 2,000 characters, or the column's max length when shorter; a longer reason is refused with code `INVALID_VALUE` (for example `The reason is too long. It can hold at most 30 characters.`). Error messages never echo the caller's text.
+- **Required reasons:** When the mapped column is `NOT NULL` with no default, a transition with a missing or empty reason is refused with `This change needs a reason. Send it in _transitionReason.` and code `INVALID_VALUE`.
+- **Scope:** One reason covers every transition in a batch or save, and the argument appears only on the table that maps `reason` (a `save` rooted at another table has none). Inserts and updates that change no state ignore it.
+- **Approvals and server code:** When a table uses [approval workflows](/BifrostQL/guides/approval-workflows/), a write held for approval keeps its reason so BifrostQL records it once approved. Server code passes a reason through the user-context key `TransitionReason.UserContextKey`.
+
+**Triggers and audit-table protection:** A trigger on the audit table that drops the inserted row counts as a failure, except SQL Server `INSTEAD OF` triggers, which report the row as inserted regardless. Error codes listed in `db-error-passthrough` (database error codes configured to pass through to callers) pass through from the audit table as well.
+
+In versions after NuGet `0.4.1326`, the audit table is closed to API callers for reading and writing until a base rule names it without a wildcard. `dbo.member_moves { policy-actions: read }` opens it for reading, and adding `create` to that list opens inserts. Updates and deletes stay refused with `ACCESS_DENIED` whatever the rule lists. On earlier versions, set `policy-actions: read` or `visibility: hidden` so callers can't insert or modify rows directly. BifrostQL writes the audit row itself, skipping the audit table's policies, tenant filter, and `populate` columns, so `visibility: hidden` works cleanly.
+
+## Run custom transition observers
+
+By default, `AddBifrostQL` registers `StateTransitionObservers` with `StateTransitionAuditObserver`, `WorkflowTriggerHost`, and an `ILogger<StateTransitionObservers>`. To add your own `IStateTransitionObserver` or turn off default `audit_log` writes, replace the `StateTransitionObservers` singleton after `AddBifrostQL`:
+
+```csharp
+builder.Services.AddSingleton<StateTransitionObservers>(sp => new StateTransitionObservers(
+    new IStateTransitionObserver[]
+    {
+        new MyTransitionObserver(),
+        // Omit StateTransitionAuditObserver to disable default audit_log inserts,
+        // or keep it alongside custom observers:
+        // new StateTransitionAuditObserver(sp.GetRequiredService<IBifrostWorkflowExecutor>()),
+        sp.GetRequiredService<WorkflowTriggerHost>(),
+    },
+    sp.GetService<ILogger<StateTransitionObservers>>()));
+```
+
+Keep `WorkflowTriggerHost` in the array if you use `on-state-transition` workflows, or those triggers will stop firing.
+
+## Metadata key reference
+
+A missing or invalid key logs the table, key name, value, and reason as shown in [If a rule is invalid](#if-a-rule-is-invalid). See the [Metadata Key Reference](/BifrostQL/reference/metadata-keys/#state-machine) for the generated allow-list.
+
+| Key | Syntax | Required | Default | Validation |
+| --- | --- | --- | --- | --- |
+| `state-column` | Database column name | Yes (with any state-machine key) | None | The column must exist on the table (`state column does not exist`). |
+| `initial-state` | Single state name | Yes | None | The value must be non-empty and listed in `states`. |
+| `states` | Comma-separated state names | Yes | None | The list must contain at least one state. |
+| `transitions` | `\|`-separated `from->to[grants]@event` entries (or `;`-separated inside backticks) | Yes | `[grants]` omitted allows any caller; `@event` omitted uses `StateTransitioned` | At least one transition is required, `from` and `to` must be in `states`, and malformed `[...]` or blank/duplicate `@` are invalid. |
+| `transition-not-by` | Comma-separated `from->to:column` rules | No | None | Each `from->to` must be declared in `transitions` and listed once per column; the column must exist (`author column does not exist`) and declare `populate: created-by` or be a `transition-actors` column recording the `from` state (`author column must declare populate: created-by, or be a 'transition-actors' column ...`). |
+| `transition-not-by-messages` | `\|`-separated `from->to = Sentence.` entries | No | None | Each entry needs `=` and a sentence, names a transition that has a `transition-not-by` rule, and appears once. |
+| `transition-actors` | Comma-separated `state:column` entries | No | None | The state must be in `states`; the column must exist, be nullable, have no database default, and not be a key, the state column, or a `populate` column; each column appears once; the model must set `:root { user-audit-key }`. |
+| `state-audit` | `after-commit` or `in-transaction` | No | `after-commit` | Any other value is invalid. |
+| `state-audit-table` | `schema.table` or bare table name | No | `audit_log` | This key requires `state-audit: in-transaction`, and the target must exist as a different table. In versions after NuGet `0.4.1326`, API callers can't reach the table until a base rule opens it (see [Commit the audit row with the transition](#commit-the-audit-row-with-the-transition)). |
+| `state-audit-columns` | Comma-separated `field=column` entries | No | The `audit_log` columns | This key requires `state-audit: in-transaction`; every listed column must exist without being identity, computed, or encrypted, and every required column of the audit table must appear. |
+
+## Related
+
+- [Authorization policies](/BifrostQL/guides/authorization/): lock terminal rows against edits and deletes, configure `policy-admin-role`, and manage table, row, and column rules.
+- [Metadata-driven database workflows](/BifrostQL/guides/workflows/): run automated actions triggered by `on-state-transition` events.
+- [Workflow mutations and audit trail](/BifrostQL/guides/workflow-mutations/): configure sidecar workflow endpoints and the `audit_log` table schema.
+- [Record and query row change history](/BifrostQL/guides/change-history/): record in-transaction before/after column snapshots for every write.
+- [Metadata key reference](/BifrostQL/reference/metadata-keys/#state-machine): inspect the generated allow-list of state-machine metadata keys.

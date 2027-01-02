@@ -1,0 +1,113 @@
+WEBVTT
+
+00:00:00.000 --> 00:00:02.060
+This report shows one west order,
+
+00:00:02.060 --> 00:00:03.808
+closed by Priya in accounts.
+
+00:00:03.808 --> 00:00:06.680
+Sam in sales changes order 1's region to east,
+
+00:00:06.930 --> 00:00:08.207
+and it goes through.
+
+00:00:08.207 --> 00:00:10.697
+Run the report again, and it says east.
+
+00:00:10.697 --> 00:00:13.506
+Now the report Priya sent out doesn't match.
+
+00:00:13.644 --> 00:00:15.425
+You've probably chased that mismatch.
+
+00:00:16.734 --> 00:00:19.481
+BifrostQL is a .NET library that serves
+
+00:00:19.481 --> 00:00:21.805
+your SQL schema as a GraphQL API.
+
+00:00:21.805 --> 00:00:24.341
+So closed orders stay closed, a rule
+
+00:00:24.341 --> 00:00:27.722
+in its appsettings.json stops any write to them.
+
+00:00:27.922 --> 00:00:29.983
+Adding a line doesn't write to the order,
+
+00:00:29.983 --> 00:00:31.641
+so a second rule stops new lines.
+
+00:00:32.978 --> 00:00:33.959
+To try the rules,
+
+00:00:33.959 --> 00:00:36.095
+we put order 1 back to west and open.
+
+00:00:36.095 --> 00:00:37.942
+Priya closes it. The rule checks
+
+00:00:37.942 --> 00:00:40.309
+the status in the table before the write:
+
+00:00:40.309 --> 00:00:42.329
+it's open, so closing goes through,
+
+00:00:42.629 --> 00:00:44.003
+and now it's closed.
+
+00:00:45.296 --> 00:00:46.595
+Sam in sales tries changing
+
+00:00:46.595 --> 00:00:48.087
+order 1's region to east again.
+
+00:00:48.387 --> 00:00:50.167
+BifrostQL refuses: "This record
+
+00:00:50.167 --> 00:00:52.176
+can no longer be changed this way."
+
+00:00:52.670 --> 00:00:55.672
+Sam tries deleting it, and that's refused.
+
+00:00:55.672 --> 00:00:59.246
+Then Ana, an admin, tries setting it back to open,
+
+00:00:59.546 --> 00:01:01.800
+and Ana's refused too, because the rule
+
+00:01:01.800 --> 00:01:03.823
+checks the order, whoever's asking.
+
+00:01:05.099 --> 00:01:07.066
+Sam tries adding a line to order 1.
+
+00:01:07.366 --> 00:01:09.839
+BifrostQL stops that too: "A referenced
+
+00:01:09.839 --> 00:01:12.565
+row can no longer be used." In order_items,
+
+00:01:12.565 --> 00:01:14.975
+there are still two lines for order 1.
+
+00:01:16.273 --> 00:01:18.025
+Keep in mind, though, that those two
+
+00:01:18.025 --> 00:01:19.826
+lines can still be edited or deleted.
+
+00:01:19.826 --> 00:01:21.432
+They'll need a rule of their own.
+
+00:01:22.720 --> 00:01:23.909
+Run the report again,
+
+00:01:24.159 --> 00:01:27.170
+and it still says west, 1, as Priya sent it.
+
+00:01:27.950 --> 00:01:30.555
+Once an order's closed, that report stays right.
+

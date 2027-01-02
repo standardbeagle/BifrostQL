@@ -1,0 +1,92 @@
+WEBVTT
+
+00:00:00.001 --> 00:00:02.894
+Kim's a clerk placing an order in two requests,
+
+00:00:02.894 --> 00:00:04.556
+saving it before its lines.
+
+00:00:04.556 --> 00:00:07.572
+The app finds too few headlamps and stops. In SQL
+
+00:00:07.572 --> 00:00:10.280
+Server, order 6 needs cleanup because it has
+
+00:00:10.630 --> 00:00:11.865
+0 lines.
+
+00:00:13.398 --> 00:00:15.863
+BifrostQL is a .NET library serving
+
+00:00:15.863 --> 00:00:18.187
+your SQL schema as a GraphQL API,
+
+00:00:18.187 --> 00:00:20.229
+and you can add C# mutations.
+
+00:00:20.429 --> 00:00:22.507
+Here, placeOrder saves the order,
+
+00:00:22.507 --> 00:00:24.585
+locks each product, checks stock,
+
+00:00:24.585 --> 00:00:27.544
+and only then writes the line and lowers stock.
+
+00:00:27.544 --> 00:00:29.118
+It's all one transaction.
+
+00:00:30.506 --> 00:00:33.421
+Custom mutations stay closed until you list them,
+
+00:00:33.421 --> 00:00:35.265
+so one line in appsettings.json
+
+00:00:35.265 --> 00:00:36.931
+lets clerks call placeOrder.
+
+00:00:38.401 --> 00:00:40.613
+Kim orders two tents and one headlamp.
+
+00:00:40.613 --> 00:00:42.418
+The order saves in one request,
+
+00:00:42.418 --> 00:00:44.048
+and the stock drops with it.
+
+00:00:44.552 --> 00:00:47.251
+Next they try five headlamps with only one left.
+
+00:00:47.251 --> 00:00:49.220
+The order and tent line are already
+
+00:00:49.220 --> 00:00:50.907
+written when your code throws:
+
+00:00:51.257 --> 00:00:54.199
+"Not enough stock of Headlamp: 1 left, 5 ordered."
+
+00:00:54.703 --> 00:00:57.122
+SQL Server did give out order 7,
+
+00:00:57.422 --> 00:00:58.778
+but there's no order 7.
+
+00:00:58.778 --> 00:01:01.489
+BifrostQL rolled back the order and tent line,
+
+00:01:01.489 --> 00:01:03.139
+leaving nothing to clean up.
+
+00:01:04.561 --> 00:01:06.739
+That plain insert from earlier still works
+
+00:01:06.739 --> 00:01:08.865
+beside placeOrder. If you want it closed,
+
+00:01:08.865 --> 00:01:10.835
+the server operations guide shows how.
+
+00:01:11.516 --> 00:01:14.899
+For Kim, an order takes its stock or never saves.
+

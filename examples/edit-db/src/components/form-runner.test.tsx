@@ -259,6 +259,30 @@ describe('FormRunnerView — single PK', () => {
     expect(db.getRows()[0].name).toBe('Ada');
   });
 
+  // A WordPress draft holds an empty excerpt in a NOT NULL column: the form
+  // refused to save any other field, and would have sent every field back.
+  it('saves a changed field past an untouched blank required one, and sends nothing else', async () => {
+    const posts = tbl('posts', ['id'], [
+      col('id', 'Int!', { isPrimaryKey: true, isIdentity: true, isNullable: false }),
+      col('title', 'String!', { isNullable: false, required: true }),
+      col('excerpt', 'String!', { isNullable: false, required: true }),
+    ]);
+    const definition: FormDefinition = {
+      table: 'dbo.posts', title: 'Post', columns: 1,
+      fields: ['title', 'excerpt'].map((column) => (
+        { column, label: column, control: 'text' as const, readOnly: false, required: true, include: true })),
+    };
+    const db = makeDb(posts, [{ id: 7, title: 'Autumn route', excerpt: '' }]);
+    const { wrapper } = harness({ query: db.query as GraphQLFetcher['query'] });
+    render(createElement(FormRunnerView, { table: posts, definition }), { wrapper });
+    const updates = () => db.query.mock.calls.filter(([q]) => q.includes('(update:')).map(([, v]) => v?.detail);
+
+    await waitFor(() => expect(screen.getByLabelText('title')).toHaveValue('Autumn route'));
+    fireEvent.change(screen.getByLabelText('title'), { target: { value: 'Autumn route, 9 km' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(updates()).toEqual([{ id: 7, title: 'Autumn route, 9 km' }]));
+  });
+
   it('keeps in-progress edits when a background refetch re-resolves the same row', async () => {
     // A refetch (window focus, or the invalidateQueries fired after any save or
     // delete) yields a NEW row object for the SAME row. The seeding effect used

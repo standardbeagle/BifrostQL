@@ -1,104 +1,507 @@
 ---
 title: "Computed Columns and Server Validation in BifrostQL"
-description: "Define portable SQL computed columns (computed-expr), .NET providers, file-folder columns, and automatic schema-derived or custom mutation validation."
+description: "Validate writes from your SQL schema and metadata rules, and expose computed columns with portable expressions, C# providers, or storage folders."
 ---
 
-SQL computed columns let BifrostQL expose table-level virtual fields in GraphQL without changing the database schema. Declare the field in metadata, and it appears in the generated type as a selectable field backed by an expression. This page also covers the validation BifrostQL runs on every insert and update.
+import DemoVideo from '../../../components/DemoVideo.astro';
 
-| Metadata key | Runs in | When to use |
+This page covers two features you configure in BifrostQL metadata. Jump to [server validation](#server-validation) to catch bad inserts and updates before they reach your tables or to troubleshoot a refused write. Jump to [computed columns](#computed-columns) to expose calculated values, C# lookups, or storage folder listings without altering your tables.
+
+## Server validation
+
+Suppose your `shop` database runs on SQL Server (from the [Quickstart](/BifrostQL/getting-started/), which includes `customers`, `products`, and `orders`), and Sam, who maintains your storefront, checks new customers in the browser form. A script calling the API directly skips that form and inserts a customer with name `"x"` and email `"none"`, so the next billing run fails trying to mail an invoice to `"none"`.
+
+BifrostQL's server validation checks every insert and update against your database schema and any metadata rules you add, so a refused write never reaches the table. With the rules below, that same bad write is refused up front with a message naming both failing fields.
+
+Validation runs by default with no enable flag. You can disable it per table or column under [Turning validation off](#turning-validation-off).
+
+<DemoVideo
+  scene="server-says-no"
+  title="The server says no, and says why"
+  description="Sam tests customer writes against SQL Server column limits and metadata rules in appsettings.json, then reads those rules from _dbSchema for client forms."
+/>
+
+### Adding rules the schema can't know
+
+On `shop`, `customers` has `name NVARCHAR(100) NOT NULL` and `email NVARCHAR(200) NOT NULL`. SQL Server enforces those lengths and `NOT NULL` constraints, yet without metadata rules `customers` still accepts an empty string `""` for `name` and `"none"` for `email`.
+
+Add the missing rules in `BifrostQL:Metadata` inside `appsettings.json` using CSS-like selectors over `schema.table.column` (swap in your own schema, table, and column names on another database):
+
+```json
+{
+  "BifrostQL": {
+    "Metadata": [
+      "dbo.customers.name { required: true; minlength: 2 }",
+      "dbo.customers.email { input-type: email }"
+    ]
+  }
+}
+```
+
+BifrostQL reads `BifrostQL:Metadata` when it builds the model at startup, so restart the host after any metadata change. Watch for typos when you restart: one invalid metadata rule stops the whole endpoint from answering until you fix it (see [Invalid metadata rules](#invalid-metadata-rules)).
+
+Now send a customer with a one-letter name and a broken email:
+
+```graphql
+mutation { customers(insert: { name: "A", email: "x" }) }
+```
+
+BifrostQL refuses the write before it reaches the table and returns both failures in one answer:
+
+```json
+{
+  "data": {
+    "customers": null
+  },
+  "errors": [
+    {
+      "message": "name must be at least 2 characters. email must be a valid email address.",
+      "locations": [
+        {
+          "line": 1,
+          "column": 12
+        }
+      ],
+      "path": [
+        "customers"
+      ],
+      "extensions": {
+        "code": "BIFROST_EXECUTION_ERROR",
+        "codes": [
+          "BIFROST_EXECUTION_ERROR"
+        ]
+      }
+    }
+  ]
+}
+```
+
+Fix both values and send the insert again:
+
+```graphql
+mutation { customers(insert: { name: "Dana Cruz", email: "dana@example.com" }) }
+```
+
+The write succeeds and returns the new customer's ID (`4` on a fresh `shop` database):
+
+```json
+{
+  "data": {
+    "customers": 4
+  }
+}
+```
+
+These same checks apply across GraphQL and [protocol adapters](/BifrostQL/concepts/protocol-adapters/) (non-GraphQL front doors such as PostgreSQL wire protocol, Redis, OData, and gRPC).
+
+You can add numeric and pattern rules the same way. On `shop`, `products` has `name NVARCHAR(100) NOT NULL` and `price DECIMAL(10, 2) NOT NULL`, which still lets negative prices through until you add rules. Add these two `products` entries to the same `BifrostQL:Metadata` array:
+
+```json
+"dbo.products.price { min: 0.01; max: 10000; step: 0.01 }",
+"dbo.products.name { pattern: ^[A-Za-z0-9 ]+$; pattern-message: Use letters, numbers and spaces only. }"
+```
+
+Here's how the rest of those rules behave:
+
+- **Blank strings:** Because `customers.name` has `required: true`, sending `name: "  "` returns `"name is required."`
+- **Partial updates:** Updating `customers(update: { id: 1, email: "ada@example.com" })` succeeds without resending `name`, because update validation checks only the fields present in the payload.
+- **Numeric bounds and increments:** On `products`, inserting `price: 0` returns `"price must be at least 0.01."`, `price: 1.005` returns `"price must be in increments of 0.01."`, and sending `name: "Lan!tern"` with `price: 20000` returns `"Use letters, numbers and spaces only. price must be at most 10000."`
+- **Nested writes:** A `sync` mutation (BifrostQL's graph-save mutation that writes a parent row and its children in one transaction; see [Mutations](/BifrostQL/guides/mutations/)) runs through the same pipeline, so an invalid child row aborts the write and nothing is saved.
+
+### Built-in validation rules
+
+Every validation key below goes in `BifrostQL:Metadata`:
+
+| Key | Value format | What it checks | Error message |
+| --- | --- | --- | --- |
+| `required` | Switch (`true`, `on`, `yes`, `1`, `enabled`) | Value must be non-null and non-blank on insert, and on update when sent | `<field> is required.` |
+| `min` | Decimal or ISO 8601 date | Numeric or temporal value must be at or above this lower bound | `<field> must be at least <min>.` / `<field> must be on or after <yyyy-MM-dd>.` |
+| `max` | Decimal or ISO 8601 date | Numeric or temporal value must be at or below this upper bound | `<field> must be at most <max>.` / `<field> must be on or before <yyyy-MM-dd>.` |
+| `step` | Positive decimal | Numeric value must land on an increment from `min` (or `0` when `min` is unset) | `<field> must be in increments of <step>.` |
+| `minlength` (alias `min-length`) | Positive whole number | String form must have at least this many characters | `<field> must be at least <n> characters.` |
+| `maxlength` (alias `max-length`) | Positive whole number | String form must have at most this many characters (defaults to schema length) | `<field> must be at most <n> characters.` |
+| `pattern` | Non-backtracking regex | Whole string form must match the regex | `pattern-message`, else column `title`, else `<field> is invalid.` |
+| `pattern-message` | String | Custom message shown when `pattern` fails | Replaces the default `pattern` error |
+| `input-type` | `email` or `url` (`http` or `https`) | Non-empty string must match the email or URL format | `<field> must be a valid email address.` / `<field> must be a valid URL.` |
+| `enum-values` | Comma-separated list (entries trimmed) | Value must match one of the listed entries | `<field> must be one of: <a>, <b>.` |
+| `server-validation` | Off switch (`off`, `false`, `disabled`, `none`, `no`, `0`) | Disables declared and schema-derived validation on a table or column | None |
+| `validation-plugin` | Provider name | Runs the named `IServerValidationProvider` on a table or column | Messages returned by the provider |
+
+For `enum-values`, numeric columns (`Int`, `Short`, `Byte`, `BigInt`, `Float`, `Decimal`) compare by numeric value so `1.0` matches `1`, while all other columns compare as case-sensitive text. A `null` value passes `enum-values`, whereas blank text is refused unless it appears in the list.
+
+Patterns are always anchored as a full-string match (like the HTML `pattern` attribute), even when they already start with `^`. Each pattern compiles once and runs on .NET's non-backtracking regex engine, so matching time grows linearly with the text's length and no pattern can run away. That engine doesn't support backreferences, lookaheads, lookbehinds, atomic groups, or conditionals; a pattern using them or failing to compile triggers an [invalid metadata](#invalid-metadata-rules) error unless the column sets `server-validation: off`.
+
+### What your database schema already checks
+
+Even before you add metadata rules, your SQL schema already drives checks across three layers. GraphQL enforces input types first, BifrostQL checks lengths, precision, dates, binary limits, and explicit nulls so a refused write never reaches the table, and the database enforces foreign-key, unique, and `CHECK` constraints once the write runs. The messages and codes below are what you get on a database with no added metadata rules:
+
+| What the schema says | Refused by | Example | Error message | `extensions.code` |
+| --- | --- | --- | --- | --- |
+| `NOT NULL` column with no default (omitted or `null` on insert) | GraphQL | Insert `customers` without `name` | `Missing required field 'name' of type 'String'.` | `ARGUMENTS_OF_CORRECT_TYPE` |
+| Explicit `null` on a `NOT NULL` column (on update, or on insert when the column has a default) | BifrostQL | Update `products` with `name: null` | `name is required.` | `BIFROST_EXECUTION_ERROR` |
+| Character length (`VARCHAR(n)`, `NVARCHAR(n)`, `CHAR(n)`, `NCHAR(n)`) | BifrostQL | 101-character `customers.name` (`NVARCHAR(100)`) | `name must be at most 100 characters.` | `BIFROST_EXECUTION_ERROR` |
+| `DECIMAL(p, s)` integer digits | BifrostQL | `products.price` (`DECIMAL(10, 2)`) set to `123456789.5` | `price must have at most 8 digits before the decimal point.` | `INVALID_VALUE` |
+| Numeric and integer types (GraphQL path) | GraphQL | `"abc"` for `Decimal`, or `3000000000` for `Int` | `Argument 'insert' has invalid value...` | `ARGUMENTS_OF_CORRECT_TYPE` |
+| Date, time, and binary types | BifrostQL | Unparseable date (`"soon"`), out-of-window date, or `VARBINARY(n)`/`BINARY(n)` byte overflow | `<field> must be a valid date (ISO 8601).`, engine window error, or `<field> must be at most <n> bytes.` | `INVALID_VALUE` |
+| `FOREIGN KEY` constraint | Database | Insert `orders` with missing `customer_id: 99`, or delete a referenced customer | `Customer ID must match an existing Customers record.` / `This Customers record is still referenced by Orders (Customer ID). Delete or reassign those Orders first.` | `FOREIGN_KEY_VIOLATION` |
+| `UNIQUE` constraint | Database | Duplicate value in a unique `email` column | `A record with this Email already exists.` | `CONFLICT` |
+| `CHECK` constraint | Database | Row failing a database `CHECK` expression | `The change does not satisfy a rule the database checks.` | `CHECK_VIOLATION` |
+
+If you still have the `products.price` rules from above installed, setting `price` to `123456789.5` triggers the declared `max` rule as well, returning `"price must be at most 10000. price must have at most 8 digits before the decimal point."` with code `BIFROST_EXECUTION_ERROR`. Without declared rules, it returns only `"price must have at most 8 digits before the decimal point."` with `INVALID_VALUE`, whether you send the price as a number or as text.
+
+- **Skipped `NOT NULL` columns:** Keys, identity, computed, rowversion, and `populate` columns (columns BifrostQL fills automatically, such as `created-on` or `created-by`; see [Metadata Keys Reference](/BifrostQL/reference/metadata-keys/)) skip the explicit-null check.
+- **Explicit `null` on defaulted columns:** A database default fills only an omitted column, so sending an explicit `null` on a `NOT NULL` column still returns `"<field> is required."`
+- **Blank text on `NOT NULL` columns:** `NOT NULL` doesn't refuse blank text (`""` or `"  "`). `required: true` refuses empty and whitespace-only strings; `minlength`, `pattern`, and `enum-values` can refuse blank text too, while `input-type` skips an empty string.
+- **Character lengths in `NVARCHAR` and `NCHAR`:** Those types count UTF-16 code units, so characters outside the basic plane like `😀` take two code units and some emoji take more.
+- **Extra decimal fraction digits:** Without a `step` rule, BifrostQL leaves extra fraction digits to the database; SQL Server rounds `1.005` in `DECIMAL(10, 2)` to `1.01`, whereas `step: 0.01` refuses it.
+- **Integer ranges on protocol adapters:** On non-GraphQL paths, BifrostQL's validator checks each integer type's storable range (`int`, `smallint`, `bigint`, `tinyint`, and MySQL `UNSIGNED` types) and refuses fractional values on integer columns.
+- **Temporal windows and binary limits:** Temporal inputs arrive as strings and are checked against the dialect's storable window (such as SQL Server `datetime` from `1753-01-01` to `9999-12-31`, or MySQL `TIMESTAMP` from 1970 to 2038). `VARBINARY(n)` and `BINARY(n)` columns enforce byte limits on both raw bytes and base64 payloads.
+
+### Reading refusal responses
+
+Validator refusals name the failing fields only inside `message`. There is no separate `extensions.field` or `extensions.columns` property, and a custom `pattern-message` might omit the field name altogether.
+
+BifrostQL checks every rule on a row and joins all failures for that row with `"; "` in table column order (declared rules before schema-derived checks). GraphQL type checks run first and hide validator errors until input types are valid. If one document has two separate root mutation fields that both fail, each gets its own entry in `errors` under its own `path`.
+
+A batch is a list of writes in one `customers_batch` mutation and one transaction (see [Mutations](/BifrostQL/guides/mutations/)). It stops at the first failing action and rolls back the whole batch, returning only that row's errors along with `actionIndex` counted from `0`. With a valid first row and a bad second one, neither row is stored and the error carries `actionIndex: 1`. In the request below, both rows fail validation, yet BifrostQL stops on the first row and returns `actionIndex: 0`:
+
+```graphql
+mutation { customers_batch(actions: [{ insert: { name: "A", email: "x@y.io" } }, { insert: { name: "Bo", email: "bad" } }]) }
+```
+
+```json
+{
+  "data": {
+    "customers_batch": null
+  },
+  "errors": [
+    {
+      "message": "name must be at least 2 characters.",
+      "locations": [
+        {
+          "line": 1,
+          "column": 12
+        }
+      ],
+      "path": [
+        "customers_batch"
+      ],
+      "extensions": {
+        "code": "BIFROST_EXECUTION_ERROR",
+        "codes": [
+          "BIFROST_EXECUTION_ERROR"
+        ],
+        "actionIndex": 0
+      }
+    }
+  ]
+}
+```
+
+### Who refuses what, and which error code
+
+A write passes through three layers in order: GraphQL's input type check, BifrostQL's validator, and the database's own constraints. BifrostQL's validator stage uses two error codes. A value that can't be the column's type at all, such as a `DECIMAL` with too many digits before the decimal point, gives `INVALID_VALUE`. A metadata rule, a too-long string, an explicit `null` on a `NOT NULL` column, or a validation provider's refusal gives `BIFROST_EXECUTION_ERROR` (also when combined with a type failure on the same row).
+
+| Layer (in order) | What it refuses | `extensions.code` | Extra `extensions` and response details |
+| --- | --- | --- | --- |
+| GraphQL input type check | Omitted `NOT NULL` fields without defaults, wrong scalar types, or out-of-range integers | `ARGUMENTS_OF_CORRECT_TYPE` | `number` (such as `"5.6.1"`); response omits `path` and `data` |
+| BifrostQL validator (impossible column type) | Values that can't fit the column's type at all, such as too many `DECIMAL` integer digits, unparseable or out-of-window dates, or binary byte overflow | `INVALID_VALUE` | `codes` also includes `BIFROST_EXECUTION_ERROR` |
+| BifrostQL validator (rules, lengths, nulls, or providers) | Declared metadata rules, string-length limits, explicit `null` on a `NOT NULL` column, or a `validation-plugin` provider's refusal | `BIFROST_EXECUTION_ERROR` | `actionIndex` (zero-based row index) on `_batch` mutations |
+| Database constraints (when the write runs) | Foreign-key, `UNIQUE`, and `CHECK` constraint violations | `FOREIGN_KEY_VIOLATION`, `CONFLICT`, or `CHECK_VIOLATION` | `constraint`, plus `columns` on foreign-key and unique errors |
+
+### Reading rules ahead of time with `_dbSchema`
+
+Clients don't have to duplicate metadata rules by hand. The built-in `_dbSchema` query publishes each column's schema-derived and declared rules:
+
+```graphql
+{
+  _dbSchema(graphQlName: "customers") {
+    graphQlName
+    columns {
+      graphQlName
+      paramType
+      dbType
+      required
+      minLength
+      maxLength
+      lengthUnit
+      min
+      max
+      step
+      pattern
+      patternMessage
+      precision
+      scale
+      enumValues
+      inputType
+    }
+  }
+}
+```
+
+In the answer below, `required: true` doesn't guarantee "not blank". It's `true` for any `NOT NULL` column with no default (like `email`) as well as for declared `required: true` columns (like `name`), and `false` on `id` because the database generates it.
+
+`lengthUnit` tells your client how to count characters. It reports `utf16CodeUnits` for `NVARCHAR` and `NCHAR` and `codePoints` otherwise, and it appears on every column, including ones like `id` with no length limit.
+
+With the `customers` rules above, `_dbSchema` returns:
+
+```json
+{
+  "data": {
+    "_dbSchema": [
+      {
+        "graphQlName": "customers",
+        "columns": [
+          {
+            "graphQlName": "id",
+            "paramType": "Int!",
+            "dbType": "int",
+            "required": false,
+            "minLength": null,
+            "maxLength": null,
+            "lengthUnit": "codePoints",
+            "min": null,
+            "max": null,
+            "step": null,
+            "pattern": null,
+            "patternMessage": null,
+            "precision": null,
+            "scale": null,
+            "enumValues": null,
+            "inputType": null
+          },
+          {
+            "graphQlName": "name",
+            "paramType": "String!",
+            "dbType": "nvarchar",
+            "required": true,
+            "minLength": 2,
+            "maxLength": 100,
+            "lengthUnit": "utf16CodeUnits",
+            "min": null,
+            "max": null,
+            "step": null,
+            "pattern": null,
+            "patternMessage": null,
+            "precision": null,
+            "scale": null,
+            "enumValues": null,
+            "inputType": null
+          },
+          {
+            "graphQlName": "email",
+            "paramType": "String!",
+            "dbType": "nvarchar",
+            "required": true,
+            "minLength": null,
+            "maxLength": 200,
+            "lengthUnit": "utf16CodeUnits",
+            "min": null,
+            "max": null,
+            "step": null,
+            "pattern": null,
+            "patternMessage": null,
+            "precision": null,
+            "scale": null,
+            "enumValues": null,
+            "inputType": "email"
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+Even with no metadata rules, `_dbSchema` still publishes `required`, `maxLength`, `precision`, `scale`, and a temporal column's engine window as `min` and `max` (such as `1753-01-01` and `9999-12-31` for SQL Server `datetime`) when metadata hasn't set narrower bounds. You can also select `defaultValue` and `enumLabels` (display labels matching `enumValues` in the same order) on `columns`.
+
+BifrostQL's desktop editor uses the npm package `@standardbeagle/edit-db`, which loads `_dbSchema` through `useDbSchema` in `@bifrostql/react` and shows the first refusal per field as you type. For your own forms, `@bifrostql/react` exports `validateRow` and `validateField` to evaluate those rules in the browser. They return structured `{ field, message, code }` objects so your UI can highlight individual inputs before sending a mutation. Both helpers follow the published `required` flag. Because `email` on `customers` publishes `required: true` from `NOT NULL`, a client form refuses a blank `email`, while the server accepts `""` until you add a `required: true` metadata rule.
+
+### Turning validation off
+
+To turn off both declared rules and schema-derived checks on a bulk-import table or a single legacy column, set `server-validation: off` (all off values are listed in [Built-in validation rules](#built-in-validation-rules)); neither `imports` nor `contacts` (with a `legacy_blob` column) exists in `shop`. GraphQL's own input type checks still run.
+
+Each metadata rule goes into `BifrostQL:Metadata` in `appsettings.json` as one JSON string on a single line. Bare samples here and later on this page omit the JSON quotes (and split long rules across several lines) only for reading, and any value that contains a semicolon goes in backticks:
+
+```text
+dbo.imports { server-validation: off }
+dbo.contacts.legacy_blob { server-validation: off }
+```
+
+### Custom validation providers
+
+When declarative rules aren't enough (for example, checking a disposable-email blocklist or calling an external policy service), declare `validation-plugin` on a table or column and register an `IServerValidationProvider` in dependency injection:
+
+```text
+dbo.customers { validation-plugin: custom-customer-rules }
+```
+
+Implement `Validate` for synchronous checks, or override `ValidateAsync` when your check needs async I/O such as a database lookup or external policy call (BifrostQL calls `ValidateAsync`, whose default implementation calls `Validate`):
+
+```csharp
+using BifrostQL.Core.Modules.Validation;
+
+public sealed class CustomerRules : IServerValidationProvider
+{
+    public string Name => "custom-customer-rules";
+
+    public IReadOnlyList<string> Validate(ServerValidationContext context)
+    {
+        if (context.Data.TryGetValue("email", out var value)
+            && value is string email
+            && email.EndsWith("@mailinator.com", StringComparison.OrdinalIgnoreCase))
+            return new[] { "Use an address we can reach you at." };
+
+        return Array.Empty<string>();
+    }
+}
+```
+
+Register the provider as a singleton in `Program.cs`:
+
+```csharp
+builder.Services.AddSingleton<IServerValidationProvider, CustomerRules>();
+```
+
+Sending a disposable address to `customers` now fails and never reaches the table:
+
+```graphql
+mutation { customers(insert: { name: "Priya Patel", email: "priya@mailinator.com" }) }
+```
+
+```json
+{
+  "data": {
+    "customers": null
+  },
+  "errors": [
+    {
+      "message": "Use an address we can reach you at.",
+      "locations": [
+        {
+          "line": 1,
+          "column": 12
+        }
+      ],
+      "path": [
+        "customers"
+      ],
+      "extensions": {
+        "code": "BIFROST_EXECUTION_ERROR",
+        "codes": [
+          "BIFROST_EXECUTION_ERROR"
+        ]
+      }
+    }
+  ]
+}
+```
+
+`ServerValidationContext` gives your provider `Model`, `Table`, `MutationType`, `Data`, `UserContext`, `ColumnName` (`null` for a table-level `validation-plugin`, or the database column name when declared on a column), and `Services`. Any error strings your provider returns are joined with declared rule errors using `"; "`. If metadata names a provider you forgot to register, mutations fail with `"Server validation provider '<name>' is not registered."` (`BIFROST_EXECUTION_ERROR`).
+
+For cross-row checks or before-commit veto logic that depend on other tables, use [Mutation Hooks](/BifrostQL/guides/mutation-hooks/) or [Extend BifrostQL with C# Hooks and Transformers](/BifrostQL/guides/extensibility/).
+
+### Validation limits
+
+- **Only writes through BifrostQL are checked:** A script or tool writing directly to SQL Server bypasses BifrostQL's validator, so keep database constraints for rules that must hold everywhere.
+- **Only `insert` and `update` mutations run validation:** `delete` mutations skip BifrostQL's validator, though database foreign-key constraints still run.
+- **Existing rows stay as they are:** Adding a rule stops bad writes going forward, while old rows already in the table stay readable. Because an update checks only the fields it sends, renaming customer `"x"` (whose email is `"none"`) to `"Xavier"` succeeds, and `"none"` stays stored until an update sends `email`.
+- **Some rules aren't in `_dbSchema`:** C# `validation-plugin` rules, foreign keys, unique constraints, and `CHECK` constraints aren't published in `_dbSchema`, so client forms can't check them ahead of time.
+- **`server-validation: off` still publishes rules:** Switching `server-validation` off disables enforcement on mutations, yet `_dbSchema` still returns any declared or schema-derived rules on those columns.
+
+---
+
+## Computed columns
+
+Computed columns add read-only virtual fields to a table's GraphQL output type through metadata. Your database schema stays untouched.
+
+| Metadata key | Runs in | When to use it |
 | --- | --- | --- |
-| `computed-expr` | Database (`SELECT` list) | Portable SQL expressions over columns and literals |
-| `computed-plugin` | .NET after SQL returns | Values computed in C# or fetched from external services |
-| `file-folder` | .NET after SQL returns | Storage folder listings (`local` or `s3`) rendered as JSON |
+| `computed-expr` | Database (`SELECT` list) | Portable expressions over columns and literals across SQL Server, PostgreSQL, MySQL, and SQLite |
+| `computed-plugin` | .NET after SQL returns | C# logic, dependency injection, arithmetic, or lookups from another service or query |
+| `file-folder` | .NET after SQL returns | JSON listings of files in a per-row local or S3 folder |
+| `computed-sql` (deprecated) | Database (`SELECT` list) | Legacy raw-SQL fragments not yet migrated; locked off until you enable `raw-sql` |
 
-## Expression computed columns
+Every computed column is read-only and appears only on the table's GraphQL output type. If you pass one in a mutation, `filter`, `sort`, aggregate, or pivot, GraphQL refuses the request before any SQL runs with `ARGUMENTS_OF_CORRECT_TYPE`. In a mutation or `filter`, the error message ends with `In field 'contactLine': Unknown field.` (using your computed column's name).
 
-`computed-expr` table metadata is the supported way to declare a SQL computed column. Each entry is:
+### Expression computed columns
 
-```text
-fieldName:GraphQlType:expression
-```
+`computed-expr` is the standard way to declare a SQL computed column. Computed-column rules go in the same `BifrostQL:Metadata` array in `appsettings.json` as validation rules, one JSON string per rule, using `fieldName:GraphQlType:expression`. If you jumped straight to this section, remember to restart the host after any metadata change so BifrostQL rebuilds the model.
 
-```text
-dbo.contacts {
-  computed-expr: fullName:String:UPPER(firstName) || ' ' || lastName
+On `shop`, customer `1` in `customers` is Ada Park (`ada@example.com`). Add a `contactLine` computed column to `customers`:
+
+```json
+{
+  "BifrostQL": {
+    "Metadata": [
+      "dbo.customers { computed-expr: contactLine:String:UPPER(name) || ' ' || email }"
+    ]
+  }
 }
 ```
 
-To declare more than one `computed-expr` column on the same table, separate entries with `;` and wrap the value in backticks so the metadata parser does not split on the inner semicolons:
+Querying `{ customers(filter: { id: { _eq: 1 } }) { data { id contactLine } } }` returns `"contactLine": "ADA PARK ada@example.com"`.
 
-```text
-dbo.contacts {
-  computed-expr: `fullName:String:UPPER(firstName) || ' ' || lastName; emailLower:String:LOWER(email)`
-}
+To declare more than one `computed-expr` column on the same table, separate entries with `;` and wrap the value in backticks so the metadata parser doesn't split on the inner semicolon:
+
+```json
+"dbo.customers { computed-expr: `contactLine:String:UPPER(name) || ' ' || email; emailLower:String:LOWER(email)` }"
 ```
 
-The expression is not a SQL string. BifrostQL parses it into a `SqlExpr` tree, resolves each name against the table (GraphQL field name first, then physical column name), and asks the active dialect to lower the tree through `ISqlDialect.LowerExpression`. Each dialect spells concatenation, function names, and casts its own way, so one declaration runs on SQL Server, PostgreSQL, MySQL, and SQLite alike.
+A `;` inside a quoted string belongs to the string and doesn't split the entry.
 
-Supported `computed-expr` syntax:
+The expression isn't sent to the database as raw SQL. BifrostQL parses it into an expression tree, resolves each identifier against the table (GraphQL field name first, then physical column name), and asks the active SQL dialect to lower it. Every literal binds as a SQL parameter, so no expression text reaches the database verbatim.
 
-- **Column references:** bare identifiers (`[A-Za-z_][A-Za-z0-9_]*`) resolved against GraphQL field names first, then database column names.
-- **Literals:** single-quoted strings (`''` escapes a literal quote) and unsigned integer or decimal numbers.
-- **Operators and grouping:** `||` for string concatenation and parentheses `(...)` for grouping, up to 32 levels of parenthesis and function-call nesting.
-- **Allow-listed functions:** `UPPER`, `LOWER`, `LEN`, `BYTE_LEN`, `COALESCE`, `ABS`, and `ROUND` (matched case-insensitively; any other function throws a `BifrostExecutionError` during SQL lowering).
-- **GraphQL types:** `GraphQlType` is emitted directly on the table output type, so it accepts any scalar or object type in the schema (including `!` and `[...]` modifiers), such as `String`, `Int`, `Short`, `Byte`, `BigInt`, `Decimal`, `Float`, `Boolean`, `ID`, `DateTime`, `DateTimeOffset`, or `JSON`.
-
-Casts, `CASE`, date functions, and JSON extraction are not part of the `computed-expr` text grammar. Use the C# `SqlExprBuilder` when you need those nodes. Arithmetic operators are in neither: `SqlExpr` has no arithmetic node.
-
-For the `fullName` example above, the `' '` literal binds as parameter `@p0` and each dialect emits:
+For the `contactLine` example above, the `' '` literal binds as parameter `@p0`, and each dialect emits its own syntax:
 
 | Dialect | Lowered SQL expression |
 | --- | --- |
-| SQL Server | `UPPER([firstName]) + @p0 + [lastName]` |
-| PostgreSQL | `UPPER("firstName") \|\| @p0 \|\| "lastName"` |
-| MySQL | ``CONCAT(UPPER(`firstName`), @p0, `lastName`)`` |
-| SQLite | `UPPER("firstName") \|\| @p0 \|\| "lastName"` |
+| SQL Server | `UPPER([name]) + @p0 + [email]` |
+| PostgreSQL | `UPPER("name") \|\| @p0 \|\| "email"` |
+| MySQL | ``CONCAT(UPPER(`name`), @p0, `email`)`` |
+| SQLite | `UPPER("name") \|\| @p0 \|\| "email"` |
 
-Every literal in the expression binds as a SQL parameter. There is no path by which expression text reaches the database verbatim, and a name that matches no column fails at model load rather than at query time.
+Supported `computed-expr` syntax:
 
-Expression fields are read-only. They are projected into the SELECT list and are not added to mutation inputs. Computed fields (expression, provider, and file-folder) are emitted only on the table's GraphQL output type; they cannot be used in `filter`, `sort`, or aggregate/pivot column arguments.
+- **Column references:** Bare identifiers (`[A-Za-z_][A-Za-z0-9_]*`) resolve against GraphQL field names first, then database column names.
+- **Literals:** Single-quoted strings (`''` escapes a literal quote) and unsigned integer or decimal numbers are supported.
+- **Operators and grouping:** `||` concatenates strings, and parentheses `(...)` group expressions up to 32 levels of parenthesis and function-call nesting.
+- **Allow-listed functions:** `UPPER`, `LOWER`, `LEN`, `BYTE_LEN`, `COALESCE`, `ABS`, and `ROUND` are matched case-insensitively. `LEN` counts characters on MySQL just as it does on SQL Server, PostgreSQL, and SQLite, while SQL Server's `LEN` drops trailing spaces; `BYTE_LEN` measures binary values. `ROUND` takes one or two arguments; with one it rounds to a whole number.
+- **GraphQL types:** Choose a scalar type that fits what the expression returns (`String` for `UPPER`, `Int` for `LEN`, or others like `Short`, `Byte`, `BigInt`, `Decimal`, `Float`, `Boolean`, `ID`, `DateTime`, `DateTimeOffset`, or `JSON`). Add `!` only when the expression can never evaluate to `null`.
 
-To build the same expression trees from C# instead of metadata text, see the [portable SQL expression builder](/BifrostQL/guides/expression-builder/).
+An entry that isn't `name:Type:expression`, an unclosed string, an unknown column, an unsupported character (like `*`), an unknown function, or a wrong number of arguments stops the host from serving the model at startup (see [Invalid metadata rules](#invalid-metadata-rules)). The host log names the table and the entry, for example: `dbo.products [computed-expr]: 'x:Float:ROUND(price, 2, 3)' - Computed column entry 'x:Float:ROUND(price, 2, 3)': SQL function 'ROUND' expects 1 to 2 argument(s) but was called with 3.`
 
-## Raw-SQL computed columns (deprecated)
+Casts, `CASE`, date functions, and JSON extraction aren't part of the `computed-expr` metadata grammar; build those trees in C# with the [portable SQL expression builder](/BifrostQL/guides/expression-builder/). Neither the `computed-expr` grammar nor the C# expression builder supports arithmetic operators (`+`, `-`, `*`, `/`), because the expression tree has no arithmetic node; use `computed-plugin` for arithmetic.
 
-`computed-sql` metadata takes a raw SQL fragment with `{column}` placeholders:
+### Provider computed columns
+
+Use `computed-plugin` when a field needs C# code, arithmetic, DI services, or a call to a remote API. The `shop` database's `orders` table has no `destination_zip` column, so add it first if you're trying this sample on `shop`:
+
+```sql
+ALTER TABLE orders ADD destination_zip NVARCHAR(10) NULL;
+```
+
+Then declare the column in `BifrostQL:Metadata`:
 
 ```text
 dbo.orders {
-  computed-sql: totalWithTax:Float:({subtotal} + {tax})
+  computed-plugin: shippingEstimate:String:shipping-api:depends=id,destination_zip
 }
 ```
 
-This kind is deprecated. `ComputedColumnKind.Sql` and its renderer both carry `[Obsolete]`, and the collector refuses to build a raw-SQL computed column unless model-level `raw-sql: enabled` metadata is set. It defaults to off; a table that declares `computed-sql` without it fails at schema build with a `BifrostExecutionError`.
-
-Raw-SQL fragments carry verbatim text into the generated statement and are not portable across dialects. Migrate each one to `computed-expr`, which parameterizes every value and validates every name.
-
-## Provider computed columns
-
-Use `computed-plugin` table metadata for .NET/provider-backed fields, including enrichment from remote APIs.
-
-```text
-dbo.orders {
-  computed-plugin: shippingEstimate:String:shipping-api:depends=Id,destination_zip
-}
-```
-
-Register an `IComputedColumnProvider` whose `Name` matches the metadata provider name:
+Implement `IComputedColumnProvider` with a `Name` matching the metadata entry. `context.Row` is keyed by the column names listed in `depends=`:
 
 ```csharp
+using BifrostQL.Core.Modules.ComputedColumns;
+
 public sealed class ShippingEstimateProvider : IComputedColumnProvider
 {
     public string Name => "shipping-api";
 
-    public async ValueTask<object?> ComputeAsync(
-        ComputedColumnContext context,
-        CancellationToken cancellationToken = default)
+    public ValueTask<object?> ComputeAsync(ComputedColumnContext context, CancellationToken cancellationToken = default)
     {
-        var id = context.Row["Id"];
-        var zip = context.Row["destination_zip"];
-        // Call a remote service or local dependency here.
-        return "2 business days";
+        var zip = context.Row["destination_zip"] as string;
+        return new ValueTask<object?>(string.IsNullOrWhiteSpace(zip) ? null : zip.StartsWith("9") ? "1 business day" : "3 business days");
     }
 }
 ```
@@ -109,21 +512,38 @@ Register the provider as a singleton in `Program.cs`:
 builder.Services.AddSingleton<IComputedColumnProvider, ShippingEstimateProvider>();
 ```
 
-`ComputedColumnContext` supplies `Model`, `Table`, `Column`, `Row` (the projected values for the current row), `UserContext`, `Services`, and `ConnFactory` (the database connection factory when available for auxiliary queries).
+Restart the host so it picks up the new `destination_zip` column, metadata, and provider, then set `destination_zip` to `"94107"` on order `1`:
 
-Provider fields are computed after the database query returns. If no `depends=` list is supplied, BifrostQL projects the table primary key columns so the provider has row identity.
-
-By default, BifrostQL runs `ComputeAsync` once per row with up to 8 concurrent workers. If a provider queries a database or remote service per row, implement `IBatchComputedColumnProvider` (which extends `IComputedColumnProvider`) to avoid N+1 calls. BifrostQL calls `ComputeBatchAsync(ComputedColumnBatchContext context, CancellationToken cancellationToken)` once per result set, passing all rows in `context.Rows`; return one value per row in the same order.
-
-## File folder columns
-
-Use `file-folder` table metadata to expose a storage folder as a read-only JSON column. It fits a CMS or DAM where each row owns a folder of files.
-
-```text
-dbo.pages { storage: `bucket:/srv/cms;provider:local`; file-folder: assets:JSON:local:folder=assets/{Id},depends=Id,recursive=false }
+```graphql
+mutation { orders(update: { id: 1, destination_zip: "94107" }) }
 ```
 
-The emitted `assets` field returns file/folder entries with `Name`, `Key`, `IsFolder`, `Size`, `LastModified`, `ContentType`, and `Url` properties. The folder template can reference projected row values with `{ColumnName}` placeholders. Folders sort before files, then by `Key`:
+Now query order `1`:
+
+```graphql
+{ orders(filter: { id: { _eq: 1 } }) { data { id destination_zip shippingEstimate } } }
+```
+
+Order `1` returns `"shippingEstimate": "1 business day"`. A ZIP code starting with another digit returns `"3 business days"`, and an order with no ZIP code returns `null`.
+
+`ComputedColumnContext` gives your provider `Model`, `Table`, `Column`, `Row` (the projected values for the current row), `UserContext`, `Services`, and `ConnFactory` (the database connection factory, when available, for auxiliary queries).
+
+Provider columns compute after the SQL query returns. Column names in `depends=` are matched without regard to case; if you omit `depends=`, BifrostQL projects the table's primary key columns automatically so your provider still has row identity. If a query selects a provider column that isn't registered in DI, it fails with `"Computed column provider '<name>' is not registered."` (`BIFROST_EXECUTION_ERROR`).
+
+By default, BifrostQL runs `ComputeAsync` once per row across up to 8 concurrent workers. If your provider calls a database or remote API, implement `IBatchComputedColumnProvider` (which extends `IComputedColumnProvider`) to avoid N+1 calls. BifrostQL invokes `ComputeBatchAsync(ComputedColumnBatchContext context, CancellationToken cancellationToken)` once per result set with every row in `context.Rows`; return one value per row in the same order.
+
+### File folder columns
+
+Use `file-folder` table metadata to expose a storage folder as a read-only `JSON` column, which fits a CMS or asset library where each row owns a directory of files (the `pages` table below isn't in `shop` and needs an `id` column):
+
+```text
+dbo.pages {
+  storage: `bucket:/srv/cms;provider:local`;
+  file-folder: assets:JSON:local:folder=assets/{id},depends=id,recursive=false
+}
+```
+
+The folder template substitutes projected row values using `{ColumnName}` placeholders, matching column names without regard to case. Entries return `Name`, `Key`, `IsFolder`, `Size`, `LastModified`, `ContentType`, and `Url`, with folders sorted before files and then by `Key`:
 
 ```json
 [
@@ -148,12 +568,11 @@ The emitted `assets` field returns file/folder entries with `Name`, `Key`, `IsFo
 ]
 ```
 
-Built-in providers:
+The local provider doesn't report a content type, so `ContentType` is `null`. A `local://` `Url` is a reference relative to the bucket directory; browsers can't open it directly.
 
-- `local` / `file-folder-local` — lists folders from the local filesystem storage bucket.
-- `s3` / `file-folder-s3` — lists objects and common prefixes from S3 or S3-compatible storage.
+BifrostQL ships two built-in storage providers. The `local` provider (alias `file-folder-local`) lists entries from a directory on the filesystem, and the `s3` provider (alias `file-folder-s3`) lists objects and common prefixes from S3 or S3-compatible storage.
 
-You can configure the folder column inline:
+You can set storage options inline on the `file-folder` declaration (the `assets` table below isn't in `shop` and needs a `tenant_id` column):
 
 ```text
 dbo.assets {
@@ -161,154 +580,61 @@ dbo.assets {
 }
 ```
 
-Or use table/database `storage` metadata as the default bucket config and keep the folder column focused on the row-specific path.
+Or define table-level or model-level `storage` metadata as the default bucket config (see [File Storage](/BifrostQL/guides/file-storage/)) and keep each `file-folder` entry focused on its row path.
 
-| Option | Purpose | Default |
+| Option | What it controls | Default |
 | --- | --- | --- |
 | `folder` | Folder path template with `{ColumnName}` row placeholders | The GraphQL field name |
-| `depends` | Comma-separated columns projected for placeholder substitution | Table primary key columns |
-| `recursive` | List subdirectories recursively (`true` / `false`) | `false` |
+| `depends` | Comma-separated columns projected for placeholders (template placeholders are also added automatically) | Table primary key columns |
+| `recursive` | List subfolders too (`true` or `false`) | `false` |
 | `bucket` | Local directory path or S3 bucket name | Inherited from table or model `storage` metadata (required) |
-| `prefix` | Path prefix prepended inside the bucket | Inherited from `storage` metadata, else none |
-| `region` | Cloud region for S3 providers (for example, `us-east-1`) | Inherited from `storage` metadata, else none |
-| `endpoint` | Custom endpoint URL for S3-compatible storage | Inherited from `storage` metadata, else none |
-| `pathstyle` | Use S3 path-style addressing (`true` / `false`) | Inherited from `storage` metadata, else `false` |
-| `storage` | Inline storage config string overriding table/model `storage` metadata | Table `storage`, then model `storage` |
+| `prefix` | Path prefix added inside the bucket | Inherited from `storage` metadata, else none |
+| `region` | S3 cloud region (for example, `us-east-1`) | Inherited from `storage` metadata, else none |
+| `endpoint` | Custom URL for S3-compatible storage | Inherited from `storage` metadata, else none |
+| `pathstyle` | Use S3 path-style addressing (`true` or `false`) | Inherited from `storage` metadata, else `false` |
+| `storage` | Inline storage config string overriding table or model `storage` metadata | Table `storage`, then model `storage` |
 
-## Server validation
+### Raw-SQL computed columns (deprecated)
 
-import DemoVideo from '../../../components/DemoVideo.astro';
-
-<DemoVideo
-  scene="workbench-validation"
-  title="Schema-derived validation in the editor"
-  description="A SQLite-backed CRM whose invoices table declares NVARCHAR(12), DECIMAL(7,2) and SMALLINT — SQLite enforces none of it; BifrostQL reads the declarations and refuses invalid values at the field, at the API, and on every protocol front door."
-/>
-
-Server-side validation runs by default on every insert and update mutation:
-any validation metadata you declare is enforced, with no enable flag required.
+`computed-sql` takes a raw SQL fragment with `{column}` placeholders (the `orders` table in `shop` doesn't have `subtotal` or `tax` columns, so this example assumes a table that does):
 
 ```text
-dbo.contacts.name { required: true }
-dbo.contacts.age { min: 18 }
-dbo.contacts.email {
-  pattern: ^[^@]+@[^@]+\.[^@]+$;
-  pattern-message: Email must be valid.
+dbo.orders {
+  computed-sql: totalWithTax:Float:({subtotal} + {tax})
 }
 ```
 
-A failing mutation returns a GraphQL error whose `message` contains the validation failure (multiple failures on the same write are joined with `; `):
+This kind is deprecated and locked off by default. Raw SQL fragments copy verbatim text into the generated query, tie your metadata to one database dialect, and bypass the parameter binding that `computed-expr` enforces.
+
+To load a `computed-sql` column at all, you must opt in at the model level with `:root { raw-sql: enabled }`, and keep SQL comments and `;` out of the fragment; breaking either condition triggers an [invalid metadata](#invalid-metadata-rules) error. Migrate existing `computed-sql` fields to `computed-expr` for portable expressions or to `computed-plugin` for arithmetic and custom logic.
+
+## Invalid metadata rules
+
+BifrostQL checks validation and computed-column metadata when the model loads and flags bad rules:
+
+- **Invalid `pattern`:** A regex fails if it doesn't compile or uses any of the unsupported constructs listed under [Built-in validation rules](#built-in-validation-rules).
+- **Invalid length bounds:** A `minlength` or `maxlength` rule fails when its value isn't a positive whole number.
+- **Invalid `computed-expr`:** A rule fails when it breaks the entry or expression rules under [Expression computed columns](#expression-computed-columns) (for an unlisted function, the log reports `"Unknown SQL function 'REVERSE'. Allowed functions: UPPER, LOWER, LEN, BYTE_LEN, COALESCE, ABS, ROUND."`).
+- **Disallowed `computed-sql`:** A raw-SQL column fails when it breaks the opt-in or fragment rules under [Raw-SQL computed columns (deprecated)](#raw-sql-computed-columns-deprecated).
+
+When any metadata rule is invalid, the ASP.NET Core web host process still starts. BifrostQL serves nothing on that endpoint: every request returns HTTP 200 with this JSON body:
 
 ```json
 {
-  "data": {
-    "contacts": null
-  },
   "errors": [
     {
-      "message": "Email must be valid.",
-      "path": ["contacts"],
-      "extensions": {
-        "code": "BIFROST_EXECUTION_ERROR"
-      }
+      "message": "The server's BifrostQL configuration is invalid; an operator must correct it. The server log names the problem."
     }
   ]
 }
 ```
 
-When every failure on a write comes from schema-derived type checks (temporal parseability or range, integer range, decimal precision, or binary byte length), `extensions.code` is `INVALID_VALUE`.
-
-Supported built-in rules:
-
-| Key | Value type | Applies to | Error message |
-| --- | --- | --- | --- |
-| `required` | Switch (`true`, `on`, `yes`, `1`, `enabled`) | Any column on insert, and on update when present | `<field> is required.` |
-| `min` | Decimal or ISO 8601 date | Numeric and temporal columns | `<field> must be at least <min>.` / `<field> must be on or after <yyyy-MM-dd>.` |
-| `max` | Decimal or ISO 8601 date | Numeric and temporal columns | `<field> must be at most <max>.` / `<field> must be on or before <yyyy-MM-dd>.` |
-| `step` | Positive decimal | Numeric columns (offset from `min`, or `0` if unset) | `<field> must be in increments of <step>.` |
-| `minlength` (`min-length`) | Positive integer | String representation of value | `<field> must be at least <n> characters.` |
-| `maxlength` (`max-length`) | Positive integer | String representation of value (defaults to schema length) | `<field> must be at most <n> characters.` |
-| `pattern` | Regular expression (non-backtracking) | String representation of value | `pattern-message`, else the column's `title`, else `<field> is invalid.` |
-| `pattern-message` | String | Custom error message for `pattern` | Replaces the default `pattern` error |
-| `input-type` | `email` or `url` (`http`/`https`) | Non-empty string values | `<field> must be a valid email address.` / `<field> must be a valid URL.` |
-| `enum-values` | Comma-separated list (each entry trimmed) | On a numeric column (an `Int`, `Short`, `Byte`, `BigInt`, `Float` or `Decimal` field) compared by value, so `1.0` matches a listed `1`; on any other column the value's string form, compared case-sensitively. `null` passes, and blank text (`""`, `"  "`) is checked like any other value | `<field> must be one of: <a>, <b>.` |
-
-`min-length` and `max-length` are accepted aliases for `minlength` and `maxlength` (`MetadataKeys.NormalizeKey`). Patterns are always anchored as a full-string match (like the HTML5 `pattern` attribute), even when they start with `^`. Each pattern is compiled once and matched by .NET's non-backtracking engine, so matching takes time linear in the input and a pathological pattern cannot hang a mutation. That engine does not support backreferences or lookarounds: a pattern that uses them is reported as an invalid validation pattern.
-
-Alongside the declared rules, **schema-derived validation** enforces what the
-database schema itself declares, so a value the engine would reject fails with a
-clear per-field message instead of a wrapped database error on every access
-method (GraphQL and all protocol adapters), since it runs in the mutation pipeline:
-
-- **String lengths** — `VARCHAR(n)`/`NVARCHAR(n)` (and every character type's
-  declared length, read from the database schema) enforce as `maxlength`.
-- **Binary lengths** — `VARBINARY(n)`/`BINARY(n)` byte budgets are enforced for
-  raw bytes and base64 payloads.
-- **Date/time parseability and engine ranges** — temporal inputs travel as
-  strings; unparseable text is refused, and the dialect's storable window is
-  enforced (SQL Server `datetime` before 1753, MySQL `TIMESTAMP` outside
-  1970–2038).
-- **Integer ranges** — values outside the column type's storable range
-  (`int`, `smallint`, `bigint`, `tinyint`, and each MySQL `UNSIGNED` type's own range)
-  and fractional values on integer columns are refused.
-- **Decimal precision** — an integer part that overflows `DECIMAL(p,s)` is
-  refused; excess fractional digits are left to round, as every engine does.
-
-The same `server-validation: off` switch disables these together with the
-declared rules.
-
-One shared validator runs on both the mutation pipeline and server-rendered
-forms, so a value refused on one surface can never pass another. For clients,
-`_dbSchema` advertises a temporal column's engine window as its `min`/`max` when
-no metadata declares one, so date pickers bound their range and browser-side
-validation refuses the same values the server would.
-
-To turn validation off for a table or column, set `server-validation` to an
-off value (`off`, `false`, `disabled`, `none`, `no`, `0`):
-
-```text
-dbo.imports { server-validation: off }          # whole table
-dbo.contacts.legacy_blob { server-validation: off }   # single column
-```
-
-For custom validation, use `validation-plugin` with registered `IServerValidationProvider` implementations:
-
-```text
-dbo.contacts { validation-plugin: custom-contact-rules }
-```
-
-```csharp
-public sealed class ContactRules : IServerValidationProvider
-{
-    public string Name => "custom-contact-rules";
-
-    public IReadOnlyList<string> Validate(ServerValidationContext context) => Array.Empty<string>();
-
-    public async ValueTask<IReadOnlyList<string>> ValidateAsync(
-        ServerValidationContext context,
-        CancellationToken cancellationToken = default)
-    {
-        // Return zero or more error messages. Any error aborts the mutation.
-        // Async lets you call a database or external policy service here.
-        return Array.Empty<string>();
-    }
-}
-```
-
-Register the provider as a singleton in `Program.cs`:
-
-```csharp
-builder.Services.AddSingleton<IServerValidationProvider, ContactRules>();
-```
-
-`ServerValidationContext` supplies `Model`, `Table`, `MutationType`, `Data`, `UserContext`, `ColumnName` (`null` for table-level `validation-plugin`, or the database column name when declared on a column), and `Services`.
-
-Validation runs inside the mutation pipeline, so it applies to top-level and nested (tree-sync) writes. The same declarative rules (`required`, `min`, `pattern`, …) are derived once and exposed to generated client forms, so the browser and the server refuse the same values. For the full hook surface — before-commit veto hooks, custom transformers, and DI registration — see [Extending BifrostQL](/BifrostQL/guides/extensibility/).
+Look in the server log to find what failed. Each failure is logged under its own table, column, and metadata key, naming the bad value and what's wrong.
 
 ## Related
 
-- [Portable SQL Expression Builder](/BifrostQL/guides/expression-builder/)
-- [Extending the Pipeline with C# Hooks](/BifrostQL/guides/extensibility/)
-- [Mutation Hooks](/BifrostQL/guides/mutation-hooks/)
-- [File Storage](/BifrostQL/guides/file-storage/)
-- [Metadata Keys Reference](/BifrostQL/reference/metadata-keys/)
+- [Portable SQL Expression Builder](/BifrostQL/guides/expression-builder/): build SQL expression trees in C# when you need `CASE`, casts, date functions, or JSON extraction.
+- [Extend BifrostQL with C# Hooks and Transformers](/BifrostQL/guides/extensibility/): register async validation providers, before-commit veto hooks, and custom transformers in DI.
+- [Mutation Hooks](/BifrostQL/guides/mutation-hooks/): run custom logic before or after writes for cross-row business rules.
+- [File Storage](/BifrostQL/guides/file-storage/): configure local and S3 buckets shared by `file-folder` columns.
+- [Metadata Keys Reference](/BifrostQL/reference/metadata-keys/): look up every table, column, and model metadata key BifrostQL accepts.

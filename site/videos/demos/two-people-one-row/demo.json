@@ -1,0 +1,85 @@
+{
+  "name": "two-people-one-row",
+  "posterAt": 66.0,
+  "setup": {
+    "upstream": "./upstream.mjs",
+    "waitFor": "http://127.0.0.1:5471/",
+    "upstreamReadyMs": 180000
+  },
+  "segments": [
+    {
+      "id": "film",
+      "type": "browser",
+      "raw": true,
+      "contentFrame": "app",
+      "url": "http://127.0.0.1:5471/",
+      "script": "./segments/film.mjs",
+      "keep": [
+        [
+          "mark:open",
+          "end"
+        ]
+      ],
+      "endAt": "mark:tagline-0.7"
+    },
+    {
+      "id": "card-outro",
+      "title": "Two people, one row",
+      "sub": "BifrostQL is a .NET library that serves your SQL schema as a GraphQL API and guards rows with concurrency tokens."
+    }
+  ],
+  "narration": {
+    "segments": [
+      {
+        "id": "n1",
+        "text": "Dana and Sam both loaded order 1. Dana marks it paid on their console. Sam's screen still says open, so they cancel it. <#0.2#> Both saves go through."
+      },
+      {
+        "id": "n2",
+        "text": "In SQL Server, order 1 is canceled. The customer paid, <#0.2#> and nothing in orders says so: Sam's save wrote over Dana's. Nobody got an error. You've probably chased this bug."
+      },
+      {
+        "id": "n3",
+        "text": "Both saves went through BifrostQL, a .NET library serving your SQL schema as a GraphQL API. In appsettings.json, orders had no rule. One line makes the version column the concurrency token. An update must send the version it read. When that matches the row, it's saved and version goes up by 1."
+      },
+      {
+        "id": "n4",
+        "text": "With the rule on, it's the same race on order 4. Dana and Sam both read it: open, version 1."
+      },
+      {
+        "id": "n5",
+        "text": "Dana marks it paid and sends version 1. <#0.2#> It goes through, and SQL Server beside it shows paid, version 2."
+      },
+      {
+        "id": "n6",
+        "text": "Sam tries to cancel, sending version 1, but the row's at version 2 now. <#0.25#> So BifrostQL refuses it with code CONFLICT, and order 4 stays paid. Nothing got overwritten.",
+        "minimax": {
+          "emotion": "happy"
+        }
+      },
+      {
+        "id": "n7",
+        "text": "Sam reads order 4 again and sees it's paid. Canceling is the wrong move, because the customer needs a refund."
+      },
+      {
+        "id": "n8",
+        "text": "Sam sends refund due with version 2. <#0.2#> That goes through, and the row's at version 3.",
+        "minimax": {
+          "emotion": "happy"
+        }
+      },
+      {
+        "id": "n9",
+        "text": "Remember, the version only guards the order's own row. If you edit its lines in order_items, BifrostQL doesn't check the version.",
+        "minimax": {
+          "emotion": "calm"
+        }
+      },
+      {
+        "id": "n10",
+        "at": "card-outro+0.35",
+        "text": "This time, Sam saw Dana's payment before saving."
+      }
+    ]
+  }
+}

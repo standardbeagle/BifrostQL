@@ -1,0 +1,131 @@
+WEBVTT
+
+00:00:00.021 --> 00:00:01.956
+In this shop's SQL Server database,
+
+00:00:01.956 --> 00:00:04.333
+partners on Sam's storefront see the price,
+
+00:00:04.633 --> 00:00:06.185
+never what the shop paid.
+
+00:00:06.185 --> 00:00:08.047
+Dana's back office needs both.
+
+00:00:08.047 --> 00:00:09.537
+One way is a second API.
+
+00:00:10.940 --> 00:00:12.762
+BifrostQL builds a GraphQL API
+
+00:00:12.762 --> 00:00:15.433
+from this SQL database. There's one address,
+
+00:00:15.433 --> 00:00:17.559
+and each profile gets its own view.
+
+00:00:17.559 --> 00:00:19.502
+The base rule denies everything,
+
+00:00:19.502 --> 00:00:22.113
+so without a profile, nobody gets anything.
+
+00:00:23.475 --> 00:00:25.985
+Both profiles live in one settings file.
+
+00:00:25.985 --> 00:00:27.930
+Callers pick one with a header.
+
+00:00:27.930 --> 00:00:30.063
+Storefront opens names and prices.
+
+00:00:30.063 --> 00:00:32.134
+Back office adds cost, suppliers,
+
+00:00:32.134 --> 00:00:35.020
+and price changes. It requires the staff role.
+
+00:00:36.436 --> 00:00:39.260
+Sam asks storefront for products and sees
+
+00:00:39.260 --> 00:00:42.083
+the headlamp at 32 dollars. Ask for cost,
+
+00:00:42.383 --> 00:00:45.061
+and there's no such field. Ask for customers,
+
+00:00:45.061 --> 00:00:47.322
+and there's no such table in this API.
+
+00:00:47.847 --> 00:00:49.383
+Dana calls the same address.
+
+00:00:49.383 --> 00:00:50.645
+The header, the person,
+
+00:00:50.645 --> 00:00:52.565
+and the fields she asks for differ.
+
+00:00:52.865 --> 00:00:55.032
+The trail tent sells for 249
+
+00:00:55.032 --> 00:00:56.735
+dollars and costs 131.
+
+00:00:56.735 --> 00:00:59.290
+Its supplier is Northwind Canvas.
+
+00:01:00.532 --> 00:01:03.024
+Dana lowers that headlamp to twenty-nine fifty,
+
+00:01:03.024 --> 00:01:04.879
+and storefront reads the new price.
+
+00:01:05.179 --> 00:01:07.478
+Both APIs read the same SQL Server row,
+
+00:01:07.478 --> 00:01:10.013
+so there's nothing to copy or keep in step.
+
+00:01:10.664 --> 00:01:11.820
+What if Dana tries setting
+
+00:01:11.820 --> 00:01:13.420
+it to one dollar through storefront?
+
+00:01:13.720 --> 00:01:15.013
+She gets access denied,
+
+00:01:15.013 --> 00:01:17.544
+because storefront's read-only, even for her.
+
+00:01:18.043 --> 00:01:19.243
+Sam sends the back-office
+
+00:01:19.243 --> 00:01:20.683
+header without the staff role,
+
+00:01:20.983 --> 00:01:22.663
+and he's refused. The answer doesn't
+
+00:01:22.663 --> 00:01:24.296
+even tell him which role he'd need.
+
+00:01:24.810 --> 00:01:26.334
+Then Dana asks for those same
+
+00:01:26.334 --> 00:01:27.752
+products without the header
+
+00:01:28.052 --> 00:01:29.342
+and gets access denied,
+
+00:01:29.342 --> 00:01:31.249
+because the base rule closes them.
+
+00:01:32.016 --> 00:01:34.543
+That's one database, one settings file,
+
+00:01:34.543 --> 00:01:36.293
+and no second API to build.
+

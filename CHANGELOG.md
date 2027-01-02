@@ -99,6 +99,12 @@ apply each breaking or behaviour-change step on the way.
 - **`AllowZeroDateTime=True` in a MySQL connection string no longer changes what a date reads as.** With that option the
   driver returned each date as an object of its own type. BifrostQL now turns the option off for its connections: a zero
   date reads as `null`, and every other date as its value.
+- **A column heading's info card no longer covers the first rows of the table.** It opened below the heading, so a
+  pointer that crossed the heading on its way to the first row landed on the card, and the click was lost. It opens above.
+- **A record saves when a field nobody touched is blank in a required column.** The editor's record form and the form
+  runner refused any edit of such a row ("is required"): a WordPress draft, for one, has an empty excerpt and no
+  publishing date. Both forms now check only the fields you changed, and the form runner, like the record form, sends
+  only those, so a save no longer writes old values back over someone else's change.
 - **An enum field reads a value stored in another spelling.** Where the column's collation ignores case (or the
   engine ignores trailing spaces), the foreign key accepts `OPEN` for the lookup value `open`, and the field read
   nothing; it now reads `OPEN`'s member. An enum member in a relationship filter or in a filtered update's `where`
@@ -1217,12 +1223,12 @@ NuGet version ranges: [security advisory GHSA-333q-fqq5-42fm](https://github.com
   starts a write's work, and starts on a new connection, once, when it does not. A write's hooks, operation code and
   statements still run once: a connection that breaks after that answers `DATABASE_ERROR` as before. On PostgreSQL
   this costs one short extra round trip for each write transaction; the other drivers already made it. See
-  [A dead pooled connection](site/src/content/docs/guides/mutations.md#a-dead-pooled-connection).
+  [A dead pooled connection](site/src/content/docs/guides/mutations.mdx#a-dead-pooled-connection).
 - **Changed: on PostgreSQL a write's transaction is open before its own work starts.** `BEGIN` used to reach the server
   with the first statement. If your operation, hook or workflow calls another system before its first query, the
   session now waits idle in transaction during that call: it holds a server connection in a transaction pooler,
   counts against `idle_in_transaction_session_timeout`, and `now()` is the moment the write started. See
-  [One transaction per mutation operation](site/src/content/docs/guides/server-operations.md#one-transaction-per-mutation-operation).
+  [One transaction per mutation operation](site/src/content/docs/guides/server-operations.mdx#one-transaction-per-mutation-operation).
 - **Fixed: `save` and `sync` answer `DATABASE_ERROR` when their transaction cannot start**, as the other writes do.
   They answered "Error trying to resolve field" with the driver's name as the code.
 - **Changed: the packages bring fewer others with them.** `BifrostQL.Server` references the parts of GraphQL.NET and

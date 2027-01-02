@@ -1,0 +1,1240 @@
+---
+title: "Mutations: Insert, Update, Batch, and Save"
+description: "Insert, update, upsert, and delete SQL rows with generated GraphQL mutations, plus batches, nested saves, idempotent retries, and optimistic locking."
+---
+
+import DemoVideo from '../../../components/DemoVideo.astro';
+
+When your app needs to create, edit, or delete SQL rows, writing a mutation resolver per table gets repetitive fast. BifrostQL reads your schema and generates write fields for every table with a primary key, from single-row writes to batches and nested graph saves. For multi-step business logic that doesn't fit a table write, use a [server operation](/BifrostQL/guides/server-operations/).
+
+Examples below use the freshly seeded `shop` database (`customers`, `products`, `orders`, `order_items`) from the [Quickstart](/BifrostQL/getting-started/), starting with products `1` to `3`, orders `1` to `5`, and order items `1` to `7`.
+
+## Which form do I need?
+
+Pick the write form that fits the shape of your change:
+
+| What you are writing | Form | What it deletes | Limit | Jump to |
+| --- | --- | --- | --- | --- |
+| One row | `<table>(insert: { ... })`, `update`, `upsert`, or `delete` | Only the row `delete` names | 1 row | [Insert](#insert), [Update](#update), [Upsert](#upsert), [Delete](#delete) |
+| Several rows in one table | `<table>_batch(actions: [...])` or `<table>(delta: { inserted, updated, deleted })` | Only rows listed in `delete` or `deleted` | `batch-max-size` | [Batch mutations](#batch-mutations), [Collection-diff saves](#collection-diff-saves-delta) |
+| A parent with its children | `<table>(save: { ..., _op, <children> })` | Only nodes marked `_op: delete` | Depth 3; root's `batch-max-size` | [Explicit-ops graph saves](#explicit-ops-graph-saves-save) |
+| A complete tree that should look exactly like this | `<table>(sync: { ... })` | Any existing child row omitted from a submitted child collection | Depth 3; root's `batch-max-size` | [Reconcile a tree](#reconcile-a-tree-sync) |
+| All rows that match a filter | `<table>(updateWhere: { set, where })` | Nothing (updates only) | Opt-in; `filtered-update-max-affected` | [Filtered set-updates](#filtered-set-updates-updatewhere) |
+
+Writing a client? Jump to [Return values](#return-values), [Required fields](#required-fields), [Optimistic concurrency](#optimistic-concurrency), [Operation ids](#operation-ids), or [Error codes](#error-codes). Running the API? Jump to [Mutations with modules](#mutations-with-modules), [Closing a record to further writes](#closing-a-record-to-further-writes), or [Host configuration and dialect details](#host-configuration-and-dialect-details).
+
+## Insert
+
+Starting from a fresh seed, pass the new row's columns through the table's `insert` argument to add a fourth product to `products`:
+
+```graphql
+mutation {
+  products(insert: { name: "Lantern", price: 20 })
+}
+```
+
+Response:
+
+```json
+{
+  "data": { "products": 4 }
+}
+```
+
+That `4` is the new product's generated id. A mutation field returns a key or a count, never the row itself; see [Return values](#return-values) for what each form answers.
+
+Continuing from that insert, pass values from client code using a GraphQL variable with the generated `Insert_<table>` input type:
+
+```graphql
+mutation CreateProduct($input: Insert_products!) {
+  products(insert: $input)
+}
+```
+
+Variables:
+
+```json
+{
+  "input": { "name": "Mug", "price": 9.99 }
+}
+```
+
+Response:
+
+```json
+{
+  "data": { "products": 5 }
+}
+```
+
+Auto-increment (identity) keys and database-computed columns aren't fields of `Insert_<table>`. When the database numbers a table's primary key, leave the key out to insert: sending any number for it on `insert` is refused. On `upsert`, `save`, and `sync`, an existing id updates that row, and an id that doesn't exist is refused. Each of those refusals returns `COLUMN_READ_ONLY` with a message telling you to leave the id out, instead of GraphQL's own type error. Sending a database-computed column also returns `COLUMN_READ_ONLY` and names the column in `extensions.columns` when the caller can read it.
+
+Sending an explicit `null` for a `NOT NULL` column fails with `BIFROST_EXECUTION_ERROR` and `"<field> is required."`, even when the column declares a SQL default.
+
+## Update
+
+Starting from a fresh seed, pass the primary key and the columns you want to change through `update`. Primary-key fields are required in `Update_<table>`, every other column is optional, and BifrostQL updates only the non-key columns you send. Set product `3`'s price:
+
+```graphql
+mutation {
+  products(update: { id: 3, price: 15 })
+}
+```
+
+Response:
+
+```json
+{
+  "data": { "products": 3 }
+}
+```
+
+On a single-key table, `update` returns the matched row's key (`3`). On a composite-key table, `update` returns an affected-row count (`0` or `1`), and `delete` always returns a count. When no row matches because the id is missing or outside your tenant, policy, or soft-delete scope, `update` returns `0`. On a table with a [concurrency token](#optimistic-concurrency), a missing row returns `CONFLICT` instead.
+
+A transformer is a server-side step that inspects, modifies, or refuses a write before its SQL runs, such as tenant isolation, row policy, audit stamping, or soft delete. `update`, `<table>_batch`, and `delta` all need at least one column the caller may set. Sending only keys, or only server-owned columns (audit and soft-delete), fails with `NO_UPDATE_COLUMNS` and writes nothing, even when an audit transformer would stamp `updatedOn`:
+
+```json
+{
+  "data": { "products": null },
+  "errors": [
+    {
+      "message": "An update must set at least one non-key column.",
+      "extensions": { "code": "NO_UPDATE_COLUMNS" }
+    }
+  ]
+}
+```
+
+A `save` also requires at least one non-key column on every updated node (both the root row and any updated child row), failing with `BIFROST_EXECUTION_ERROR` and `"An update node for 'orders' must set at least one non-key column."` (see [Edit, add, and delete lines in one request](#edit-add-and-delete-lines-in-one-request)). By contrast, a key-only `upsert` of an existing row isn't an error and returns `0`, and an unchanged node in a `sync` isn't an error either.
+
+## Upsert
+
+How `upsert` behaves depends on who supplies the primary key. When your app supplies the key, an existing key updates the row and a missing key inserts it. For a key the database numbers, see [Insert](#insert).
+
+Starting from a fresh seed, product `1` already exists in `products`, so this updates it:
+
+```graphql
+mutation {
+  products(upsert: { id: 1, name: "Trail tent", price: 249 })
+}
+```
+
+Response:
+
+```json
+{
+  "data": { "products": 1 }
+}
+```
+
+On every dialect (SQL Server, PostgreSQL, MySQL, and SQLite), `upsert` probes for the row by primary key (`SELECT 1`) and dispatches to the ordinary insert or update path instead of issuing `MERGE`, `ON CONFLICT DO UPDATE`, or `ON DUPLICATE KEY UPDATE`. That keeps tenant, policy, soft-delete, audit, and state-machine transformers active on both branches.
+
+The return value follows whichever branch ran (see [Return values](#return-values)). If a row exists outside your caller scope, the update branch matches nothing and returns `0`. Suppose you also have a `product_tags` table whose key is `(product_id, tag)` with no other columns: `product_tags(upsert: { product_id: 1, tag: "camp" })` creates the row and returns `null`, and running the same upsert again leaves the row untouched and returns `0`. Under a concurrent race, the database's primary-key or unique constraint stays the authority.
+
+## Delete
+
+After inserting Lantern (id `4`) in [Insert](#insert), pass its primary key through `delete` (products `1` to `3` can't be deleted from the seed because `order_items` rows point at them):
+
+```graphql
+mutation {
+  products(delete: { id: 4 })
+}
+```
+
+Response:
+
+```json
+{
+  "data": { "products": 1 }
+}
+```
+
+On a composite-key table like `product_tags`, pass every key column inside `delete`. After inserting `(1, "camp")` in [Upsert](#upsert), `product_tags(delete: { product_id: 1, tag: "camp" })` deletes that row and returns `1`.
+
+Any non-key column you include in `delete` narrows the match: the row is deleted only if it currently holds that value, and returns `0` otherwise. Those non-key fields follow the same column-permission rules as a query's `filter` in both single deletes and batches, so naming a column you can't read fails with `ACCESS_DENIED`.
+
+## Controlling which forms appear
+
+Several sections below configure write behavior with metadata rules. A metadata rule is a CSS-style string targeting `:root` (the whole model), a table, or a column. You put rules in the `BifrostQL:Metadata` array in `appsettings.json` or pass them when registering BifrostQL; see [Metadata rule syntax](/BifrostQL/reference/configuration/#metadata-rule-syntax). Throughout this page, `dbo` is SQL Server's default schema and `public` is PostgreSQL's.
+
+Model-level `mutation-forms` controls which generated write forms appear across all tables (`insert`, `update`, `upsert`, `delete`, `sync`, `save`, `delta`, `_primaryKey`, `batch`):
+
+```text
+:root { mutation-forms: insert, update, delete, batch }
+```
+
+Without `mutation-forms`, every form appears except `updateWhere`, which is opt-in per table (see [Filtered set-updates](#filtered-set-updates-updatewhere)). Listing `insert` also covers `insertWithFiles`, which tables with a [file column](/BifrostQL/guides/file-storage/#create-a-row-with-its-file) accept. Leave a form out and its argument and input types disappear from the generated schema; leave `batch` out and the `<table>_batch` fields disappear too. Writes made by your own server code still work. For `_primaryKey`, see [Required fields](#required-fields).
+
+> **When a metadata rule is invalid:** The web host process still starts, so a typo won't crash startup. Instead, BifrostQL serves nothing on that endpoint: every request gets HTTP 200 with one error, `The server's BifrostQL configuration is invalid; an operator must correct it. The server log names the problem.` Check the server log for the table, key, and reason, such as `dbo.products [approval]: 'yes' - 'approval' on 'dbo.products' must be 'enabled'`.
+
+## Batch mutations
+
+Every table with a primary key gets a `<table>_batch` field unless you remove `batch` through `mutation-forms`. Starting from a fresh seed, first insert a fourth product (`mutation { products(insert: { name: "Compass", price: 15 }) }`) so product `4` can be deleted (see [Delete](#delete)). This batch inserts `"Lantern"`, updates product `1`, and deletes product `4` in one request:
+
+```graphql
+mutation {
+  products_batch(actions: [
+    { insert: { name: "Lantern", price: 20 } },
+    { update: { id: 1, price: 239 } },
+    { delete: { id: 4 } }
+  ])
+}
+```
+
+Response:
+
+```json
+{
+  "data": { "products_batch": 3 }
+}
+```
+
+All actions of one batch commit or roll back together in one transaction, whereas separate top-level mutation fields in the same document each run in their own transaction.
+
+Batch requests follow five rules:
+
+- **One verb per action:** Each entry in `actions` must hold exactly one of `insert`, `update`, `delete`, or `upsert`. An empty object (`{}`) or an entry with two verbs fails before any SQL runs with `INVALID_BATCH_ACTION` and the message `Batch action <i> must contain exactly one of insert, update, delete or upsert, but contains <n>.`, where `<i>` counts from `0`.
+- **Required columns still apply:** GraphQL validation enforces every mandatory field on each action, and an `update` with only key or server-owned columns fails with `NO_UPDATE_COLUMNS` (see [Update](#update)).
+- **Size limit:** A batch allows at most `batch-max-size` actions (default `100`, counted as sent before collapsing duplicates). Larger batches fail as a whole with `BIFROST_EXECUTION_ERROR` (`Batch size <n> exceeds maximum allowed size of <max>.`).
+- **Duplicate keys:** By default, `batch-duplicate-policy` collapses multiple actions for the same key to their net effect in order, while `reject` fails the batch with `BIFROST_EXECUTION_ERROR` on the later duplicate. Combining an `upsert` with another action on the same key is refused with `BIFROST_EXECUTION_ERROR` even by default, because an upsert's net effect depends on whether the row already exists (see [Duplicate keys in a batch](/BifrostQL/reference/bulk-batch-performance/#duplicate-keys-in-a-batch)).
+- **Actions that match nothing:** Valid actions that match no row (such as updating or deleting a missing key, or a key-only `upsert` on a table with no other required columns) still run the transformer chain and add `0` to the total without error, so the returned count is the only sign an action wrote nothing.
+
+Arguments added by a metadata module (a built-in feature you switch on with metadata, such as soft delete) apply to every `delete` in the batch. For example, [`_hardDelete`](/BifrostQL/guides/modules/#hard-delete-is-off-by-default) permanently removes rows on a soft-delete table instead of marking them deleted.
+
+### Which action failed
+
+Read `errors[].extensions.actionIndex` to see which action broke the batch. It counts from zero in the `actions` list you sent, so `2` is the third action, and it never shifts when earlier duplicate keys collapse. The whole batch still rolls back, and the field carries only a position, never row values.
+
+Starting from a fresh seed with a unique constraint `products_name_unique` on `products.name` (where product `1` is `"Trail tent"`), the third action tries to insert another `"Trail tent"`:
+
+```graphql
+mutation {
+  products_batch(actions: [
+    { insert: { name: "Lantern", price: 20 } },
+    { update: { id: 1, price: 239 } },
+    { insert: { name: "Trail tent", price: 249 } }
+  ])
+}
+```
+
+Response:
+
+```json
+{
+  "errors": [
+    {
+      "message": "A record with this Name already exists.",
+      "path": ["products_batch"],
+      "extensions": {
+        "code": "CONFLICT",
+        "constraint": "products_name_unique",
+        "columns": ["name"],
+        "actionIndex": 2
+      }
+    }
+  ],
+  "data": { "products_batch": null }
+}
+```
+
+`actionIndex` is attached to per-action failures across four groups:
+
+- **Database refusals:** Constraint violations (`CONFLICT`, `FOREIGN_KEY_VIOLATION`, `CHECK_VIOLATION`, `EXCLUSION_VIOLATION`), `INVALID_VALUE`, `SAVE_CONFLICT`, `db-error-passthrough` (`VALIDATION_FAILED`), custom refusal codes, and host mapper codes all carry `actionIndex`.
+- **Transformer refusals:** Policy, scope, and idempotency checks (`ACCESS_DENIED`, `OPERATION_ID_REQUIRED`) name the blocked action.
+- **Invalid action shapes:** Empty or multi-verb entries (`INVALID_BATCH_ACTION`) and updates with nothing the caller may set (`NO_UPDATE_COLUMNS`) point to the offending action.
+- **Rejected duplicates:** Under `batch-duplicate-policy: reject`, `actionIndex` points to the later duplicate.
+
+BifrostQL names the failing action on every database, even when inserts or updates are grouped into one SQL statement (see [How batching finds the failing action](#how-batching-finds-the-failing-action)).
+
+You won't see `actionIndex` on failures of the batch as a whole (such as too many actions, a lost connection, or a statement timeout outside one action), nor on `save` or `sync` because a tree has no flat position and `sync` issues deletes for omitted rows. Host code running batches through `IMutationIntentExecutor` can read `BifrostExecutionError.ActionIndex`; see [Error codes](#error-codes) for non-GraphQL protocols.
+
+## Collection-diff saves (`delta`)
+
+When a data grid or sync loop already holds separate lists of inserted, updated, and deleted rows for one table, send them together as a `delta`. The generated `order_items_delta` input type wraps `Insert_order_items`, `Update_order_items`, and `Delete_order_items`. Starting from a fresh seed, insert one line on order `4`, update line `5`, and delete line `4`:
+
+```graphql
+mutation {
+  order_items(delta: {
+    inserted: [ { order_id: 4, product_id: 3, quantity: 1 } ],
+    updated:  [ { id: 5, quantity: 3 } ],
+    deleted:  [ { id: 4 } ]
+  })
+}
+```
+
+Response:
+
+```json
+{
+  "data": { "order_items": 3 }
+}
+```
+
+BifrostQL applies the sections in `inserted`, then `updated`, then `deleted` order inside one transaction, so a failure anywhere writes nothing. An empty `{}` delta returns `0`. A `delta` runs through the same batch pipeline, so `batch-max-size`, `batch-duplicate-policy`, and bulk batch mode work the same way. Because `delta` targets one table at a time, use `save` or `sync` when you need to write a parent and its children together.
+
+## Explicit-ops graph saves (`save`)
+
+Use `save` when you want to write a parent row and its child rows in one transaction while stating every delete explicitly.
+
+<DemoVideo
+  scene="save-order"
+  title="Save the whole order in one go"
+  description="Creating a shop order with two lines, editing it in one request, and rolling back the whole save when a check constraint refuses one line."
+/>
+
+### Create an order with two lines
+
+Starting from a fresh seed, the generated `orders_save` input type accepts nested child arrays. Omit keys on the order and its `order_items` to insert the whole document in one request:
+
+```graphql
+mutation {
+  orders(save: {
+    customer_id: 1,
+    region: "west",
+    status: "open",
+    order_items: [
+      { product_id: 1, quantity: 1 },
+      { product_id: 3, quantity: 2 }
+    ]
+  })
+}
+```
+
+Response:
+
+```json
+{
+  "data": { "orders": 6 }
+}
+```
+
+`save` returns only the root order's generated id (`6`), which BifrostQL automatically wired into each new line's `order_id`. Read order `6` back to confirm both lines landed:
+
+```graphql
+{
+  orders(filter: { id: { _eq: 6 } }) {
+    data {
+      id
+      status
+      order_items {
+        data {
+          id
+          product_id
+          quantity
+        }
+      }
+    }
+  }
+}
+```
+
+Response:
+
+```json
+{
+  "data": {
+    "orders": {
+      "data": [
+        {
+          "id": 6,
+          "status": "open",
+          "order_items": {
+            "data": [
+              { "id": 8, "product_id": 1, "quantity": 1 },
+              { "id": 9, "product_id": 3, "quantity": 2 }
+            ]
+          }
+        }
+      ]
+    }
+  }
+}
+```
+
+### Edit, add, and delete lines in one request
+
+On an existing order, include the key to update a line, omit the key to add a line, and pass `_op: delete` from the `bifrost_save_op` enum to remove a line. Every updated node in a `save`, whether the root row or a child row, must set at least one non-key column. Sending `orders(save: { id: 1, order_items: [...] })` fails with `BIFROST_EXECUTION_ERROR` and `"An update node for 'orders' must set at least one non-key column."`.
+
+Starting from a fresh seed, order `1` is `open` with lines `1` and `2`. Mark it paid, change line `1`'s quantity, add a line for product `2`, and delete line `2`:
+
+```graphql
+mutation {
+  orders(save: {
+    id: 1,
+    status: "paid",
+    order_items: [
+      { id: 1, quantity: 3 },
+      { product_id: 2, quantity: 1 },
+      { id: 2, _op: delete }
+    ]
+  })
+}
+```
+
+Response:
+
+```json
+{
+  "data": { "orders": 1 }
+}
+```
+
+Line `1` now has quantity `3`, line `2` is gone, and the new line for product `2` is inserted, all in one transaction.
+
+### One refused line rolls everything back
+
+Suppose `order_items` has a check constraint `ALTER TABLE order_items ADD CONSTRAINT quantity_positive CHECK (quantity > 0)`. If you save a new order where one line has `quantity: 0`, the database refuses that line:
+
+```json
+{
+  "errors": [
+    {
+      "message": "The change does not satisfy a rule the database checks.",
+      "path": ["orders"],
+      "extensions": {
+        "code": "CHECK_VIOLATION",
+        "constraint": "quantity_positive"
+      }
+    }
+  ],
+  "data": { "orders": null }
+}
+```
+
+Nothing is left behind: no order row and no line is stored, though a generated id number may be skipped, so don't count on ids without gaps. Because `save` returns no `actionIndex`, the error doesn't say which line failed. Adding `dbo.order_items { constraint-messages: quantity_positive[quantity] = Order at least one. }` replaces the generic sentence with `Order at least one.` and returns `columns: ["quantity"]`. A line with an unknown `product_id` rolls back the same way with `FOREIGN_KEY_VIOLATION` (`Product ID must match an existing Products record.`, `columns: ["product_id"]`).
+
+### `save` rules and limits
+
+When BifrostQL reads each node in a `save` tree, an explicit `_op` (`insert`, `update`, or `delete`) always wins. Without `_op`, a node carrying its full primary key updates and a node without a key inserts (for a database-numbered key, see [Insert](#insert)). Deleting the root with `_op: delete` works and returns the submitted key, as long as child rows referencing it are also listed with `_op: delete` or no foreign key blocks the delete.
+
+Updating or deleting (`_op: delete`) a nested row that isn't under the parent it's nested in refuses the whole save with `NOT_FOUND` and writes nothing. That holds whether the row belongs to another parent, doesn't exist, or is out of the caller's reach, and the error doesn't reveal which one applied. The same refusal fires when the root itself isn't found and has nested rows under it. To move a child row to another parent, update its foreign key directly.
+
+The whole graph runs in one transaction, and every node runs the full transformer chain (so a soft-delete table turns `_op: delete` into a soft-delete `UPDATE`). Unlike `sync`, `save` doesn't read the stored tree first.
+
+Both `save` and `sync` write level by level. On PostgreSQL, new nodes of one table at one depth run as one `INSERT ... RETURNING` statement, and each returned key flows to that node's children (a root with 20 children of 3 grandchildren each runs 3 `INSERT` statements). A table with a hook that has to see each row by itself writes its nodes one by one; this covers history, deferred effects, and change data capture (CDC, which logs row changes for downstream consumers). Updates and deletes always run one statement per node.
+
+Both `save` and `sync` also share the same tree limits. A tree allows at most three levels (root, children, grandchildren), refusing deeper trees before writing with `BIFROST_EXECUTION_ERROR` (`Save tree exceeds the maximum depth of 3.` or `Sync tree exceeds the maximum depth of 3.`). Split deeper trees into separate mutations. The root table's `batch-max-size` caps total writes across the tree, refusing larger trees with `BIFROST_EXECUTION_ERROR` (`Tree of <n> writes exceeds maximum allowed size of <max>.`).
+
+## Reconcile a tree (`sync`)
+
+Use `sync` only when your client holds the entire child list and wants the stored subtree to match it exactly. Starting from a fresh seed, order `1` is `open` with lines `1` and `2`. Send only line `1` and a new line for product `2`:
+
+```graphql
+mutation {
+  orders(sync: {
+    id: 1,
+    status: "paid",
+    order_items: [
+      { id: 1, quantity: 3 },
+      { product_id: 2, quantity: 1 }
+    ]
+  })
+}
+```
+
+Response:
+
+```json
+{
+  "data": { "orders": 1 }
+}
+```
+
+Because line `2` wasn't in `order_items`, `sync` deleted it automatically.
+
+`sync` has to know what's stored before it can delete what you left out. When the root carries a primary key, BifrostQL loads the existing subtree inside the write transaction, takes update locks on the read rows, and retries up to 3 attempts in all if the database picks it as a deadlock victim. Without a root primary key, `sync` inserts the whole tree.
+
+During the diff, nodes matching an existing key are updated only when scalar columns changed. Nodes without a key are inserted with parent foreign keys and any polymorphic discriminator column (the type column naming which parent table a shared child row belongs to) filled in automatically. A client-supplied key that the database doesn't generate still inserts (for a key the database numbers, see [Insert](#insert)). Existing child rows missing from a submitted child collection are deleted as orphans, while omitting a child collection field altogether leaves those rows untouched.
+
+> **Warning:** `save` never deletes a child row you left out, so omitting an item leaves it intact. `sync` deletes every existing child row missing from a submitted child collection, and sending `order_items: []` deletes every line on that order.
+
+A child id that isn't under the root refuses the whole `sync` with `NOT_FOUND` and writes nothing. When a child's foreign key points at a unique column on the parent other than its primary key, `sync` follows that link too, for example `orders.customer_code` pointing at a unique `customers.code`. Every inferred insert, update, and orphan delete runs through the mutation transformer chain inside one transaction, so soft-delete tables turn orphan deletes into soft-delete updates and policy, tenant, and audit rules stay active. Statement batching and tree limits follow [`save` rules and limits](#save-rules-and-limits).
+
+## Filtered set-updates (`updateWhere`)
+
+Filtered set-updates run SQL `UPDATE ... SET ... WHERE` in one mutation. Because one request can touch many rows, tables stay closed until you opt in with `filtered-update: enabled`:
+
+```text
+dbo.orders { filtered-update: enabled; filtered-update-max-affected: 2 }
+```
+
+Starting from a fresh seed, only order `5` is `open` in region `east`. Put matching orders on hold:
+
+```graphql
+mutation {
+  orders(updateWhere: {
+    set: { status: "held" },
+    where: { status: { _eq: "open" }, region: { _eq: "east" } }
+  })
+}
+```
+
+Response:
+
+```json
+{
+  "data": { "orders": 1 }
+}
+```
+
+Every guard on `updateWhere` fails closed, meaning if a check can't confirm the write is safe or conflicts with a table rule, BifrostQL refuses the write instead of letting it through. Your `where` clause uses the table's read-side filter grammar and ANDs into tenant, policy, and soft-delete scope without ever replacing them. Filter columns pass the same read-permission guards as queries, so a denied column errors instead of being stripped.
+
+BifrostQL validates the shape and reach of the write before changing rows, refusing each guard below with `BIFROST_EXECUTION_ERROR`. An empty `where` (`Filter on orders has no properties`), a relationship-traversing `where` (`Filtered update does not support relationship filters in 'where'.`), or an empty `set` (`Filtered update requires at least one column in 'set'.`) is refused, and primary-key columns can't be set. Inside the transaction, a `COUNT` precheck enforces `filtered-update-max-affected` (default `100`) and rolls back with `BIFROST_EXECUTION_ERROR` if exceeded (`Filtered update would affect <n> rows, exceeding 'filtered-update-max-affected' (<max>). Narrow the filter or raise the cap.`).
+
+Tables with applicable approval, history, or CDC hooks, state machines, concurrency tokens, `policy-write-scope`, or `policy-write-when` refuse `updateWhere`, because one set-based statement can't run row-level checks or tokens across many rows. Use `<table>_batch` on those tables instead.
+
+## Return values
+
+Table mutation fields return scalar values instead of row objects. Check `errors` before reading the value, because an insert into a composite-key table succeeds with `null` and an update that matches no row normally returns `0`. The `<table>` field takes the GraphQL type of a single-column primary key (`Int` for an integer key, `String` for a text or UUID key, and the matching scalar for `BigInt`, `Decimal`, or `Float`). Because every form on `<table>` shares that return type, counts come back as text too on a `String`-keyed table: on a `codes` table with a text key, a matching `update` returns `"A"`, a missed `update` returns `"0"`, `updateWhere` returns `"2"`, `delta` returns `"1"`, and `delete` returns `"1"`. A table with a composite primary key returns `Int`, and `<table>_batch` is always `Int`:
+
+| Form | Return value |
+| --- | --- |
+| `insert` | Generated identity value when available, client-supplied key for a single non-identity key, or `null` on a composite-key table |
+| `update` | Single-column key: primary-key value when a row matched, or `0` when no row matched (on a table with a [concurrency token](#optimistic-concurrency), a missing row returns `CONFLICT` instead). Composite key: affected-row count (`0` or `1`, or `CONFLICT` on a token table) |
+| `upsert` | Follows the `insert` or `update` rule for the branch that ran; returns `0` when an existing row is outside caller scope or when a key-only input matches an existing row |
+| `delete` | Affected-row count (`0` when no row matched) |
+| `<table>_batch` | Total rows affected across all actions |
+| `delta` | Total rows affected across all actions (`0` for an empty delta) |
+| `save` | Root primary-key value (generated key on insert, submitted single-column key on update or delete; `null` for an empty input or a composite-key non-insert) |
+| `sync` | Root primary-key value (generated key on insert, submitted single-column key on update; `null` for an empty input or a composite-key non-insert) |
+| `updateWhere` | Affected-row count |
+
+Every count reflects the rows the statement itself matched. On SQL Server, `SET NOCOUNT ON` and extra rows written by a trigger don't change the count, and behind an `INSTEAD OF` trigger it stays the matched-row count regardless of what the trigger does with them.
+
+A row the database silently drops without an error (such as a unique index with `IGNORE_DUP_KEY`, or a trigger) isn't counted and raises no event (the write notification that hooks, webhooks, and change feeds receive), except that [bulk batch mode](/BifrostQL/reference/bulk-batch-performance/) on PostgreSQL or MySQL still raises an event for a trigger-dropped row. A `save` or `sync` that tries to nest child rows under a dropped parent fails and saves nothing. On PostgreSQL, inserts in a `<table>_batch`, `save`, or `sync` that share one statement fail together when a trigger drops one of them, so the mutation fails and saves nothing.
+
+## Required fields
+
+BifrostQL derives required input fields from SQL nullability and column defaults:
+
+| Form | Key columns | Non-key columns |
+| --- | --- | --- |
+| `insert` | Identity columns are excluded ([Insert](#insert)); a non-identity key is required unless it declares a database default. | Non-key columns are required only when `NOT NULL` with no declared default; computed columns and SQL Server `rowversion` are excluded. |
+| `update` | Primary-key columns are required in the input object. | All non-key columns are optional, and you must send at least one the server doesn't own ([`NO_UPDATE_COLUMNS`](#update)). |
+| `upsert` | Identity keys stay optional so you can omit them to insert; every other primary-key column is required, even if it has a database default. | Non-key columns follow the `insert` rule because an upsert may insert. |
+| `delete` | Primary-key columns are required in the input object. | Non-key columns are optional, and any column you include narrows the match. |
+
+A `NOT NULL` column with a default (`DEFAULT 'new'`, `DEFAULT now()`) is optional when omitted, though sending an explicit `null` still fails (see [Insert](#insert)). A key column with a database default is optional in `Insert_<table>` and required in `Upsert_<table>`. If you leave it out of an `insert` on SQL Server, the row gets its default key, but the mutation returns `null` because SQL Server only sends back an auto-incrementing number.
+
+Tables also expose `_primaryKey`, an argument that names a row by its key values as strings in key order (such as `_primaryKey: ["1"]`). It is meant for `upsert` and reads, because `update` and `delete` already require the key fields inside their input objects. If an `update` or `delete` passes both key fields and `_primaryKey` naming different rows, BifrostQL refuses it with `INVALID_VALUE`; on `upsert`, `_primaryKey` wins.
+
+A computed column can never be written (`COLUMN_READ_ONLY`, see [Insert](#insert)). To block writes to an ordinary column, use `policy-write-deny`, which the policy transformer enforces on every write path; leaving a column out of your client form blocks nothing.
+
+## Mutations with modules
+
+Metadata modules attach transformers that rewrite mutations before SQL runs.
+
+**Soft delete** turns `DELETE` requests into `UPDATE` statements that stamp a timestamp and actor column (see [Soft delete](/BifrostQL/guides/modules/#soft-delete) and [`_hardDelete`](/BifrostQL/guides/modules/#hard-delete-is-off-by-default) for administrative purging):
+
+```text
+:root { user-audit-key: user_id }
+dbo.orders { soft-delete: deleted_at; soft-delete-by: deleted_by_user_id; }
+```
+
+With those rules in place, `orders(delete: ...)` runs an `UPDATE` that sets `deleted_at` to the current UTC time and sets `deleted_by_user_id` to the current user from the claim named by `user-audit-key`. Without `user-audit-key`, the endpoint refuses every request because the actor column could never be stamped. Later updates or upserts targeting a soft-deleted row match nothing and return `0`.
+
+**Audit columns** stamp fields such as `createdOn`, `updatedOn`, and `createdBy` from the authenticated user context:
+
+```text
+:root { user-audit-key: user_id }
+dbo.*.createdOn { populate: created-on; }
+dbo.*.updatedOn { populate: updated-on; }
+dbo.*.createdBy { populate: created-by; }
+```
+
+Audit columns are optional in GraphQL input types and populated automatically on insert and update. Any `*-by` column requires model-level `user-audit-key`; without it, the endpoint refuses every request. When a user signs in, BifrostQL's identity mapper extracts the user's subject from the auth token and stores it as a single string under `user_id` (or `id`) in user context, so point `user-audit-key` there. A raw token claim such as `sub` arrives as an array in user context, and BifrostQL refuses any write whose actor claim isn't a single value. Client-supplied values for audit columns are overwritten, and updates drop client-supplied `created-*` values.
+
+## Closing a record to further writes
+
+When Priya in accounts closes order `1`, nobody in sales should change its region, reopen it, delete it, or tack on new lines a week later. Two metadata rules enforce that on `orders` and `order_items`, and return a dedicated `order_closed` error code:
+
+<DemoVideo
+  scene="closed-records"
+  title="Closed means closed"
+  description="Two BifrostQL metadata rules block edits, deletes, and new lines on a closed order in SQL Server, and return order_closed to the client."
+/>
+
+```text
+dbo.orders { policy-write-when: status <> 'closed'; policy-write-when-code: order_closed }
+dbo.order_items.order_id { fk-requires: status <> 'closed'; fk-requires-code: order_closed }
+```
+
+See [Close a row to further writes](/BifrostQL/guides/authorization/#close-a-row-to-further-writes) for how `policy-write-when` and `fk-requires` evaluate stored rows.
+
+Starting from a fresh seed, order `1` is `open`, so Priya can close it:
+
+```graphql
+mutation {
+  orders(update: { id: 1, status: "closed" })
+}
+```
+
+Response: `{"data":{"orders":1}}`.
+
+Next week, Sam in sales tries to change order `1`'s region to `east`:
+
+```graphql
+mutation {
+  orders(update: { id: 1, region: "east" })
+}
+```
+
+BifrostQL refuses it:
+
+```json
+{
+  "errors": [
+    {
+      "message": "This record can no longer be changed this way.",
+      "path": ["orders"],
+      "extensions": { "code": "order_closed" }
+    }
+  ],
+  "data": { "orders": null }
+}
+```
+
+Because `policy-write-when` judges the stored row rather than the caller's role, reopening order `1` fails with `order_closed` even for a user with an `admin` role. Deleting, upserting, or editing order `1` in a batch hits the same refusal. Querying `_can { update delete }` (the computed authorization field described in [Authorization Policies](/BifrostQL/guides/authorization/)) reports `false` for both so your UI can disable the buttons before the user clicks.
+
+When Sam tries to add a line to order `1`, `fk-requires` stops that too:
+
+```graphql
+mutation {
+  order_items(insert: { order_id: 1, product_id: 2, quantity: 1 })
+}
+```
+
+```json
+{
+  "errors": [
+    {
+      "message": "A referenced row can no longer be used.",
+      "path": ["order_items"],
+      "extensions": { "code": "order_closed" }
+    }
+  ],
+  "data": { "order_items": null }
+}
+```
+
+Moving an existing line into order `1`, or adding a line through `delta`, `save`, or `sync`, gets the same refusal.
+
+> **Limit:** These two rules guard the order row and writes that point a line at a closed order. Existing lines already on a closed order can still be edited, moved to another order, or deleted (including by `orders(sync: { id: 1, order_items: [] })`). Guard `order_items` separately if existing lines must stay frozen once an order closes.
+
+## Optimistic concurrency
+
+Optimistic concurrency prevents lost updates, where two people open the same row and the second save silently overwrites the first.
+
+<DemoVideo
+  scene="two-people-one-row"
+  title="Two people, one row"
+  description="Dana and Sam both edit order 1 in SQL Server, and a BifrostQL concurrency token blocks the stale update before it overwrites a payment."
+/>
+
+Add a version column to `orders` (`ALTER TABLE orders ADD version INT NOT NULL DEFAULT 1;`) and register it with `concurrency-token`:
+
+```text
+dbo.orders { concurrency-token: version }
+```
+
+Now every `update` on `orders` must send the `version` value the client read. BifrostQL ANDs `version = <value>` into the `UPDATE`'s `WHERE` clause and advances the token in the same statement.
+
+Starting from a fresh seed with the `version` column added, order `1` is `open` at version `1`. Suppose Dana and Sam both open it:
+
+```graphql
+{
+  orders(filter: { id: { _eq: 1 } }) {
+    data { id status version }
+  }
+}
+```
+
+Both get `{"data":{"orders":{"data":[{"id":1,"status":"open","version":1}]}}}`.
+
+Dana marks the order paid and sends `version: 1`:
+
+```graphql
+mutation {
+  orders(update: { id: 1, status: "paid", version: 1 })
+}
+```
+
+Dana's update returns `{"data":{"orders":1}}`, and order `1` is now `paid` at version `2`.
+
+Sam is still looking at the old screen and tries to cancel order `1` with `version: 1`:
+
+```graphql
+mutation {
+  orders(update: { id: 1, status: "cancelled", version: 1 })
+}
+```
+
+<a id="conflict-error-response" />
+
+Because the stored version is already `2`, Sam's `WHERE` clause matches no rows and BifrostQL rejects the write with HTTP 200 and `extensions.code` set to `CONFLICT`:
+
+```json
+{
+  "errors": [
+    {
+      "message": "The concurrency token no longer matches — the row was modified or removed since it was read. Reload and retry.",
+      "path": ["orders"],
+      "extensions": { "code": "CONFLICT" }
+    }
+  ],
+  "data": { "orders": null }
+}
+```
+
+The error carries no current column values and doesn't reveal who changed the row. A client should match `extensions.code == "CONFLICT"`, read order `1` again (seeing `"status": "paid", "version": 2`), and show Sam what changed so they can decide what to do next instead of auto-resending with the new version. Auto-resending blindly recreates the lost update. Once Sam decides and sends the new update with `version: 2`, it succeeds and moves the row to version `3`.
+
+Omitting `version` on an update fails before any SQL runs with `INVALID_VALUE` and `The update must include the concurrency token column 'version' (the version the row was read at).`. Sending a token that is unreadable or too large to advance returns `INVALID_VALUE` too. Older releases up to NuGet 0.4.1326 returned `BIFROST_EXECUTION_ERROR` for these token errors. Updating a row that doesn't exist on a token-guarded table also returns `CONFLICT` instead of `0`.
+
+A row can read `null` for its token, for example when a nullable token column was added after the row. In versions after NuGet `0.4.1326`, send that `null` back: the update runs only while the row still holds no token, and it sets the first one. On a column that cannot hold `null`, and on a SQL Server `rowversion`, sending `null` is rejected like a missing token.
+
+`delete` isn't token-guarded; passing `version` in a `delete` input acts only as a narrowing filter (a wrong value returns `0`). The token guards only the `orders` row itself, so editing `order_items` directly neither checks nor increments the order's `version`. A `sync` with an unchanged order header leaves `version` alone unless you send a stale token (see [Tree syncs on token tables](#tree-syncs-on-token-tables)). Because `save` requires setting a column on the order header, routing line edits through `save` checks and increments the order's `version`.
+
+### Supported token types
+
+| Token type | On each write |
+| --- | --- |
+| Numeric (`int`, `bigint`, `decimal`, ...) | BifrostQL increments the token by 1 with checked arithmetic (an at-max token returns an overflow error instead of wrapping) |
+| Datetime (`datetime`, `datetime2`, `datetimeoffset`, `timestamp`, `timestamptz`) | BifrostQL restamps the token to the current UTC time |
+| SQL Server `rowversion` (catalog type `timestamp`) | SQL Server advances the token; BifrostQL guards the `WHERE` clause only |
+
+A SQL Server `rowversion` column (bare `timestamp` in SQL Server is the same type) holds binary data instead of a date. It reads as a base64 string (such as `"AAAAAAAAB9E="`), is excluded from insert inputs, and appears in `update`, `sync`, and `save` inputs only when configured as `concurrency-token`. Send back the base64 string you read; BifrostQL compares it as binary in the `WHERE` clause and leaves it out of `SET` so SQL Server advances it. On MySQL, PostgreSQL, and SQLite, `timestamp` keeps its date-time meaning.
+
+A datetime token is only as precise as its column. In a column that stores whole seconds, such as MySQL's `DATETIME`, two writes in the same second share a token and the second won't register as a conflict. Use fractional seconds (`DATETIME(6)`) or a numeric token instead.
+
+PostgreSQL's `xmin` isn't supported as a token; naming it makes the endpoint refuse every request.
+
+### Upserts and batch writes on token tables
+
+A batch containing any `upsert` action bypasses bulk batch mode and runs row by row. Each upsert probes for the row inside the batch transaction: if the row exists, it runs the per-row update path, where a stale token fails the batch with `CONFLICT` and `actionIndex` and rolls back; if the row doesn't exist, it inserts. A batch of `update` actions on a token-guarded table enforces each action's token the same way, falling back to the per-row path whenever rows carry different token values.
+
+### Tree syncs on token tables
+
+A row whose columns are unchanged isn't written during a `sync` and needs no token. If the input sends a token for an unchanged row, a current token changes nothing, while a stale token fails with `CONFLICT` and rolls the whole tree back. Every existing row whose columns change (nested rows included) must carry its token.
+
+Starting from a fresh seed with order `1` at version `1`, suppose a `sync` changes only a line's quantity. Sending no `version` on the order, or sending `version: 1`, saves the line and leaves order `1` at version `1`. Sending an old `version` refuses the `sync` with `CONFLICT` and changes no line. If the `sync` also changes `status` and omits `version`, BifrostQL refuses it with `INVALID_VALUE` (`The update must include the concurrency token column 'version' (the version the row was read at).`). Sending `version: 1` saves both and moves order `1` to version `2`:
+
+```graphql
+mutation {
+  orders(sync: {
+    id: 1,
+    status: "paid",
+    version: 1,
+    order_items: [
+      { id: 1, quantity: 3 },
+      { id: 2, quantity: 2 }
+    ]
+  })
+}
+```
+
+## Operation ids
+
+If a network drop loses the response to a write, the client can't tell whether the database committed the row, and retrying a plain `insert` creates a duplicate. An operation id names each user attempt so BifrostQL records the result inside the write's transaction and replays that recorded answer if the client retries.
+
+### Smallest setup
+
+First, create a store table in your database with the required columns and a primary key or unique index over exactly `(tenant, caller, operation_id, field_name)`. That unique key ensures two concurrent requests under one id commit only once.
+
+SQL Server:
+
+```sql
+CREATE TABLE operation_ids (
+    tenant       NVARCHAR(200)  NOT NULL,
+    caller       NVARCHAR(200)  NOT NULL,
+    operation_id NVARCHAR(200)  NOT NULL,
+    field_name   NVARCHAR(128)  NOT NULL,
+    table_name   NVARCHAR(256)  NOT NULL,
+    action       NVARCHAR(16)   NOT NULL,
+    target_key   NVARCHAR(400)  NOT NULL,
+    input_hash   NVARCHAR(128)  NOT NULL,
+    result       NVARCHAR(MAX)  NULL,
+    created_at   DATETIMEOFFSET NOT NULL,
+    PRIMARY KEY NONCLUSTERED (tenant, caller, operation_id, field_name)
+);
+```
+
+PostgreSQL:
+
+```sql
+CREATE TABLE operation_ids (
+    tenant       TEXT        NOT NULL,
+    caller       TEXT        NOT NULL,
+    operation_id TEXT        NOT NULL,
+    field_name   TEXT        NOT NULL,
+    table_name   TEXT        NOT NULL,
+    action       TEXT        NOT NULL,
+    target_key   TEXT        NOT NULL,
+    input_hash   TEXT        NOT NULL,
+    result       TEXT        NULL,
+    created_at   TIMESTAMPTZ NOT NULL,
+    PRIMARY KEY (tenant, caller, operation_id, field_name)
+);
+```
+
+On MySQL, the composite key must fit InnoDB's 3072-byte limit (768 `utf8mb4` characters across all four columns), for example `VARCHAR(200)` for `tenant`, `caller`, and `operation_id`, and `VARCHAR(128)` for `field_name`.
+
+Next, point `operation-id-store` at the table, hide the store with `visibility: hidden` (it holds write results across all tenants), and opt `orders` in:
+
+```text
+:root { operation-id-store: dbo.operation_ids }
+dbo.operation_ids { visibility: hidden }
+dbo.orders { operation-id: optional }
+```
+
+If the store table doesn't exist, isn't hidden, is missing any required column, lacks that exact unique key, or if a table sets both `approval` and `operation-id`, the endpoint refuses every request.
+
+Operation ids also require a signed-in caller with a user id, because anonymous callers can't be told apart. A caller without a user id who sends an operation id gets `OPERATION_ID_ANONYMOUS` (`An operation id needs a caller with a user id.`) and writes nothing. An anonymous caller who omits the id can still write an `optional` table, while a `required` table always needs a signed-in user.
+
+Generate a fresh UUID for each user action in your client, and reuse that exact UUID on every retry of the same action. Send it through the `_operationId` argument (which only opted-in tables expose) or the `Idempotency-Key` HTTP header on `/graphql`:
+
+```graphql
+mutation {
+  orders(
+    insert: { customer_id: 1, region: "west", status: "open" },
+    _operationId: "7b0c1f0e-4d2a-4c9b-8f1e-1a2b3c4d5e6f"
+  )
+}
+```
+
+Any `insert`, `update`, `upsert`, or `delete` carrying an id writes one row to `operation_ids` in the same transaction as the write. That row stores the caller's tenant (empty if none), user id, operation id, field response name (its alias, or its field name), table, verb, target key (`{}` for a database-generated key), a SHA-256 hash of the write's arguments, and the field's result. If the database refuses the write, the transaction rolls back and leaves no record, so the id stays free. On an `optional` table, writes without an id behave as usual.
+
+### Batch and save
+
+A `<table>_batch` field or a `save` takes one operation id for the whole request:
+
+```graphql
+mutation {
+  orders_batch(actions: [
+    { insert: { customer_id: 1, region: "west", status: "open" } },
+    { insert: { customer_id: 2, region: "east", status: "open" } }
+  ], _operationId: "9f3d2a1c-6e8b-4a7d-9c0e-2b3c4d5e6f7a")
+}
+```
+
+Reserving the operation id, running every action (or every node in a saved tree), and saving the store record all happen in one transaction. If any action fails, everything rolls back and the id stays free. The store row records verb `batch` or `save`, with target key `{}` for a batch and the root's key for a save.
+
+A batch with an operation id uses bulk batch mode under the [same rules](/BifrostQL/reference/bulk-batch-performance/#with-an-operation-id) as one without. A `save` whose tree touches a table requiring `approval` fails with `OPERATION_ID_UNSUPPORTED` and writes nothing, because a pending approval outlives the transaction that would commit the record. Replaying a batch or save still checks the policy for every action or node it recorded.
+
+### Required mode
+
+Setting `operation-id: required` on a table refuses every write without an id using `OPERATION_ID_REQUIRED` (`This write requires an operation id.`) and writes nothing. The check runs on every write path.
+
+Not every write path can record an operation id, so forms in the right column can't write a `required` table:
+
+| Can carry an operation id | Can't carry an operation id |
+| --- | --- |
+| `insert`, `insertWithFiles`, `update`, `upsert`, `delete` | `sync`, `delta`, `updateWhere` |
+| `<table>_batch`, `save` | Inline `_fileUpload`, `_fileDelete` |
+| `_fileUpload` carrying an `uploadToken` (via the `Idempotency-Key` header only) | Unrecorded server operations |
+| Recorded server operations (via the `Idempotency-Key` header only) | LLM chat plan writes |
+| Protocols that accept an id ([Operation ids on other protocols](#operation-ids-on-other-front-doors)) | Protocols without id support ([Operation ids on other protocols](#operation-ids-on-other-front-doors)) |
+
+A `save` with an id covers its whole tree, so nested writes to a `required` table succeed when the root table opts in to `operation-id`. A `save` rooted on a table without `operation-id` can't take an id, so its nested writes to a `required` table are refused.
+
+The endpoint refuses every request if `operation-id: required` is combined with `retain` or `ttl` ([retention](/BifrostQL/guides/retention/)), `deferrable` ([deferred effects](/BifrostQL/guides/deferred-effects/)), an `encrypt` column, `chat-conversations`, or `chat-messages`, because those features write the table themselves without an operation id. A hidden table accepts only `operation-id: none`, which is how you exclude it from a wildcard rule. Like every metadata key, the mode applies per endpoint model; another endpoint over the same database that doesn't declare it writes as usual.
+
+To require ids across your schema, use a wildcard rule and exclude tables that can't record with `operation-id: none` (later rules override earlier ones). Here `dbo.expense_reports` stands for a table using one of the features listed above, such as `retain`:
+
+```text
+:root { operation-id-store: dbo.operation_ids }
+dbo.* { operation-id: required }
+dbo.operation_ids { visibility: hidden; operation-id: none }
+dbo.expense_reports { operation-id: none }
+```
+
+### Server operations
+
+Model-level `:root { operation-id: ... }` sets the mode for every mutation server operation (`IBifrostOperation`). It takes the same values as a table and requires `operation-id-store`:
+
+```text
+:root { operations: startTimer[writer]; operation-id: required; operation-id-store: dbo.operation_ids }
+```
+
+Server operations read the id from the `Idempotency-Key` header and have no `_operationId` argument. Reserving the operation id, running every write the operation makes, and saving the store row share the operation's transaction. The record stores table `operation:<name>`, verb `operation`, target key `{}`, and a hash of every field argument.
+
+Under `required`, an operation without `Idempotency-Key` fails with `OPERATION_ID_REQUIRED` (`This operation requires an operation id.`) before running. A retry with the same arguments returns the recorded result without running the operation again (after checking the operation's grant), while different arguments fail with `OPERATION_ID_REUSED`. An operation that throws rolls back and records nothing, so retrying runs it fresh. Every write inside a recorded operation counts as carrying the id, so it can write `required` tables. Results are stored as JSON: object results replay as case-insensitive field maps, lists replay as lists, and text-serialized scalars (dates, GUIDs) are parsed back by the field's scalar.
+
+### Retries and concurrent requests
+
+A retry carrying the same id and the same request (table, verb, target key, and arguments) returns the recorded result, including any generated key. No SQL write, transformer, or hook runs again, so retries create no duplicate rows and no duplicate audit entries.
+
+BifrostQL still checks the table's verb policy (`policy-actions`, `policy-write-deny`, `writable-values`) on replay, so a caller who lost permission gets `ACCESS_DENIED`. An `upsert` retry must pass both the create and update checks because the record doesn't store which branch ran. Row scope, tenant filters, and host security transformers aren't re-checked. Records are scoped to their owner (tenant and user id), so one caller never receives another caller's result.
+
+A write that affected zero rows (such as updating or deleting a missing row) is still recorded. Retrying it returns the original `0` even if the row exists later; the write doesn't run late. Send a new operation id to apply the change to the row that exists now.
+
+When concurrent requests arrive with the same id, only one commits. The second waits for the first to commit, then answers as a retry (returning the recorded result for the same request, or `OPERATION_ID_REUSED` for a different one). If the first rolls back, the second takes the id and runs. On MySQL, two requests waiting on a rolled-back id can deadlock; BifrostQL retries the rolled-back waiter once so it answers from the committed record.
+
+### Caller identity and `Idempotency-Key` header
+
+Each tenant and user gets a separate id space, so two users can send the same id without colliding.
+
+The `Idempotency-Key` header applies to every opted-in mutation field in the GraphQL document. Each field creates its own store record keyed by its response name (its alias, or its field name), so a document with two aliased mutations records and replays both under one header. Keep the same aliases when retrying; renaming an alias creates a new record and runs the write again. For mismatch, length, and duplicate-header refusals, see [Operation id error reference](#operation-id-error-reference).
+
+<a id="operation-ids-on-other-front-doors" />
+
+### Operation ids on other protocols
+
+Every protocol that accepts an operation id writes to the same store, so retries and refusals behave consistently across transports. Each protocol hashes its own request shape, so reusing an id sent over GraphQL text on gRPC or MCP (or the reverse) answers `OPERATION_ID_REUSED`. Binary WebSocket and `UseBifrostGraphQL` share GraphQL's records.
+
+| Protocol | Where the id goes |
+| --- | --- |
+| `/graphql` and `UseBifrostGraphQL` mounts | `_operationId` argument or `Idempotency-Key` header |
+| [Binary WebSocket](/BifrostQL/guides/binary-transport/#mutations) | Frame field `operation_id`; `@bifrostql/binary-client` maps `Idempotency-Key` onto it |
+| [gRPC](/BifrostQL/guides/grpc/) | `idempotency-key` request metadata on `Insert`, `Update`, and `Delete` |
+| [MCP](/BifrostQL/guides/mcp-server/) | `operation_id` argument of `bifrost_insert`, `bifrost_update`, and `bifrost_delete` |
+| [RESP](/BifrostQL/guides/resp/) | None; the command grammar has no slot, so a `required` table refuses RESP writes |
+| [S3](/BifrostQL/guides/s3/) | None; `PUT` updates the file column of the row named by its key rather than adding a row, and a `required` table refuses S3 writes |
+| pgwire, OData, LDAP | Read-only (no writes) |
+| Batch intents (`IMutationIntentExecutor.ExecuteBatchAsync`, RESP `MSET`) | None; use GraphQL `<table>_batch` with `_operationId` |
+
+### Operation id error reference
+
+| Situation | Response |
+| --- | --- |
+| `_operationId` and `Idempotency-Key` both present with different values | `INVALID_VALUE`, nothing written |
+| Blank id, or id longer than 200 characters | `INVALID_VALUE`, nothing written |
+| `Idempotency-Key` header sent more than once | HTTP 400 (`The Idempotency-Key header must carry exactly one value.`) |
+| Known id sent with a different table, verb, target key, or arguments | `OPERATION_ID_REUSED` (`This operation id was already used for a different write.`), nothing written or replayed |
+| Retry of a write that affected zero rows | Recorded answer (`0`), nothing written |
+| Id sent on `sync`, `delta`, or `updateWhere` | `OPERATION_ID_UNSUPPORTED` (`This mutation cannot record an operation id.`), nothing written |
+| Id sent on a `save` whose tree reaches an `approval` table | `OPERATION_ID_UNSUPPORTED`, nothing written |
+| No id on a write to an `operation-id: required` table or server operation | `OPERATION_ID_REQUIRED`, nothing written |
+| Id sent by a caller without a user id | `OPERATION_ID_ANONYMOUS`, nothing written |
+| `Idempotency-Key` header sent for a table that doesn't opt in | Ignored |
+
+### Retention
+
+The `operation_ids` table keeps every record until something purges it, so configure a [`ttl`](/BifrostQL/guides/retention/) rule anchored on `created_at` (which must be a timestamp column) to bound its size:
+
+```text
+dbo.operation_ids { visibility: hidden; ttl: 30d after created_at }
+```
+
+The retention purge deletes records older than the window. Retrying a purged id runs it as a fresh write, so choose a window longer than any client keeps retrying. An invalid `ttl` on the store makes the endpoint refuse every request.
+
+## Error codes
+
+When a write is refused, BifrostQL returns a machine-readable code in `errors[].extensions.code` (see the complete generated list in [GraphQL API Contract](/BifrostQL/reference/graphql-api/#error-codes)). You can also define custom codes with `policy-write-when-code`, `fk-requires-code`, `db-refusal-constraint`, `db-refusal`, or `IDatabaseErrorMapper`.
+
+Custom constraint wording (`constraint-messages`), custom refusal codes (`db-refusal-constraint`, `db-refusal`), `db-error-passthrough`, `IDatabaseErrorMapper`, `extensions.columns`, and `extensions.actionIndex` apply to GraphQL over HTTP and binary WebSocket. Other writing protocols (gRPC, MCP, RESP, and S3) keep BifrostQL's own fixed, sanitized answers, and pgwire, OData, and LDAP only read.
+
+| `extensions.code` | What happened | What the client does next |
+| --- | --- | --- |
+| `NO_UPDATE_COLUMNS` | An `update`, `_batch` update, or `delta` update supplied only key columns, or only server-owned columns (audit and soft-delete) | Send at least one column the caller may set |
+| `PARTIAL_PRIMARY_KEY` | A write supplied only part of a composite primary key | Include every column of the composite key |
+| `COLUMN_READ_ONLY` | A write targeted a computed column or sent a disallowed database-numbered key ([Insert](#insert)) | Remove the read-only field or omit the identity key on insert |
+| `INVALID_BATCH_ACTION` | A batch entry contained zero or multiple verbs | Fix the action at `extensions.actionIndex` so it has one verb |
+| `NOT_FOUND` | A nested row in `save` or `sync` isn't under its parent, or a `save` root with children wasn't found | Reload the parent and children; move rows by updating their foreign key directly |
+| `CONFLICT` | A unique/primary-key constraint failed, a `concurrency-token` was stale, or a state machine changed concurrently | For unique keys, show the error under `extensions.columns`; for concurrency tokens, reload, show what changed, and ask before saving again |
+| `SAVE_CONFLICT` | The database chose the transaction as a deadlock victim and rolled it back ([details](#a-save-chosen-as-a-deadlock-victim)) | Reload, review changes, and retry |
+| `EXCLUSION_VIOLATION` | A PostgreSQL `EXCLUDE` constraint failed (`23P01`) | Inspect `extensions.constraint` and adjust the conflicting range or value |
+| `FOREIGN_KEY_VIOLATION` | A referenced parent row doesn't exist, or a deleted row is still referenced by children | Inspect `extensions.constraint` and `extensions.columns`; fix the reference or remove/reassign children first |
+| `CHECK_VIOLATION` | A database `CHECK` constraint failed | Inspect `extensions.constraint` and correct the field value |
+| `VALIDATION_FAILED` | A database trigger or function raised an error code listed in `db-error-passthrough`, or a state machine refused a transition | Show the returned message directly to the user |
+| `ACCESS_DENIED` | A policy, tenant rule, column permission, or internal-table guard refused the write | Check the caller's role and scope; don't retry unchanged |
+| `INVALID_VALUE` | A value couldn't convert to its column type, a name wasn't in an `enum:` table, `_primaryKey` disagreed with key fields, or an operation id was invalid ([details](#operation-id-error-reference)). On a `concurrency-token` table, an update also returns this when the token is missing, unreadable, too large to advance, or `null` on a column that cannot hold `null`. | Fix the offending input value before retrying |
+| `PENDING_APPROVAL` | The write was diverted to an approval queue on an approval-gated table | Inform the user that the change awaits approval |
+| `OPERATION_ID_REQUIRED` | A write needed an operation id ([details](#operation-id-error-reference)) | Generate an id and resend via `_operationId` or `Idempotency-Key` |
+| `OPERATION_ID_REUSED` | The operation id was already recorded for another write or protocol ([details](#operation-id-error-reference)) | Generate a fresh operation id for the new write |
+| `OPERATION_ID_UNSUPPORTED` | This write form can't record an operation id ([details](#operation-id-error-reference)) | Omit the id or switch to a supported form |
+| `OPERATION_ID_ANONYMOUS` | An operation id was sent without a user id ([details](#operation-id-error-reference)) | Authenticate the caller, or omit the id on an `optional` table |
+| `PERMISSION_DENIED` | The database login lacks privilege to write (for example, a read-only login) | Grant write privileges to the database login |
+| `STATEMENT_TIMEOUT` | The database or driver stopped the statement at its time limit and rolled back | Retry the field, or split it into smaller requests |
+| `BIFROST_EXECUTION_ERROR` | A runtime guard refused the write: explicit `null` for a `NOT NULL` column, key-only `save` update node, batch or tree size/depth limit, rejected duplicate key, `updateWhere` guard failure, or value exceeding column length | Read the message and adjust the request before retrying |
+| `DATABASE_ERROR` | Any other database error (such as a `NOT NULL` violation or an unlisted trigger error) | Check server logs; retry only if you use an operation id |
+
+## Constraint violations
+
+When the database refuses a write for a constraint, BifrostQL returns a code per constraint kind and puts the constraint's name in `extensions.constraint` whenever the database reports it (see [How each dialect reports constraints](#how-each-dialect-reports-constraints) for the exceptions):
+
+| SQLSTATE | Constraint | `extensions.code` | Default message |
+| --- | --- | --- | --- |
+| `23505` | Unique or primary key | `CONFLICT` | `A record with this <fields> already exists.` |
+| `23P01` | Exclusion (`EXCLUDE`) | `EXCLUSION_VIOLATION` | `The change conflicts with an existing record.` |
+| `23503` | Foreign key | `FOREIGN_KEY_VIOLATION` | Missing parent: `<Columns> must match an existing <Parent> record.` Deleting a referenced parent: `This <Parent> record is still referenced by <Child> (<Columns>). Delete or reassign those <Child> first.` Unknown direction (non-English PostgreSQL): `This change breaks the link between <Child> and <Parent>: <Columns> on <Child> must match an existing <Parent> record.` |
+| `23514` | `CHECK` | `CHECK_VIOLATION` | `The change does not satisfy a rule the database checks.` |
+
+```json
+{
+  "message": "The change conflicts with an existing record.",
+  "extensions": { "code": "EXCLUSION_VIOLATION", "constraint": "bookings_no_overlap" }
+}
+```
+
+When no `constraint-messages` entry overrides a unique or foreign-key refusal, BifrostQL fills in editor-formatted labels (`order_lines` reads `"Order Lines"`, and a column's `label` metadata wins) and returns the GraphQL field names in `extensions.columns` so forms (`@bifrostql/react`'s `fieldErrors`) can highlight the right inputs. Examples include `"A record with this Name already exists."` and `"A record with this Product ID and Tag already exists."`.
+
+BifrostQL resolves those columns from the model using the constraint or index name the database reports (SQLite reports the columns instead). Column and table names appear only when the caller has permission to read them; otherwise, or when the key isn't in the model, BifrostQL falls back to generic sentences (`"A conflicting record already exists."` or `"The change refers to a record that does not exist, or removes one that is still referenced."`). SQLite doesn't name foreign keys, so its foreign-key refusals stay generic.
+
+Name your database constraints after the rules they enforce: the constraint name is the one schema detail BifrostQL's own answers include, while BifrostQL never puts SQL statements or refused values into its own responses. Any text you explicitly forward through `db-error-passthrough`, `db-refusal`, or an `IDatabaseErrorMapper` is sent to the client as it is.
+
+### Wording a constraint refusal
+
+Generic constraint sentences can't tell a user `"This client still has projects. Archive it instead."`, and a form can't always tell which field to highlight. Map constraint names to user-facing sentences on the table with `constraint-messages`:
+
+```text
+public.clients { constraint-messages: projects_client_fk = This client still has projects. Archive it instead. | clients_email_unique[email] = Another client already uses this email. }
+```
+
+Entries are separated by `|` (because sentences contain commas), and each entry has the form `constraint_name[column, ...] = Sentence.`. The constraint name matches the database's name without regard to case, the optional bracket lists database columns on that table whose GraphQL names are returned in `extensions.columns`, and the trimmed sentence is everything after the first `=`. A sentence can't contain `|`; if it contains `;`, wrap the whole metadata value in backticks.
+
+A matching unique, foreign-key, check, or exclusion violation returns your sentence while keeping its `extensions.code` and `extensions.constraint`:
+
+```json
+{
+  "message": "Another client already uses this email.",
+  "extensions": {
+    "code": "CONFLICT",
+    "constraint": "clients_email_unique",
+    "columns": ["email"]
+  }
+}
+```
+
+A custom message applies only when the refusal comes from the table where you declared it. Put the rule on the reporting table wherever the database names it: PostgreSQL, SQL Server (for unique, check, and foreign-key constraints), and MySQL from 8.0.19 (for unique constraints). You may also put a foreign key on the parent table (`projects_client_fk` on `clients`), and the sentence applies to both inserts that reference a missing client and deletes of a client with projects. BifrostQL reaches MariaDB through the MySQL driver, and lines naming MariaDB apply only to it. On MySQL, MariaDB, and SQLite, a foreign key known on only one relationship matches a sentence on either table (if several keys share the name, none is worded), and a check matches by name alone. Because SQLite reports only column names on unique violations, list the name of the unique index on those columns (such as `CREATE UNIQUE INDEX clients_email_unique ON clients (email)`).
+
+Each constraint name may appear on one table only. Missing `=`, an empty sentence, an empty or malformed bracket, an unknown column, or a constraint listed twice (on one table or across two) makes the endpoint refuse every request.
+
+### Give a unique constraint its own error code
+
+Every unique violation defaults to `CONFLICT`. When your client needs to branch on one specific unique key (for example, telling a user that a booking slot is already taken), assign it a custom error code with `db-refusal-constraint`:
+
+```text
+public.bookings { db-refusal-constraint: bookings_slot_unique -> slot_taken; constraint-messages: bookings_slot_unique[slot] = That slot is taken. }
+```
+
+Response:
+
+```json
+{
+  "message": "That slot is taken.",
+  "extensions": {
+    "code": "slot_taken",
+    "constraint": "bookings_slot_unique",
+    "columns": ["slot"]
+  }
+}
+```
+
+Entries are separated by `|`, each `constraint_name -> code`, and names match the same way `constraint-messages` matches them across dialects. Custom text comes from `constraint-messages`; without an entry there, BifrostQL keeps its generated sentence (`"A record with this Slot already exists."`). Codes start with a letter, use only letters, digits, and `_`, and can't reuse one of BifrostQL's built-in codes.
+
+Unlisted unique constraints keep `CONFLICT`, so teach your client about a new custom code before switching a constraint away from `CONFLICT`. On MySQL before 8.0.19, the server doesn't name the table on a unique error, so the custom code applies only when one table in the model has a unique index of that name. On SQL Server, BifrostQL reads the constraint name from the English error text, so a non-English login keeps `CONFLICT`. See [Error codes](#error-codes) for protocol scope and [Error mapping precedence](#error-mapping-precedence) for how rules combine.
+
+### Passing a trigger's message through
+
+When a SQL trigger or function rejects a write with a user-facing message (such as `"This week is locked. Ask an administrator to unlock it."`), list its error code at the root of the model with `db-error-passthrough`:
+
+```text
+:root { db-error-passthrough: WK001 }
+```
+
+In PostgreSQL, every plain `RAISE EXCEPTION` uses `P0001`, so listing `P0001` forwards messages from all of them; giving your trigger its own `ERRCODE` forwards only that refusal. A write that fails with a listed code returns `extensions.code` set to `VALIDATION_FAILED` and forwards the SQL message verbatim. On PostgreSQL, `USING CONSTRAINT` also populates `extensions.constraint`:
+
+```sql
+RAISE EXCEPTION 'This week is locked. Ask an administrator to unlock it.'
+    USING ERRCODE = 'WK001', CONSTRAINT = 'entries_week_unlocked';
+```
+
+```json
+{
+  "message": "This week is locked. Ask an administrator to unlock it.",
+  "extensions": {
+    "code": "VALIDATION_FAILED",
+    "constraint": "entries_week_unlocked"
+  }
+}
+```
+
+The value is a comma-separated list matched against the error's SQLSTATE or the dialect's error number (see [How each dialect reports constraints](#how-each-dialect-reports-constraints)). Codes match exactly, with no ranges on SQL Server, so list each `THROW` number you use. Each entry must be letters and digits, at most 10 characters; an invalid entry or empty list makes the endpoint refuse every request.
+
+Unlisted codes keep their sanitized answer, so list only codes raised by your own SQL with safe, user-facing messages. Listing an engine code like `23514` can expose table names, column names, or refused values. Passthrough errors are logged at Debug through BifrostQL's error sink with the original exception preserved on the server. Unlike the constraint rules above, `db-error-passthrough` also applies to GraphQL reads whose SQL raises a listed code.
+
+<a id="answering-a-triggers-refusal-with-a-code" />
+
+### Give a trigger's refusal its own error code
+
+`db-error-passthrough` answers `VALIDATION_FAILED` for every code it lists. To give a trigger's refusal its own error code, start the SQL message with a prefix and declare it at the root of the model with `db-refusal`:
+
+```text
+:root { db-refusal: 23514 prefix booking_refused: | P0001 prefix Locked: -> week_locked }
+```
+
+```sql
+RAISE EXCEPTION 'booking_refused: The studio is closed that day.' USING ERRCODE = '23514';
+```
+
+```json
+{
+  "message": "The studio is closed that day.",
+  "extensions": { "code": "booking_refused" }
+}
+```
+
+Entries are separated by `|`, each in the form `<database error code> prefix <text> [-> code]`, using the same SQLSTATE or dialect error number that `db-error-passthrough` accepts (`51000` for SQL Server `THROW 51000, ...`, `50000` for `RAISERROR`). The SQL message must start with `<text>` in the exact same case and have non-empty text after it, and the client receives only the text after the prefix. Without `-> code`, BifrostQL uses the prefix without its trailing colon. Codes start with a letter, use only letters, digits, and `_`, and can't reuse a built-in BifrostQL code.
+
+PostgreSQL `DETAIL` and `HINT` fields are never sent, and listing database deadlock codes (`40P01`, `1205`, `1213`) makes the endpoint refuse every request because deadlocks always return `SAVE_CONFLICT`. Don't put values the caller can't see into the trigger message, because BifrostQL forwards the text after the prefix verbatim. See [Error mapping precedence](#error-mapping-precedence) for how overlapping rules resolve.
+
+## A save chosen as a deadlock victim
+
+When two concurrent transactions each hold a row lock the other needs next, the database terminates one as a deadlock victim and rolls back its entire batch, save, or operation. BifrostQL returns `SAVE_CONFLICT` with a fixed message instead of the database's raw deadlock text:
+
+> Another save conflicted with yours. Nothing was saved. Reload the document, review the changes and try again.
+
+PostgreSQL `40P01`, SQL Server `1205`, and MySQL `1213` all map to `SAVE_CONFLICT`, whether or not they appear in `db-error-passthrough`. gRPC returns `ABORTED` with the same sentence. Even though pgwire only reads, a read can be chosen as the deadlock victim too, and its client gets `40P01` with the same sentence. A serialization failure (PostgreSQL `40001`) and a lock-wait timeout aren't deadlocks and keep their own answers, and a stale `concurrency-token` still returns `CONFLICT`. A `sync` retries automatically before returning `SAVE_CONFLICT` (see [Reconcile a tree](#reconcile-a-tree-sync)).
+
+BifrostQL doesn't enforce parent-first lock ordering (locking an order before its lines so concurrent saves queue), so two saves of the same document can still deadlock, in which case the victim receives `SAVE_CONFLICT`.
+
+## A dead pooled connection
+
+A connection pool can hand out an idle connection that the database already closed during a restart, failover, or killed session. Before a write's work begins, BifrostQL waits for the server's response on the pooled connection. If the connection turns out to be dead, BifrostQL opens a fresh connection and starts the transaction there, so the caller sees no error.
+
+This retry covers:
+
+- **Table mutations:** Every mutation form (`insert`, `update`, `delete`, `upsert`, `updateWhere`, `_batch`, `delta`, `save`, and `sync`), with or without an operation id, retries on a dead pooled connection.
+- **Server operations and workflows:** Custom server operations, workflow transactions, approval mutations (`approve`, `reject`), the review and undo of [deferred effects](/BifrostQL/guides/deferred-effects/), and [inbound hooks](/BifrostQL/guides/inbound-hooks/) share the same retry.
+- **Internal writes:** BifrostQL's own bookkeeping writes are retried the same way.
+
+Only opening the transaction is retried, so a dead pooled connection never runs your hooks, transformers, or operation code twice. Two other situations can run a transformer more than once for the same row, so any transformer with side effects outside the database must tolerate repeats:
+
+- A large batch leaving bulk batch mode (`bulk-batch-threshold`) runs its transformers once while planning and again for each row it writes individually when rows can't be staged, two keys name the same row, or the database refuses a row.
+- A `sync` chosen as a [deadlock victim](#a-save-chosen-as-a-deadlock-victim) runs its transformers and hooks again on each retry (see [Reconcile a tree](#reconcile-a-tree-sync)).
+
+BifrostQL won't restart the transaction once the write is underway. If the connection drops mid-write or during commit, the write may have landed. If the request carried an [operation id](#operation-ids), send it again with the same id and the same arguments; if not, check what was saved first. Note that `sync`, `delta`, and `updateWhere` can't record an operation id. BifrostQL also returns `DATABASE_ERROR` or the error's own code without retrying in these cases:
+
+- The database answers with a SQL error such as a constraint violation or serialization failure, which isn't a connection failure.
+- The transaction start times out or the caller cancels the request.
+- No new connection can open because the database is unreachable, or the replacement connection is also dead (BifrostQL retries once).
+- The database driver doesn't signal a dead connection; see [how each database's driver reports it](/BifrostQL/reference/dialects/#dead-pooled-connections).
+
+## Statement timeouts
+
+A statement timeout covers PostgreSQL's `statement_timeout` (SQLSTATE `57014`, including lock waits) and driver command timeouts (Npgsql and MySqlConnector `TimeoutException`, SQL Server Win32 `WAIT_TIMEOUT`). The write's transaction rolls back whether BifrostQL, a transformer, or a hook issued the timed-out statement.
+
+By default, the GraphQL HTTP endpoint returns HTTP 200 with `extensions.code` set to `STATEMENT_TIMEOUT` and a message the client can show: `"This took too long, so the database stopped it. Nothing it was changing was saved; try again."`. Other protocols return `STATEMENT_TIMEOUT` with the same message.
+
+Because each top-level mutation field runs in its own transaction, another field in the same GraphQL document may already have committed before the timed-out field failed. Resending the whole document can repeat that earlier field, so retry only the timed-out field or send [operation ids](#operation-ids).
+
+MySQL's server-side `max_execution_time` (error `3024`) shares SQLSTATE `HY000` with unrelated errors, so it stays `DATABASE_ERROR`. A timeout while loading the schema on the server's first request still returns `"Database connection failed."`. To return an HTTP status such as `503` instead of HTTP 200 on timeouts, see [Configure timeout HTTP status in C#](#configure-timeout-http-status-in-c).
+
+## Host configuration and dialect details
+
+The sections below are for the developer running the BifrostQL host: C# error mapping, rule precedence, HTTP timeout middleware, and the error codes each database driver reports.
+
+### Map a violation in C#
+
+To map a database constraint violation in C# without querying ahead of time (which races and costs an extra round trip), register an `IDatabaseErrorMapper`:
+
+```csharp
+builder.Services.AddBifrostDatabaseErrorMapper<ProjectErrors>();
+
+sealed class ProjectErrors : IDatabaseErrorMapper
+{
+    public BifrostExecutionError? Map(DatabaseConstraintViolation violation)
+        => violation is { Kind: DatabaseConstraintKind.Unique, ConstraintName: "projects_name_unique" }
+            ? new BifrostExecutionError("name: a project with this name already exists.") { ErrorCode = "project_name_taken" }
+            : null;
+}
+```
+
+The mapper receives `Kind` (`Unique`, `ForeignKey`, `Check`, `Exclusion`), `ConstraintName`, table schema and name, `ReferencedTableName`, `ColumnNames`, and `RowStillReferenced` (which tells you for a foreign key whether the refusal was a delete of a still-referenced parent or a missing parent, where the driver reports it). What is populated depends on the database engine:
+
+| Dialect | `Unique` | `ForeignKey` | `Check` | `Exclusion` |
+| --- | --- | --- | --- | --- |
+| PostgreSQL | Constraint name and table name | Constraint name and table name | Constraint name and table name | Constraint name and table name |
+| SQL Server | Constraint name and table name | Constraint name and one table (for a missing parent, that parent is in `ReferencedTableName`) | Constraint name and table name | None |
+| MySQL | Constraint name and table name (8.0.19 and later) | Constraint name only | Constraint name only | None |
+| SQLite | Table name and `ColumnNames` | No names reported | Constraint name only | None |
+
+Returning a `BifrostExecutionError` replaces BifrostQL's response with your exact message and `ErrorCode`; returning `null` keeps BifrostQL's answer (including `CHECK_VIOLATION` for unmapped checks). Mappers run in registration order, and the first non-null result wins.
+
+Mappers apply to every GraphQL mutation field (generated writes, `_batch` with `actionIndex`, `save`, `sync`, and server operations; see [Error codes](#error-codes) for other protocols). A violation inside a server operation still rolls the operation back; inside your C# operation code, `InsertAsync` and other write methods still throw BifrostQL's original error, and the mapper runs when that error leaves the GraphQL field.
+
+### Error mapping precedence
+
+When more than one error-mapping rule could match the same database failure, BifrostQL resolves them in this order:
+
+1. A registered `IDatabaseErrorMapper` runs first on constraint violations and wins over `db-refusal`, `db-refusal-constraint`, `constraint-messages`, and `db-error-passthrough`.
+2. `db-refusal` wins over `constraint-messages` and `db-error-passthrough`. When multiple `db-refusal` prefixes match, the longest prefix wins.
+3. `db-refusal-constraint` and `constraint-messages` win over `db-error-passthrough` for the four constraint kinds.
+4. Unmatched errors fall back to BifrostQL's default constraint answers or `DATABASE_ERROR`.
+
+Deadlock codes (`40P01`, `1205`, `1213`) sit outside this order and always return `SAVE_CONFLICT`, regardless of `db-error-passthrough`.
+
+### Configure timeout HTTP status in C#
+
+To return your own HTTP status (such as `503`) on statement timeouts, set `BifrostHttpOptions.ThrowStatementTimeoutToHost`. The GraphQL HTTP middleware then throws `BifrostStatementTimeoutException` before writing a response so an upstream middleware can handle it. Setting this option without catching the exception results in an empty HTTP 500:
+
+```csharp
+builder.Services.Configure<BifrostHttpOptions>(o => o.ThrowStatementTimeoutToHost = true);
+
+app.Use(async (context, next) =>
+{
+    try { await next(context); }
+    catch (BifrostStatementTimeoutException)
+    {
+        context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+        await context.Response.WriteAsJsonAsync(new { error = "request_timeout" });
+    }
+});
+```
+
+With `ThrowStatementTimeoutToHost` enabled, a timeout in any field replaces the whole GraphQL answer with your middleware's response. If an earlier mutation field in the same document already committed, the client isn't told, so use [operation ids](#operation-ids) with this option. A request canceled by its own cancellation token means the client disconnected; BifrostQL writes nothing and doesn't throw.
+
+### How each dialect reports constraints
+
+PostgreSQL sends standard SQLSTATE codes (`23505`, `23P01`, `23503`, `23514`). SQL Server and SQLite don't send SQLSTATE codes, and MySQL sends `23000` for every integrity violation, so BifrostQL inspects each driver's error code instead. Any other integrity error (such as `NOT NULL`) stays `DATABASE_ERROR` on every dialect, and exclusion constraints exist only on PostgreSQL.
+
+Unique violations (`CONFLICT`) are recognized strictly by error code and never by message text: PostgreSQL `23505`, SQL Server `2627` or `2601`, MySQL `1062`, and SQLite `2067` or `1555`. Because drivers quote caller input in other errors, a string containing `"duplicate key"` never turns an invalid-value or truncation error into `CONFLICT`. `extensions.constraint` carries the constraint or unique index name (`PRIMARY` for a MySQL primary key; omitted on SQLite, which names columns instead).
+
+Foreign-key violations (`FOREIGN_KEY_VIOLATION`) cover both missing parents and deletes of still-referenced rows:
+
+| Dialect | Recognized by | `extensions.constraint` |
+| --- | --- | --- |
+| PostgreSQL | SQLSTATE `23503` | The constraint's name |
+| MySQL | Error `1451` or `1452` (`1217` or `1216` on older servers) | The constraint's name |
+| SQL Server | Error `547` with `FOREIGN KEY constraint "..."` or `REFERENCE constraint "..."` wording (`FOREIGN KEY SAME TABLE` / `SAME TABLE REFERENCE` for self-references) | The constraint's name |
+| SQLite | Extended code `787` (`SQLITE_CONSTRAINT_FOREIGNKEY`) | Absent; SQLite names no constraint |
+
+`CHECK` violations (`CHECK_VIOLATION`) are recognized as follows:
+
+| Dialect | Recognized by | `extensions.constraint` |
+| --- | --- | --- |
+| PostgreSQL | SQLSTATE `23514` | The constraint's name |
+| MySQL | Error `3819` | The constraint's name |
+| MariaDB | Error `4025` | The constraint's name (a column-level check is named after its column) |
+| SQL Server | Error `547` with `CHECK constraint "..."` wording (547 also covers foreign keys) | The constraint's name |
+| SQLite | Extended code `275` (`SQLITE_CONSTRAINT_CHECK`) | The constraint's name, or its expression when unnamed |
+
+Because SQL Server reports both `CHECK` and foreign-key errors under code `547`, BifrostQL tells them apart using the engine's English message wording. On a SQL Server login whose messages are in another language, both stay `DATABASE_ERROR`.
+
+For trigger errors passed through with `db-error-passthrough` or matched with `db-refusal`, list the code your database engine raises:
+
+| Dialect | SQL that raises | List value | Returned message | `constraint` |
+| --- | --- | --- | --- | --- |
+| PostgreSQL | `RAISE EXCEPTION '...'` | `P0001` (or your `ERRCODE`) | Message text without SQLSTATE or `DETAIL` | From `USING CONSTRAINT` |
+| MySQL | `SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = '...'` | `45000` (or MySQL error number `1644`) | `MESSAGE_TEXT` | None |
+| SQL Server | `THROW 51000, '...', 1` | Each `THROW` number you use (such as `51000`); `RAISERROR('...', 16, 1)` raises `50000` | First error's message | None |
+| SQLite | `RAISE(ABORT, '...')` in a trigger | `1811` (`SQLITE_CONSTRAINT_TRIGGER`) | Text without the driver's `SQLite Error 19:` wrapper | None |
+
+### How batching finds the failing action
+
+Two batching optimizations need an extra step to name the failing row. On PostgreSQL, consecutive inserts share one `INSERT ... RETURNING` statement, which doesn't report which row failed; BifrostQL wraps that statement in a savepoint, a nested rollback point inside the transaction, and retries the rows one by one on failure to find the first refused action. Other databases insert row by row and already know which action failed. Similarly, [bulk batch mode](/BifrostQL/reference/bulk-batch-performance/) (`bulk-batch-threshold`), which groups many rows into one SQL statement instead of writing row by row, can't name a failing row by itself. When the database refuses a bulk statement on a constraint, a value, a stale concurrency token, or a code listed in `db-error-passthrough`, nothing has been written and BifrostQL reruns the batch row by row to identify `actionIndex`. Inside a server operation's `DeltaAsync`, there is no rerun and no `actionIndex`.
+
+## Related
+
+Other write features have guides of their own:
+
+- [Computed Columns and Validation](/BifrostQL/concepts/computed-columns-and-validation/): Enforce column rules and computed fields on writes.
+- [Authorization Policies](/BifrostQL/guides/authorization/): Control who can write which tables, rows, and columns, including closing records to further writes.
+- [Approval Workflows](/BifrostQL/guides/approval-workflows/): Hold sensitive writes in a review queue before they commit.
+- [Deferred Effects](/BifrostQL/guides/deferred-effects/): Stage writes so a caller can review or undo them before they finalize.
+- [Bulk Batch Performance](/BifrostQL/reference/bulk-batch-performance/): See when bulk batch mode runs and how to tune it.
+- [Mutation Hooks: Timing, Applicability, and Soft-Delete](/BifrostQL/guides/mutation-hooks/): Run custom logic before commit, inside the transaction, or after commit.
+- [Module System](/BifrostQL/guides/modules/): Configure tenant isolation, soft delete, and audit columns.
+- [State Machines](/BifrostQL/guides/state-machines/): Enforce metadata-defined status transitions on writes.
+- [Server Operations](/BifrostQL/guides/server-operations/): Build custom application-defined mutations that share one database transaction.
+- [Data Retention & Right-to-Erasure](/BifrostQL/guides/retention/): Configure `ttl` and `retain` rules to purge tables like `operation_ids`.

@@ -502,6 +502,8 @@ The primary key stays in the delta, just as it stays in the history table's `era
 
 Each purged row reads the keys of its table's deltas. Add the `table` index from [step 2](#2-create-the-history-and-store-tables) to keep that lookup scoped to one table's deltas.
 
+In versions after NuGet `0.4.1326`, when [`clear-columns`](/BifrostQL/guides/clear-personal-fields/) empties columns of a row that stays, the same transaction removes those columns' values from the row's older deltas. An undo of a change from before the clear skips the row with `ERASED`. The `bifrost undo-scrub` command below follows `clear` entries in the history as well as `erase` entries.
+
 ### Clear the store by the history
 
 `bifrost undo-scrub` brings the undo store in line with the history tables: it reads each table's `erase` entries and clears the deltas written before them. Run it once after an upgrade, and again whenever you restore the undo store from a backup:

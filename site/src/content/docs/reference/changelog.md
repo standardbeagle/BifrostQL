@@ -138,6 +138,10 @@ their fixes are in the full changelog.
   entries the log names if they belong to an erased row.
 - **A purge finds the history entries in a MySQL history table whose `entity_id` is a `JSON` column.** It compared the
   key as text, which MySQL never takes for a JSON object, so the entries of a purged row stayed beside its erase marker.
+- **A purge finds the history entries of a fixed-length key.** With a primary key of type `CHAR(10)`, SQL Server and
+  PostgreSQL give a shorter key back padded with spaces, while an insert or update records it as the caller wrote it.
+  The purge deletes the entries under the padded and the unpadded key, also where such a column is one part of a
+  composite key.
 
 ## 0.4.63 — 2026-12-31 (one SQL statement per table, edit-db on React 19)
 
@@ -145,10 +149,6 @@ Tag `v0.4.63` · NuGet `0.4.1326`.
 
 ### Changed
 
-- **A purge finds the history entries of a fixed-length key.** With a primary key of type `CHAR(10)`, SQL Server and
-  PostgreSQL give a shorter key back padded with spaces, while an insert or update records it as the caller wrote it, so
-  those entries stayed beside the erase marker. The purge now finds them under the padded and the unpadded key, also
-  where such a column is one part of a composite key.
 - **A GraphQL query counts a table's rows only when you ask for `total`.** Every query on a table used to send a
   `COUNT(*)` along with its rows. Now four connected tables are four SQL statements in one round trip, however many
   rows come back; selecting `total` adds the count. The answers are the same.

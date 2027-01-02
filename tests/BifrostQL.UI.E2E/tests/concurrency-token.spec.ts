@@ -8,9 +8,9 @@ import { runQuickstart, reconnectSqlite, openTable, openEditRow, dataGrid, dataR
  */
 const CONFLICT = /Someone else changed/;
 
-async function openGuardedContacts(page: Page): Promise<void> {
+async function openGuardedContacts(page: Page, versionColumn = 'version INTEGER NOT NULL DEFAULT 1'): Promise<void> {
   await runQuickstart(page, 'CRM');
-  await sqlRows(page, 'ALTER TABLE contacts ADD COLUMN version INTEGER NOT NULL DEFAULT 1');
+  await sqlRows(page, `ALTER TABLE contacts ADD COLUMN ${versionColumn}`);
   await reconnectSqlite(page);
   await page.getByRole('button', { name: 'Metadata', exact: true }).click();
   const pane = page.locator('.bifrost-metadata-pane');
@@ -29,6 +29,19 @@ async function openGuardedContacts(page: Page): Promise<void> {
 
 const shownId = async (row: Locator, key: string) => (await cell(row, key).innerText()).trim();
 
+async function keyColumn(page: Page): Promise<string> {
+  return String((await sqlRows(page, "SELECT name FROM pragma_table_info('contacts') WHERE pk = 1"))[0].name);
+}
+
+/** Saves another first name through the record dialog of the first row. */
+async function saveFirstName(page: Page, text: string): Promise<void> {
+  const dialog = await openEditRow(page, 0);
+  await expect(dialog.locator('#version')).toHaveCount(0);
+  await dialog.locator('#first_name').fill(text);
+  await dialog.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(dialog).toBeHidden();
+}
+
 async function stageFirstName(page: Page, row: number, text: string): Promise<void> {
   const target = cell(dataRows(page).nth(row), 'first_name');
   await target.dblclick();
@@ -41,18 +54,14 @@ async function stageFirstName(page: Page, row: number, text: string): Promise<vo
 
 test('a table with a concurrency token is edited twice by dialog, cell and bulk edit, and a lost race is told', async ({ page }) => {
   await openGuardedContacts(page);
-  const key = String((await sqlRows(page, "SELECT name FROM pragma_table_info('contacts') WHERE pk = 1"))[0].name);
+  const key = await keyColumn(page);
   const id = await shownId(dataRows(page).first(), key);
   const stored = async (rowId = id) =>
     (await sqlRows(page, `SELECT first_name, last_name, version FROM contacts WHERE ${key} = ${rowId}`))[0];
 
   // The record dialog, twice: the second save needs the version the first one wrote.
   for (const [name, version] of [['Dialog one', 2], ['Dialog two', 3]] as const) {
-    const dialog = await openEditRow(page, 0);
-    await expect(dialog.locator('#version')).toHaveCount(0);
-    await dialog.locator('#first_name').fill(name);
-    await dialog.getByRole('button', { name: 'Save', exact: true }).click();
-    await expect(dialog).toBeHidden();
+    await saveFirstName(page, name);
     await expect.poll(() => stored()).toMatchObject({ first_name: name, version });
   }
 
@@ -66,9 +75,13 @@ test('a table with a concurrency token is edited twice by dialog, cell and bulk 
 
   // Two rows at once, one of them at another version than the other.
   const secondId = await shownId(dataRows(page).nth(1), key);
-  for (const row of [0, 1]) await dataRows(page).nth(row).getByRole('checkbox').first().check();
-  await page.getByTitle(/Apply one set of field changes/).click();
   const bulk = page.getByRole('dialog', { name: 'Edit 2 rows' });
+  // The grid grows when the bar of unsaved rows goes, reads a longer page and drops the selection.
+  await expect(async () => {
+    for (const row of [0, 1]) await dataRows(page).nth(row).getByRole('checkbox').first().check({ timeout: 2_000 });
+    await page.getByTitle(/Apply one set of field changes/).click({ timeout: 2_000 });
+    await expect(bulk).toBeVisible({ timeout: 2_000 });
+  }).toPass({ timeout: 20_000 });
   await bulk.locator('#bulk-last_name').check();
   await bulk.getByRole('textbox', { name: /New value for Last Name/i }).fill('Bulk');
   await bulk.getByRole('button', { name: 'Apply to 2 rows' }).click();
@@ -108,4 +121,24 @@ test('a table with a concurrency token is edited twice by dialog, cell and bulk 
   await expect.poll(() => stored(secondId)).toMatchObject({ first_name: 'Kept', version: 3 });
   expect(await stored()).toMatchObject({ first_name: 'Mine again', last_name: 'Again', version: 9 });
   await expect(dataGrid(page)).toBeVisible();
+});
+
+test('a row that has no version yet is saved twice, the second time with the version the first save set', async ({ page }) => {
+  await openGuardedContacts(page, 'version INTEGER');
+  const key = await keyColumn(page);
+  const id = await shownId(dataRows(page).first(), key);
+  const stored = async () =>
+    (await sqlRows(page, `SELECT first_name, version FROM contacts WHERE ${key} = ${id}`))[0];
+  expect(await stored()).toMatchObject({ version: null });
+
+  const sent: unknown[] = [];
+  page.on('request', (request) => {
+    const detail = request.method() === 'POST' ? request.postData()?.match(/"detail":(\{[^}]*\})/)?.[1] : undefined;
+    if (detail) sent.push(JSON.parse(detail).version);
+  });
+  await saveFirstName(page, 'First version');
+  await expect.poll(() => stored()).toMatchObject({ first_name: 'First version', version: 1 });
+  await saveFirstName(page, 'Second version');
+  await expect.poll(() => stored()).toMatchObject({ first_name: 'Second version', version: 2 });
+  expect(sent).toEqual([null, 1]);
 });

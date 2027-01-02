@@ -1214,7 +1214,7 @@ namespace BifrostQL.Core.Model
             /// and have a primary key; model load fails otherwise. The purge has no caller, so the rules that
             /// judge who the caller is do not stop it: <c>policy-actions</c>, also with a role on <c>delete</c>, the
             /// rules on single columns, the row and write scopes, <c>auto-filter</c> and <c>link-read</c>. The tenant
-            /// filter and <c>policy-write-when</c> do apply. Up to NuGet <c>0.4.1326</c> those rules refused the purge.
+            /// filter and <c>policy-write-when</c> do apply. Up to NuGet <c>0.5.1815</c> those rules refused the purge.
             /// </summary>
             public const string Retain = "retain";
 
@@ -1240,7 +1240,7 @@ namespace BifrostQL.Core.Model
             /// foreign key, a computed or identity column, a NOT NULL column that is not text or is a SQL Server
             /// <c>text</c> or <c>ntext</c>, a column of a unique index that lets only one row hold the cleared value (two empty texts collide
             /// on every database, two nulls on SQL Server unless the index leaves null out), and a column another rule of the table reads, such as its tenant, soft-delete or state column. In versions after
-            /// NuGet <c>0.4.1326</c>.
+            /// NuGet <c>0.5.1815</c>.
             /// </summary>
             public const string ClearColumns = "clear-columns";
 
@@ -1255,7 +1255,7 @@ namespace BifrostQL.Core.Model
             /// is never cleared. The rules that judge who the caller is do not stop a clear, which has no caller: <c>policy-actions</c>, the rules on reading and writing single columns, the row and
             /// write scopes, <c>auto-filter</c> and <c>link-read</c>. The tenant filter does apply, and so do a
             /// host's own transformers and <c>policy-write-when</c>, which judges the row: a row it closes is not cleared. Cannot be combined with
-            /// <c>approval: enabled</c>. In versions after NuGet <c>0.4.1326</c>.
+            /// <c>approval: enabled</c>. In versions after NuGet <c>0.5.1815</c>.
             /// </summary>
             public const string ClearAfter = "clear-after";
         }

@@ -7,7 +7,7 @@ import DemoVideo from '../../../components/DemoVideo.astro';
 
 Suppose your shop gets an email from a customer saying, "please delete my data." Your bookkeeper says the orders have to stay for years. Deleting the customer row isn't possible because orders point at it, and emptying it by hand leaves old values in change history.
 
-BifrostQL empties the columns you name in the row and in its change history, while the row and its orders stay. If the table is `deferrable` (writes on it can be undone for a while), the stored copies kept for that undo are emptied too ([Deferred Effects](/BifrostQL/guides/deferred-effects/)). NuGet `0.4.1326` doesn't have this feature yet; it comes with the next release after that.
+BifrostQL empties the columns you name in the row and in its change history, while the row and its orders stay. If the table is `deferrable` (writes on it can be undone for a while), the stored copies kept for that undo are emptied too ([Deferred Effects](/BifrostQL/guides/deferred-effects/)). NuGet `0.5.1815` doesn't have this feature yet; it comes with the next release after that.
 
 Copies outside those stores stay untouched ([What a clear does not reach](#what-a-clear-does-not-reach)). To show part of a value instead, use `mask` in [Field Encryption](/BifrostQL/guides/field-encryption/). When a whole record can go, see [Retention](/BifrostQL/guides/retention/).
 

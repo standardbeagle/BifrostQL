@@ -9,6 +9,7 @@ namespace BifrostQL.Core.Model
         string GetGraphQlTypeName(string dataType, bool isNullable = false);
         BifrostQL.Core.Model.NumericValueRange? GetIntegerRange(string dataType);
         BifrostQL.Core.Model.TemporalValueRange? GetTemporalRange(string dataType);
+        bool IsComparableText(string dataType);
         bool IsLargeValue(string dataType);
         bool IsRowVersion(string dataType);
         bool IsSinglePrecisionFloat(string dataType);

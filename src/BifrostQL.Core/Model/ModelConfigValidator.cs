@@ -985,7 +985,10 @@ namespace BifrostQL.Core.Model
             {
                 if (column.IsNullable)
                     return;
-                if (LookupTableDetector.IsUniqueColumn(table, column))
+                if (!model.TypeMapper.IsComparableText(column.DataType))
+                    Refuse(named, $"column '{column.ColumnName}' is NOT NULL and of type '{column.DataType}', which the database cannot compare to empty text, " +
+                        "so a cleared row could not be told from one that holds a value; change its type to 'nvarchar(max)' or make it nullable");
+                else if (LookupTableDetector.IsUniqueColumn(table, column))
                     Refuse(named, $"column '{column.ColumnName}' is NOT NULL and must be unique, so only one row could hold empty text; make it nullable");
                 else if (!string.IsNullOrWhiteSpace(column.GetMetadataValue(MetadataKeys.Enum.Values)))
                     Refuse(named, $"column '{column.ColumnName}' is NOT NULL and takes only its '{MetadataKeys.Enum.Values}', and empty text is none of them");

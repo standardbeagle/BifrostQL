@@ -93,22 +93,54 @@ public sealed class DeferredUndoEngine
         }
         else if (!await TryClaimUndoAsync(changeSetId, tenant, changeSet.State, allowExpiredHeld, claim, cancellationToken))
             throw new BifrostExecutionError("The deferred change set is not available for undo.");
+        // The runner whose claim lapsed may have finished a step since the deltas were read.
+        if (resuming)
+            deltas = await LoadDeltasAsync(changeSetId, cancellationToken);
 
         var undone = 0;
         var conflicts = new List<DeferredUndoConflict>();
-        foreach (var delta in deltas)
+        // Of two writes of one row in the set, the newer's id to the older's.
+        var olderWrites = deltas.GroupBy(delta => delta.Row)
+            .SelectMany(writes => writes.Zip(writes.Skip(1)))
+            .ToDictionary(pair => pair.First.Id, pair => pair.Second.Id);
+        var overwritten = olderWrites.Values.ToHashSet();
+        var refusedRows = new HashSet<(string Table, string Pk)>();
+        foreach (var loaded in deltas)
         {
+            var delta = loaded;
+            void Refuse(string reason)
+            {
+                conflicts.Add(new DeferredUndoConflict(delta.Table, delta.Pk, reason));
+                refusedRows.Add(delta.Row);
+            }
+
             // Renew the claim before each inverse; a runner that lost it stops here rather
             // than racing the new owner.
             claim = await RenewClaimAsync(changeSetId, claim, cancellationToken);
+            if (delta.IsApplied)
+            {
+                undone++;
+                continue;
+            }
+            // The step that undid the row's newer write gave the row a new token, and recorded it in this delta (DeferredReplay).
+            if (overwritten.Contains(delta.Id) && !refusedRows.Contains(delta.Row))
+                delta = (await LoadDeltasAsync(changeSetId, cancellationToken, delta.Id)).Single();
             if (delta.IsErased)
             {
-                conflicts.Add(new DeferredUndoConflict(delta.Table, delta.Pk, BifrostExecutionError.ErasedCode));
+                Refuse(BifrostExecutionError.ErasedCode);
+                continue;
+            }
+            // A newer write of the row stands, so the row is not what this one left. Its token may still match: a
+            // key taken by somebody else since starts its versions anew.
+            if (refusedRows.Contains(delta.Row))
+            {
+                Refuse(BifrostExecutionError.ConflictCode);
                 continue;
             }
             try
             {
-                if (resuming && await InverseAlreadyAppliedAsync(delta, cancellationToken))
+                if (resuming && !overwritten.Contains(delta.Id) && !olderWrites.ContainsKey(delta.Id)
+                    && await InverseAlreadyAppliedAsync(delta, cancellationToken))
                 {
                     undone++;
                     continue;
@@ -116,22 +148,23 @@ public sealed class DeferredUndoEngine
                 if (string.Equals(delta.InverseOp, "delete", StringComparison.Ordinal)
                     && await IsStillReferencedAsync(delta, cancellationToken))
                 {
-                    conflicts.Add(new DeferredUndoConflict(delta.Table, delta.Pk, BifrostExecutionError.ForeignKeyViolationCode));
+                    Refuse(BifrostExecutionError.ForeignKeyViolationCode);
                     continue;
                 }
-                var result = await _mutations.ExecuteAsync(ToInverseIntent(delta, DeferredErasedRows.Replaying(userContext, delta.Id), toWrite: true), cancellationToken);
+                long? older = olderWrites.TryGetValue(delta.Id, out var id) ? id : null;
+                var result = await _mutations.ExecuteAsync(ToInverseIntent(delta, DeferredReplay.Replaying(userContext, delta.Id, older), toWrite: true), cancellationToken);
                 // Every inverse must report exactly one affected row. A null count
                 // has no success semantics; zero includes policy/tenant narrowing,
                 // and any other count means the addressed inverse was not singular.
                 if (result.AffectedRows == 1)
                     undone++;
                 else
-                    conflicts.Add(new DeferredUndoConflict(delta.Table, delta.Pk, BifrostExecutionError.ConflictCode));
+                    Refuse(BifrostExecutionError.ConflictCode);
             }
             catch (BifrostExecutionError error) when (RowRefusalCode(error) is not null)
             {
                 // The step's own transaction rolled back; the row keeps its current state.
-                conflicts.Add(new DeferredUndoConflict(delta.Table, delta.Pk, RowRefusalCode(error)!));
+                Refuse(RowRefusalCode(error)!);
             }
         }
 
@@ -440,17 +473,25 @@ public sealed class DeferredUndoEngine
     // its parent (TreeSync, a batch) is removed before the parent it references. Oldest
     // first deletes the parent while the child still points at it, and that FK error is
     // not a CONFLICT, so the set would stay `undoing` and fail the same way on every resume.
-    private async Task<IReadOnlyList<Delta>> LoadDeltasAsync(long changeSetId, CancellationToken cancellationToken)
+    private async Task<IReadOnlyList<Delta>> LoadDeltasAsync(long changeSetId, CancellationToken cancellationToken, long? onlyDelta = null)
     {
         var table = FindTable(MetadataKeys.Deferred.ChangeSetDelta.Table);
         var rows = new List<Delta>();
         await using var connection = await WriteConnection.OpenAsync(_connections, cancellationToken);
         await using var command = connection.CreateCommand();
-        command.CommandText = $"SELECT {_connections.Dialect.EscapeIdentifier(MetadataKeys.Deferred.ChangeSetDelta.Column.Id)}, {_connections.Dialect.EscapeIdentifier(MetadataKeys.Deferred.ChangeSetDelta.Column.Table)}, {_connections.Dialect.EscapeIdentifier(MetadataKeys.Deferred.ChangeSetDelta.Column.Pk)}, {_connections.Dialect.EscapeIdentifier(MetadataKeys.Deferred.ChangeSetDelta.Column.Op)}, {_connections.Dialect.EscapeIdentifier(MetadataKeys.Deferred.ChangeSetDelta.Column.InverseOp)}, {_connections.Dialect.EscapeIdentifier(MetadataKeys.Deferred.ChangeSetDelta.Column.BeforeImage)}, {_connections.Dialect.EscapeIdentifier(MetadataKeys.Deferred.ChangeSetDelta.Column.AfterImage)} FROM {_connections.Dialect.TableReference(table.TableSchema, table.DbName)} WHERE {_connections.Dialect.EscapeIdentifier(MetadataKeys.Deferred.ChangeSetDelta.Column.ChangeSetId)} = @id ORDER BY {_connections.Dialect.EscapeIdentifier("id")} DESC";
+        command.CommandText = $"SELECT {_connections.Dialect.EscapeIdentifier(MetadataKeys.Deferred.ChangeSetDelta.Column.Id)}, {_connections.Dialect.EscapeIdentifier(MetadataKeys.Deferred.ChangeSetDelta.Column.Table)}, {_connections.Dialect.EscapeIdentifier(MetadataKeys.Deferred.ChangeSetDelta.Column.Pk)}, {_connections.Dialect.EscapeIdentifier(MetadataKeys.Deferred.ChangeSetDelta.Column.Op)}, {_connections.Dialect.EscapeIdentifier(MetadataKeys.Deferred.ChangeSetDelta.Column.InverseOp)}, {_connections.Dialect.EscapeIdentifier(MetadataKeys.Deferred.ChangeSetDelta.Column.BeforeImage)}, {_connections.Dialect.EscapeIdentifier(MetadataKeys.Deferred.ChangeSetDelta.Column.AfterImage)} FROM {_connections.Dialect.TableReference(table.TableSchema, table.DbName)} WHERE {_connections.Dialect.EscapeIdentifier(MetadataKeys.Deferred.ChangeSetDelta.Column.ChangeSetId)} = @id{(onlyDelta is null ? "" : $" AND {_connections.Dialect.EscapeIdentifier(MetadataKeys.Deferred.ChangeSetDelta.Column.Id)} = @delta")} ORDER BY {_connections.Dialect.EscapeIdentifier("id")} DESC";
         Add(command, "@id", changeSetId);
+        if (onlyDelta is not null)
+            Add(command, "@delta", onlyDelta);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         while (await reader.ReadAsync(cancellationToken))
-            rows.Add(new Delta(Convert.ToInt64(reader.GetValue(0)), reader.GetString(1), reader.GetString(2), reader.GetString(3), reader.GetString(4), reader.IsDBNull(5) ? null : reader.GetString(5), reader.IsDBNull(6) ? null : reader.GetString(6)));
+        {
+            var (op, inverse) = (reader.GetString(3), reader.GetString(4));
+            var isApplied = inverse == DeferredReplay.Applied;
+            rows.Add(new Delta(Convert.ToInt64(reader.GetValue(0)), reader.GetString(1), reader.GetString(2), op,
+                isApplied ? DeferredDeltaMutationHook.InverseOperation(op) : inverse,
+                reader.IsDBNull(5) ? null : reader.GetString(5), reader.IsDBNull(6) ? null : reader.GetString(6), isApplied));
+        }
         return rows;
     }
 
@@ -533,6 +574,11 @@ public sealed class DeferredUndoEngine
     private static BifrostExecutionError UndoInProgress() =>
         new("The deferred change set undo is already in progress.") { ErrorCode = BifrostExecutionError.ConflictCode };
 
+    /// <summary>
+    /// Whether the row already is what this delta's inverse makes it, for a step that carries no record of having run:
+    /// one an earlier version ran, or a row somebody put back by hand. It can tell only for the set's one write of a row. Of
+    /// several, an older image may equal the row while newer steps are still to run.
+    /// </summary>
     private async Task<bool> InverseAlreadyAppliedAsync(Delta delta, CancellationToken cancellationToken)
     {
         var table = FindTable(delta.Table);
@@ -670,8 +716,9 @@ public sealed class DeferredUndoEngine
     };
     private static void Add(DbCommand command, string name, object? value) { var parameter = command.CreateParameter(); parameter.ParameterName = name; parameter.Value = value ?? DBNull.Value; command.Parameters.Add(parameter); }
     private sealed record ChangeSet(string State, DateTimeOffset ExpiresAt);
-    private sealed record Delta(long Id, string Table, string Pk, string Op, string InverseOp, string? BeforeImage, string? AfterImage)
+    private sealed record Delta(long Id, string Table, string Pk, string Op, string InverseOp, string? BeforeImage, string? AfterImage, bool IsApplied)
     {
+        public (string Table, string Pk) Row => (Table, Pk);
         public bool IsErased => string.Equals(InverseOp, DeferredErasedRows.Erased, StringComparison.Ordinal);
     }
 }
@@ -679,7 +726,7 @@ public sealed class DeferredUndoEngine
 public sealed record DeferredUndoResult(long ChangeSetId, int UndoneRows, int ConflictRows, bool AlreadyUndone)
 {
     /// <summary>
-    /// One entry per row the undo left in place, newest write first. Its count is
+    /// One entry per write the undo left in place, newest first. Its count is
     /// <see cref="ConflictRows"/>.
     /// </summary>
     public IReadOnlyList<DeferredUndoConflict> Conflicts { get; init; } = Array.Empty<DeferredUndoConflict>();

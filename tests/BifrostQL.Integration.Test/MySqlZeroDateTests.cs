@@ -57,6 +57,14 @@ public sealed class MySqlZeroDateTests : IAsyncLifetime
             INSERT INTO versioned VALUES (1, 'draft', '{Zero}');
             CREATE TABLE versioned_ts (id INT PRIMARY KEY, title VARCHAR(50) NOT NULL, changed TIMESTAMP NOT NULL DEFAULT '{Zero}');
             INSERT INTO versioned_ts VALUES (1, 'draft', '{Zero}');
+            {string.Join("\n", new[] { "date", "datetime", "timestamp" }.Select(type => $"""
+                CREATE TABLE {type}_days (day {type} NOT NULL DEFAULT '{Zero}' PRIMARY KEY, label VARCHAR(20) NOT NULL);
+                INSERT INTO {type}_days VALUES ('{Zero}', 'none'), ('2026-01-02', 'known');
+                CREATE TABLE {type}_visits (id INT PRIMARY KEY, day {type} NOT NULL DEFAULT '{Zero}', FOREIGN KEY (day) REFERENCES {type}_days (day));
+                INSERT INTO {type}_visits VALUES (1, '{Zero}'), (2, '2026-01-02');
+                CREATE TABLE {type}_notes (id INT PRIMARY KEY, visit_id INT NOT NULL, FOREIGN KEY (visit_id) REFERENCES {type}_visits (id));
+                INSERT INTO {type}_notes VALUES (11, 1), (12, 2);
+                """))}
             SET SESSION sql_mode=DEFAULT;
             """);
 
@@ -176,6 +184,81 @@ public sealed class MySqlZeroDateTests : IAsyncLifetime
             (await IdsAsync($"{{ posts(filter: {{ {column}: {filter} }}, sort: [id_asc]) {{ data {{ id }} }} }}"))
                 .Should().Be(expected, column);
     }
+
+    /// <summary>A null references nothing, and so does a zero date, though the parent table has a row with one.</summary>
+    [Theory]
+    [InlineData("date")]
+    [InlineData("datetime")]
+    [InlineData("timestamp")]
+    public async Task A_zero_date_key_has_no_linked_rows(string type)
+    {
+        Assert.SkipWhen(_host is null, SkipReason);
+
+        var days = await RowsAsync($"{type}_days", $$"""
+            { {{type}}_days(sort: [label_asc]) { data { label {{type}}_visits { total data { id } } } } }
+            """);
+
+        days.Select(d => d.GetProperty($"{type}_visits")).Select(v => $"{v.GetProperty("total")}|{Ids(v.GetProperty("data").EnumerateArray())}")
+            .Should().Equal("1|2", "0|");
+    }
+
+    [Theory]
+    [InlineData("date")]
+    [InlineData("datetime")]
+    [InlineData("timestamp")]
+    public async Task A_zero_date_reference_links_to_no_row(string type)
+    {
+        Assert.SkipWhen(_host is null, SkipReason);
+
+        var visits = await RowsAsync($"{type}_visits", $$"""{ {{type}}_visits(sort: [id_asc]) { data { id {{type}}_days { label } } } }""");
+
+        visits[0].GetProperty($"{type}_days").ValueKind.Should().Be(JsonValueKind.Null);
+        visits[1].GetProperty($"{type}_days").GetProperty("label").GetString().Should().Be("known");
+    }
+
+    [Theory]
+    [InlineData("date", "days", "visits", "id")]
+    [InlineData("datetime", "days", "visits", "id")]
+    [InlineData("timestamp", "days", "visits", "id")]
+    [InlineData("date", "visits", "days", "label")]
+    [InlineData("timestamp", "visits", "days", "label")]
+    public async Task An_aggregate_over_a_link_counts_nothing_for_a_zero_date(string type, string table, string linked, string counted)
+    {
+        Assert.SkipWhen(_host is null, SkipReason);
+
+        var rows = await RowsAsync($"{type}_{table}", $$"""
+            { {{type}}_{{table}}(sort: [day_asc]) { data { day n: _agg(operation: Count, value: { {{type}}_{{linked}}: { column: {{counted}} } }) } } }
+            """);
+
+        rows.Select(r => r.GetProperty("n").GetInt32()).Should().Equal(0, 1);
+    }
+
+    /// <summary>An <c>or</c> renders the link as a membership test, and a filter alone as a join.</summary>
+    [Theory]
+    [InlineData("date", "{ date_days: { label: { _neq: \"x\" } } }")]
+    [InlineData("timestamp", "{ timestamp_days: { label: { _neq: \"x\" } } }")]
+    [InlineData("date", "{ or: [{ date_days: { label: { _neq: \"x\" } } }, { id: { _eq: 99 } }] }")]
+    [InlineData("timestamp", "{ or: [{ timestamp_days: { label: { _neq: \"x\" } } }, { id: { _eq: 99 } }] }")]
+    public async Task A_filter_over_a_link_finds_no_row_for_a_zero_date(string type, string filter)
+    {
+        Assert.SkipWhen(_host is null, SkipReason);
+
+        Ids(await RowsAsync($"{type}_visits", $$"""{ {{type}}_visits(filter: {{filter}}) { data { id } } }""")).Should().Be("2");
+    }
+
+    [Theory]
+    [InlineData("date")]
+    [InlineData("timestamp")]
+    public async Task A_filter_over_two_links_finds_no_row_for_a_zero_date_on_the_second(string type)
+    {
+        Assert.SkipWhen(_host is null, SkipReason);
+
+        Ids(await RowsAsync($"{type}_notes", $$"""{ {{type}}_notes(filter: { {{type}}_visits: { {{type}}_days: { label: { _neq: "x" } } } }) { data { id } } }"""))
+            .Should().Be("12");
+    }
+
+    private static string Ids(IEnumerable<JsonElement> rows)
+        => string.Join(",", rows.Select(r => r.GetProperty("id").GetInt32()));
 
     [Theory]
     [InlineData("versioned")]

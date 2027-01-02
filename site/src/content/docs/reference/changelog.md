@@ -44,6 +44,9 @@ their fixes are in the full changelog.
   tokens, and MySQL zero dates in a column with the zero default. Leaving the token out is still refused.
 - **`_nin: []` on a MySQL column with the zero default returns the rows without a date too.** An empty list excludes
   nothing, and a row with a real `NULL` was already returned.
+- **A row with a MySQL zero date in a link column is linked to no row.** When a foreign key was a date column with the
+  zero default and the parent table held a zero date too, the two rows were linked, and a filter or an `_agg` over the
+  link counted them. The link now reads as `null` or an empty list, as it does for a real `NULL`.
 - **Breaking: the sign-in limits of the Redis and PostgreSQL doors count failures, as the LDAP door's do.** A sign-in
   does not count. `MaxAuthAttemptsPerAccount` is per address and account, with a default of 10 at both doors. The new `MaxAuthAttemptsPerAccountAcrossSources` (100) limits one account over all addresses, and
   an address that signed in to the account in the last 24 hours is not refused by it. Raise `MaxAuthAttemptsPerAccount` for

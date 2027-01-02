@@ -291,7 +291,7 @@ namespace BifrostQL.Core.QueryModel
         internal readonly record struct FilterColumnRef(string? Table, string Field, string? ColumnType, string? Collation = null)
         {
             /// <summary>The model column, where the caller has it: decides whether a zero date counts as null (<see cref="NoDate"/>).</summary>
-            public ColumnDto? Column { get; private init; }
+            public ColumnDto? Column { get; init; }
 
             public static FilterColumnRef Of(string? table, ColumnDto column)
                 => new(table, column.DbName, column.ParameterDataType, column.Collation) { Column = column };
@@ -766,10 +766,12 @@ namespace BifrostQL.Core.QueryModel
                 // rendered by BuildSqlParameterized — as a membership test. Parenthesized
                 // so the OR it joins, and the security filters ANDed around that OR, bind
                 // exactly as written. A NULL foreign key matches nothing, as with the join.
-                return new FilterParts("", $"({childKey} IN ({joinSql}))", joinParams.ToList(), Traverses: true);
+                var member = NoDate.Compared(dialect, link.ChildId, childKey, $"{childKey} IN ({joinSql})");
+                return new FilterParts("", $"({member})", joinParams.ToList(), Traverses: true);
             }
             var ej = dialect.EscapeIdentifier(aliases.Next());
-            var fullJoin = $" INNER JOIN ({joinSql}) {ej} ON {ej}.{dialect.EscapeIdentifier("joinid")} = {childKey}";
+            var on = NoDate.Compared(dialect, link.ChildId, childKey, $"{ej}.{dialect.EscapeIdentifier("joinid")} = {childKey}");
+            var fullJoin = $" INNER JOIN ({joinSql}) {ej} ON {on}";
             return new FilterParts(fullJoin, "", joinParams.ToList());
         }
 
@@ -978,7 +980,8 @@ namespace BifrostQL.Core.QueryModel
                             // unscoped (finding C1) is unrepresentable, not merely avoided.
                             var (nextSql, nextParams) = BuildSqlParameterized(
                                 filter, nextLink, ctx, aliases);
-                            var innerJoin = $"INNER JOIN ({nextSql}) {ej} ON {ej}.{ejoinid} = {dialect.EscapeIdentifier(link.ParentTable.DbName)}.{dialect.EscapeIdentifier(nextLink.ChildId.ColumnName)}";
+                            var nextKey = $"{dialect.EscapeIdentifier(link.ParentTable.DbName)}.{dialect.EscapeIdentifier(nextLink.ChildId.ColumnName)}";
+                            var innerJoin = $"INNER JOIN ({nextSql}) {ej} ON {NoDate.Compared(dialect, nextLink.ChildId, nextKey, $"{ej}.{ejoinid} = {nextKey}")}";
                             var sql = RelationshipSubquery(
                                 link, dialect, $"{innerJoin}{scope.Joins}", new[] { scope.Where },
                                 valueProjection: includeValue ? $", {evalue}" : "");

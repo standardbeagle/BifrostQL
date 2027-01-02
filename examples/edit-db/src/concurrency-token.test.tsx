@@ -66,6 +66,11 @@ const docs: Table = {
     ],
 };
 
+const docForm: FormDefinition = {
+    table: 'docs', title: 'Doc', columns: 1,
+    fields: ['id', 'name', 'note'].map((column) => ({ column, label: column, control: 'text' as const, readOnly: column === 'id', required: false, include: true })),
+};
+
 const refusal = (message: string, code: string) => new GraphQLRequestError([{ message, extensions: { code } }]);
 const STALE = 'The concurrency token no longer matches — the row was modified or removed since it was read. Reload and retry.';
 
@@ -100,6 +105,25 @@ const server = vi.fn(async (text: string, vars: Record<string, unknown> = {}) =>
 /** Another client saves the row. */
 function theirs(id: number, note = 'theirs') {
     rows = rows.map((r) => (r.id === id ? { ...r, note, version: (r.version ?? 0) + 1 } : r));
+}
+
+/** Rows on screen whose read fails once something has been saved: the connection drops after the save. */
+function GridThatCannotReread() {
+    const { data, error } = useQuery({
+        queryKey: editorQueryKey(FETCHER_CACHE_SCOPE, 'tableData', 'grid'),
+        queryFn: async () => {
+            if (sent.length > 0) throw new Error('connection lost');
+            return 'rows';
+        },
+    });
+    return <output>{error ? 'rows not read' : data}</output>;
+}
+
+/** Nothing on screen says the save failed, or that somebody else changed the row. */
+async function expectNoFailedSave() {
+    await screen.findByText('rows not read');
+    expect(document.body).not.toHaveTextContent(/save failed|someone else|nothing was saved/i);
+    expect(screen.queryByRole('alert')).toBeNull();
 }
 
 function show(ui: ReactNode) {
@@ -284,13 +308,8 @@ describe('bulk edit', () => {
 });
 
 describe('form runner', () => {
-    const definition: FormDefinition = {
-        table: 'docs', title: 'Doc', columns: 1,
-        fields: ['id', 'name', 'note'].map((column) => ({ column, label: column, control: 'text' as const, readOnly: column === 'id', required: false, include: true })),
-    };
-
     it('saves twice in a row, then refuses a draft kept over another change until Load', async () => {
-        show(<FormRunnerView table={docs} definition={definition} />);
+        show(<FormRunnerView table={docs} definition={docForm} />);
         const name = await screen.findByLabelText('name');
         await waitFor(() => expect(name).toHaveValue('one'));
         for (const [value, version] of [['first', 6], ['second', 7]] as const) {
@@ -315,5 +334,69 @@ describe('form runner', () => {
         fireEvent.change(name, { target: { value: 'third' } });
         press('Save');
         await waitFor(() => expect(rows[0]).toMatchObject({ name: 'third', note: 'theirs', version: 9 }));
+    });
+});
+
+describe('a save that went through, and a read after it that did not', () => {
+    it('closes the record dialog', async () => {
+        const onClose = vi.fn();
+        show(<><GridThatCannotReread /><DataEditDialog table="docs" editId="1" onClose={onClose} /></>);
+        await screen.findByText('rows');
+        fireEvent.change(await field('name'), { target: { value: 'mine' } });
+        press('Save');
+        await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+        await expectNoFailedSave();
+        expect(rows[0]).toMatchObject({ name: 'mine', version: 6 });
+    });
+
+    it('clears the saved cell edits', async () => {
+        show(<><GridThatCannotReread /><TableView table={docs} /></>);
+        await screen.findByText('rows');
+        press('stage 1');
+        press('Save all');
+        await waitFor(() => expect(screen.getByTestId('staged').textContent).toBe(''));
+        await expectNoFailedSave();
+        expect(rows[0]).toMatchObject({ name: 'edit 1', version: 6 });
+    });
+
+    it('closes the bulk edit', async () => {
+        const onClose = vi.fn();
+        const shownRows = new Map(rows.map((r) => [String(r.id), { ...r }]));
+        show(<><GridThatCannotReread /><BulkEditDialog table={docs} pks={[{ id: 1 }, { id: 2 }]} shownRows={shownRows} onClose={onClose} /></>);
+        await screen.findByText('rows');
+        fireEvent.click(screen.getByLabelText('name'));
+        fireEvent.change(screen.getByRole('textbox', { name: 'New value for name' }), { target: { value: 'all' } });
+        press('Apply to 2 rows');
+        await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+        await expectNoFailedSave();
+        expect(rows.map((r) => r.version)).toEqual([6, 9]);
+    });
+
+    it('says in the form that the record was not read, and takes no edit over the old version', async () => {
+        show(<FormRunnerView table={docs} definition={docForm} />);
+        const name = await screen.findByLabelText('name');
+        await waitFor(() => expect(name).toHaveValue('one'));
+        const answer = server.getMockImplementation()!;
+        server.mockImplementation(async (text, vars) => {
+            if (!text.startsWith('mutation') && sent.length > 0) throw new Error('connection lost');
+            return answer(text, vars);
+        });
+        try {
+            fireEvent.change(name, { target: { value: 'mine' } });
+            press('Save');
+            expect(await screen.findByText('Failed to load record: connection lost')).toBeInTheDocument();
+            expect(screen.getAllByRole('alert')).toHaveLength(1);
+            expect(rows[0]).toMatchObject({ name: 'mine', version: 6 });
+            await waitFor(() => expect(client.isFetching()).toBe(0));
+            expect(name).toHaveValue('mine');
+            expect(name).toBeDisabled();
+        } finally {
+            server.mockImplementation(answer);
+        }
+        press('Refresh record');
+        await waitFor(() => expect(name).toBeEnabled());
+        fireEvent.change(name, { target: { value: 'next' } });
+        press('Save');
+        await waitFor(() => expect(rows[0]).toMatchObject({ name: 'next', version: 7 }));
     });
 });

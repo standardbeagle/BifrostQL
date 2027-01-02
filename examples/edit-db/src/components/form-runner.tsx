@@ -631,8 +631,8 @@ export function FormRunnerView({ table, definition: savedDefinition, fieldMetada
         ) : (
           <div className={classes.grid} style={{ gridTemplateColumns: `repeat(${definition.columns}, minmax(0, 1fr))` }}>
             {bound.filter((b) => !hiddenFields.includes(b.column.name)).map((b) => {
-              // Typing over a save whose new version is not here yet would be refused.
-              const editable = isEditable(b) && !(hasToken && mutation.isPending);
+              // Typing over a save whose new version is not here yet, or could not be read, would be refused.
+              const editable = isEditable(b) && !(hasToken && (mutation.isPending || (rowError !== null && !dirty)));
               const value = draft[b.column.name];
               const err = fieldErrors[b.column.name];
               const required = b.field.required || isFieldRequired(b.column, isNew);

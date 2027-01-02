@@ -11,6 +11,32 @@ env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
 
 jobs:
+  # What dotnet.yml's release-tests restores and builds before it tests: every target framework, Release. The epic tier
+  # restores net10.0 only, so without this job a project that cannot build for net9.0 or net11.0 shows up at the tag.
+  release-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - name: Setup .NET 9.0, 10.0 and 11.0
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: |
+            9.0.x
+            10.0.x
+            11.0.x
+      - name: Cache NuGet packages
+        uses: actions/cache@v6
+        with:
+          path: ~/.nuget/packages
+          key: ${{ runner.os }}-nuget-${{ hashFiles('**/*.csproj', 'global.json') }}
+          restore-keys: |
+            ${{ runner.os }}-nuget-
+      - name: Restore dependencies (full test matrix)
+        run: dotnet restore -p:ReleaseTests=true
+      - name: Build (full test matrix)
+        run: dotnet build --no-restore --configuration Release -p:ReleaseTests=true
+
   # Epic tier: the fast merge gate. Test projects build their single current
   # TFM (net10.0) and the Fuzz category is excluded. The full net9/10/11
   # matrix and the fuzzers run in dotnet.yml's release-tests, which gates

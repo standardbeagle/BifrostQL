@@ -394,7 +394,7 @@ Example error response for a PostgreSQL foreign-key violation:
 | `CONTENT_TYPE_NOT_ALLOWED` | The upload's content type is not in the bucket's `mimetypes` or the column's `accept` list. |
 | `CONTENT_TYPE_REQUIRED` | The bucket or column sets an allowed-type list and the upload named no content type. |
 | `DATABASE_ERROR` | A database failure no narrower code describes. The message is fixed text unless `BIFROST_EXPOSE_DB_ERRORS` is set (local debugging only). |
-| `ERASED` | The code of a row an undo passes over because the row was erased (a retention purge removed it for good): the undo store holds none of its values. |
+| `ERASED` | The code of a row an undo passes over because the row was erased (a retention purge removed it for good) or its `clear-columns` were cleared: the undo store holds none of its values. |
 | `EXCLUSION_VIOLATION` | An exclusion-constraint violation (PostgreSQL SQLSTATE `23P01`): the row conflicts with a stored one under the constraint's operators, such as two overlapping bookings of one room. |
 | `FILE_REFERENCE_NOT_ALLOWED` | A write set a file column to a reference the caller chose, not the one its row already holds. |
 | `FILE_STORAGE_FAILED` | The storage provider failed to store the file, so nothing was written. |

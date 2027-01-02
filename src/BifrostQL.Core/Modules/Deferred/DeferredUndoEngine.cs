@@ -755,5 +755,5 @@ public sealed record DeferredUndoResult(long ChangeSetId, int UndoneRows, int Co
 /// <c>VALIDATION_FAILED</c> (a trigger's listed refusal or a write rule), <c>ACCESS_DENIED</c> (the
 /// row is outside the caller's write scope, or is their own and carries a self-deny field; a caller
 /// who may not write the table at all is refused the whole undo before any row runs), <c>INVALID_VALUE</c> or
-/// <c>ERASED</c> (the row was erased, and the undo store holds none of its values).</param>
+/// <c>ERASED</c> (the row was erased or had its <c>clear-columns</c> cleared, and the undo store holds none of its values).</param>
 public sealed record DeferredUndoConflict(string Table, string Key, string Reason);

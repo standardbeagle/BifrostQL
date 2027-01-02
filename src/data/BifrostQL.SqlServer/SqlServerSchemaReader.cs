@@ -207,7 +207,13 @@ SELECT
     CASE WHEN i.type = 1 THEN 1 ELSE 0 END AS is_clustered,
     i.is_primary_key         AS is_primary_key,
     c.name                   AS column_name,
-    ic.key_ordinal           AS key_ordinal
+    ic.key_ordinal           AS key_ordinal,
+    -- Two nulls collide, unless the filter leaves them out: it joins its tests with AND only, and no test
+    -- but IS NULL holds for a null.
+    CASE WHEN i.is_unique = 1 AND (i.filter_definition IS NULL
+            OR CHARINDEX(QUOTENAME(c.name), i.filter_definition) = 0
+            OR CHARINDEX(QUOTENAME(c.name) + N' IS NULL', i.filter_definition) > 0)
+        THEN 1 ELSE 0 END    AS null_collides
 FROM sys.indexes i
 INNER JOIN sys.tables t ON i.object_id = t.object_id
 INNER JOIN sys.schemas ts ON ts.schema_id = t.schema_id
@@ -428,7 +434,7 @@ OPTION (KEEPFIXED PLAN);";
 
     private static async Task<IReadOnlyList<DbIndex>> ReadIndexesAsync(DbDataReader reader)
     {
-        var rows = new List<(string Schema, string Table, string Name, bool IsUnique, bool IsClustered, bool IsPrimaryKey, string Column)>();
+        var rows = new List<(string Schema, string Table, string Name, bool IsUnique, bool IsClustered, bool IsPrimaryKey, string Column, bool NullCollides)>();
         while (await reader.ReadAsync())
         {
             rows.Add((
@@ -438,7 +444,8 @@ OPTION (KEEPFIXED PLAN);";
                 (bool)reader["is_unique"],
                 Convert.ToInt32(reader["is_clustered"]) == 1,
                 (bool)reader["is_primary_key"],
-                (string)reader["column_name"]));
+                (string)reader["column_name"],
+                Convert.ToInt32(reader["null_collides"]) == 1));
         }
         return rows
             .GroupBy(r => (r.Schema, r.Table, r.Name))
@@ -451,6 +458,7 @@ OPTION (KEEPFIXED PLAN);";
                 IsClustered = g.First().IsClustered,
                 IsPrimaryKey = g.First().IsPrimaryKey,
                 ColumnNames = g.Select(r => r.Column).ToArray(),
+                NullCollidesIn = g.Where(r => r.NullCollides).Select(r => r.Column).ToArray(),
             })
             .ToList();
     }

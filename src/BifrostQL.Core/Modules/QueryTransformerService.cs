@@ -41,6 +41,12 @@ public interface IQueryTransformerService
     /// asks the registered transformers.
     /// </summary>
     internal IFilterTransformers? FilterTransformers => null;
+
+    /// <summary>
+    /// This service for one read that holds <see cref="Auth.CallerRuleExemption"/>. A host's own
+    /// implementation returns itself, so there the read stays judged by every rule.
+    /// </summary>
+    internal IQueryTransformerService WithoutCallerRules() => this;
 }
 
 public sealed class QueryTransformerService : IQueryTransformerService
@@ -63,6 +69,13 @@ public sealed class QueryTransformerService : IQueryTransformerService
 
     public IQueryTransformerService ForProfile(BifrostProfile profile)
         => new QueryTransformerService(BifrostProfileRegistry.FilterBy(_filterTransformers, profile), _keyManager);
+
+    IQueryTransformerService IQueryTransformerService.WithoutCallerRules()
+        => new QueryTransformerService(new FilterTransformersWrap
+        {
+            Transformers = _filterTransformers.Where(t => !Auth.CallerRuleExemption.Lifts(t)).ToList(),
+            HasCaller = false,
+        }, _keyManager);
 
     /// <summary>
     /// Loads the original (version 1) DEK of every key-ref a blind-indexed column names, so

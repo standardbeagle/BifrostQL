@@ -130,6 +130,6 @@ public sealed class CommandRouter
         output.WriteInfo("  bifrost export [format]                 Export schema (json/sql/markdown)");
         output.WriteInfo("  bifrost config-validate                 Validate config rules");
         output.WriteInfo("  bifrost config-generate                 Auto-generate config rules");
-        output.WriteInfo("  bifrost undo-scrub                      Clear erased rows' values from the undo store");
+        output.WriteInfo("  bifrost undo-scrub                      Clear the values of erased and cleared rows from the undo store");
     }
 }

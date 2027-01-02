@@ -27,7 +27,7 @@ public sealed class HistoryTrailPurgeTests : IAsyncLifetime
         await _connection.OpenAsync();
         await ExecAsync(
             """
-            CREATE TABLE parts (code TEXT PRIMARY KEY, tenant_id INTEGER NOT NULL, version INTEGER NOT NULL DEFAULT 1);
+            CREATE TABLE parts (code TEXT PRIMARY KEY, tenant_id INTEGER NOT NULL, email TEXT NULL, version INTEGER NOT NULL DEFAULT 1);
             CREATE TABLE trail (
                 id INTEGER PRIMARY KEY, entity TEXT NOT NULL, entity_id TEXT NOT NULL COLLATE NOCASE, op TEXT NOT NULL,
                 actor TEXT NULL, changed_at TEXT NOT NULL, before TEXT NULL, after TEXT NULL, changed_columns TEXT NULL,
@@ -59,6 +59,24 @@ public sealed class HistoryTrailPurgeTests : IAsyncLifetime
             .Contain("'main.parts'").And.Contain("'main.trail'")
             .And.Contain("1 with no value in 'tenant_id'").And.Contain("1 with another value")
             .And.Contain("Entry ids: 12, 13.", "an entry of another key is no finding")
+            .And.NotContain("M1", "a key may name a person");
+    }
+
+    [Fact]
+    public async Task AClear_LogsTheEntriesItLeft_ThatHoldAValueOfTheClearedColumns()
+    {
+        foreach (var (id, code, tenant) in new[] { (11, "M1", "1"), (12, "M1", "NULL"), (13, "M1", "2"), (14, "m1", "NULL"), (15, "M1", "2") })
+            await EntryAsync(id, code, tenant);
+        await ExecAsync("""UPDATE trail SET after = CASE id WHEN 15 THEN '{"code":"M1","email":null}' ELSE '{"code":"M1","email":"ann@example.com"}' END""");
+
+        using var log = new ErrorSinkCapture();
+        await EraseAsync("M1", tenant: 1L, clear: true);
+
+        (await IdsAsync("after LIKE '%ann%'")).Should().Equal(12, 13, 14);
+        log.Warnings.Should().ContainSingle().Which.Should()
+            .Contain("A clear of 1 row(s) of 'main.parts' kept 2 entries of 'main.trail' under the same key")
+            .And.Contain("1 with no value in 'tenant_id'").And.Contain("1 with another value")
+            .And.Contain("Entry ids: 12, 13.", "an entry without a value has nothing to clear")
             .And.NotContain("M1", "a key may name a person");
     }
 
@@ -117,7 +135,7 @@ public sealed class HistoryTrailPurgeTests : IAsyncLifetime
                 },
                 model.GetTableFromDbName("parts"), [new Dictionary<string, object?> { ["code"] = "M1", ["tenant_id"] = 1L }]);
 
-        (await IdsAsync("SELECT id FROM change_set_deltas WHERE inverse_op <> 'erased' ORDER BY id")).Should().Equal(22, 23, 24);
+        (await IdsAsync("inverse_op <> 'erased'", "change_set_deltas")).Should().Equal(22, 23, 24);
         log.Warnings.Should().ContainSingle().Which.Should()
             .Contain("'main.parts'").And.Contain("'main.change_set_deltas'")
             .And.Contain("1 with no value in 'tenant_id'").And.Contain("1 with another value")
@@ -140,7 +158,7 @@ public sealed class HistoryTrailPurgeTests : IAsyncLifetime
         (await IdsAsync()).Should().BeEmpty();
     }
 
-    private async Task EraseAsync(string code, object tenant)
+    private async Task EraseAsync(string code, object tenant, bool clear = false)
     {
         var factory = new SqliteDbConnFactory(ConnString);
         var model = await new DbModelLoader(factory, new MetadataLoader(new[]
@@ -149,9 +167,9 @@ public sealed class HistoryTrailPurgeTests : IAsyncLifetime
         })).LoadAsync();
         var parts = model.GetTableFromDbName("parts");
         await using var transaction = (SqliteTransaction)await _connection.BeginTransactionAsync();
-        await new HistoryTableWriter().EraseAsync(
-            new HistoryRecord(parts, new Dictionary<string, object?> { ["code"] = code }, MutationType.Delete, null,
-                new DateTime(2026, 1, 2, 0, 0, 0, DateTimeKind.Utc), null, null, Array.Empty<string>(), "tenant_id", tenant),
+        var (record, context) = (
+            new HistoryRecord(parts, new Dictionary<string, object?> { ["code"] = code }, clear ? MutationType.Update : MutationType.Delete, null,
+                new DateTime(2026, 1, 2, 0, 0, 0, DateTimeKind.Utc), null, null, clear ? new[] { "email" } : Array.Empty<string>(), "tenant_id", tenant),
             new MutationObserverContext
             {
                 Table = parts,
@@ -165,6 +183,7 @@ public sealed class HistoryTrailPurgeTests : IAsyncLifetime
                 Model = model,
                 Dialect = factory.Dialect,
             });
+        await (clear ? new HistoryTableWriter().ClearAsync(record, context) : new HistoryTableWriter().EraseAsync(record, context));
         await transaction.CommitAsync();
     }
 
@@ -180,9 +199,9 @@ public sealed class HistoryTrailPurgeTests : IAsyncLifetime
     }
 
     /// <summary>The ids of the entries left, without the erase marker.</summary>
-    private async Task<List<long>> IdsAsync(string sql = "SELECT id FROM trail WHERE op <> 'erase' ORDER BY id")
+    private async Task<List<long>> IdsAsync(string where = "op <> 'erase'", string table = "trail")
     {
-        await using var command = new SqliteCommand(sql, _connection);
+        await using var command = new SqliteCommand($"SELECT id FROM {table} WHERE {where} ORDER BY id", _connection);
         await using var reader = await command.ExecuteReaderAsync();
         var ids = new List<long>();
         while (await reader.ReadAsync())

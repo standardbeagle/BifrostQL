@@ -151,6 +151,9 @@ public sealed class FilterTransformersWrap : IFilterTransformers
 
     public int Count => Transformers.Count;
 
+    /// <summary>False for a read that holds <see cref="Auth.CallerRuleExemption"/>: no link or grant of a caller is asked for.</summary>
+    internal bool HasCaller { get; init; } = true;
+
     public TableFilter? GetCombinedFilter(IDbTable table, QueryTransformContext context)
     {
         var applicableTransformers = Transformers
@@ -171,7 +174,8 @@ public sealed class FilterTransformersWrap : IFilterTransformers
         // (Auth.LinkRead.TryScope). The identity-bound transformers (tenant, auto-filter,
         // policy) do not apply to a link read, since the caller has no identity; every other
         // one (soft-delete, a host's own row filter) still narrows it.
-        var linkRead = Auth.LinkRead.TryScope(table, context, out var linkScope);
+        TableFilter? linkScope = null;
+        var linkRead = HasCaller && Auth.LinkRead.TryScope(table, context, out linkScope);
         if (linkRead)
         {
             // A link caller's own module arguments (_includeDeleted, _onlyDeleted) do not widen

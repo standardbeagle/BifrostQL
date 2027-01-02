@@ -320,7 +320,7 @@ public static class DeferredErasedRows
         }
 
         /// <summary>The key's values by column, each in its column's canonical form; null for a key the model does not read.</summary>
-        private static Dictionary<string, object?>? ValuesOf(IDbModel model, IDbTable table, string json)
+        internal static Dictionary<string, object?>? ValuesOf(IDbModel model, IDbTable table, string json)
             => Read(table, json, (column, value) => KeyValueCanonicalizer.Canonicalize(model.TypeMapper, column, ValueOf(value)));
 
         /// <summary>The key's values as the database stores them, to find the row by; null for a key the model does not read.</summary>

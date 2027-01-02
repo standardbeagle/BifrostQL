@@ -46,6 +46,12 @@ public abstract class DeferredErasureDialectTestBase : IAsyncLifetime
     protected abstract string Identity { get; }
     /// <summary>Whether a text key finds its row in any letter case.</summary>
     protected virtual bool KeysIgnoreCase => false;
+    /// <summary>What a text column adds to tell letter cases apart, also as a key.</summary>
+    protected virtual string CaseSensitive => "";
+    /// <summary>Whether a unique index takes two nulls for the same value.</summary>
+    protected virtual bool NullsCollide => false;
+    /// <summary>Whether an index can leave rows out.</summary>
+    protected virtual bool IndexesFilter => true;
     /// <summary>Whether a foreign key from a table to itself can cascade.</summary>
     protected virtual bool SelfReferencesCascade => true;
     /// <summary>Whether a second transaction can write while one is open.</summary>
@@ -74,6 +80,9 @@ public abstract class DeferredErasureDialectTestBase : IAsyncLifetime
             $"CREATE TABLE subscribers (id INT PRIMARY KEY, account_id {ShortText} NULL, name {ShortText} NOT NULL, email {ShortText} NULL, tier {ShortText} NULL, closed_at {Time} NULL, version INT NOT NULL DEFAULT 1)",
             $"CREATE TABLE trials (id INT PRIMARY KEY, account_id {ShortText} NULL, email {ShortText} NULL, closed_at {Time} NULL)",
             $"CREATE TABLE pupils (id INT PRIMARY KEY, account_id {ShortText} NULL, email {ShortText} NULL, deleted_at {Time} NULL, version INT NOT NULL DEFAULT 1)",
+            $"CREATE TABLE holders (code {ShortText}{CaseSensitive} PRIMARY KEY, account_id {ShortText} NULL, email {ShortText} NULL, closed_at {Time} NULL)",
+            $"CREATE TABLE keepers (code {ShortText} PRIMARY KEY, email {ShortText} NULL, closed_at {Time} NULL)",
+            $"CREATE TABLE spots (id INT PRIMARY KEY, account_id {ShortText} NULL, name {ShortText} NOT NULL, email {ShortText} NULL, closed_at {Time} NULL)",
             // A household keeps no history itself. Its rows go with it over two levels, one way through a keyless hidden table.
             $"CREATE TABLE households (id INT PRIMARY KEY, label {ShortText} NOT NULL, expires_at {Time} NOT NULL)",
             // An index, not a constraint: a foreign key may reference either.
@@ -112,6 +121,8 @@ public abstract class DeferredErasureDialectTestBase : IAsyncLifetime
             $"{Schema}.subscribers.email {{ read-requires: manager }}",
             $"{Schema}.trials {{ history: enabled; policy-actions: read, update[manager], delete[manager]; ttl: 30d after closed_at }}",
             $"{Schema}.pupils {{ {deferrable}; {retained}; tenant-filter: account_id; policy-actions: read, update[manager], delete[manager] }}",
+            $"{Schema}.holders {{ history: enabled; tenant-filter: account_id; clear-columns: email; clear-after: 30d after closed_at }}",
+            $"{Schema}.keepers {{ history: enabled; clear-columns: email; clear-after: 30d after closed_at }}",
             $"{Schema}.notes {{ {deferrable}; tenant-filter: account_id; policy-actions: read, create[editor], update[editor], delete[editor] }}",
             $"{Schema}.notes.stage {{ writable-values: open,closed }}",
             $"{Schema}.notes.salary {{ write-requires: payroll }}",
@@ -758,7 +769,6 @@ public abstract class DeferredErasureDialectTestBase : IAsyncLifetime
         (await CountAsync("change_set_deltas", "inverse_op <> 'erased' AND after_image LIKE '%bronze%'")).Should().Be(1, "a write after the clear can still be undone");
     }
 
-    /// <summary>How many stored texts still name ann, with the control that they did before the pass.</summary>
     [Theory]
     [InlineData("trials", "closed_at", 0)]
     [InlineData("pupils", "deleted_at", 1)]
@@ -789,6 +799,118 @@ public abstract class DeferredErasureDialectTestBase : IAsyncLifetime
         (await CountAsync(table, "id = 3")).Should().Be(1);
     }
 
+    [Fact]
+    public async Task AClear_LeavesTheHistoryOfARowWhoseKeyDiffersInCaseOnly()
+    {
+        Assert.SkipUnless(Available, "test database environment variable not set");
+        foreach (var (code, account, name, closedAt) in new[] { ("M1", "acme", "ann", LongAgo), ("m1", "globex", "bob", LongAgo), ("m2", "globex", "bob", Later), ("M2", "acme", "ann", LongAgo) })
+            await WriteAsync(MutationIntentAction.Insert, "holders", new() { ["code"] = code, ["account_id"] = account, ["email"] = $"{name}@example.com", ["closed_at"] = closedAt }, Of(account));
+        await ExecAsync("UPDATE holders SET closed_at = '2100-01-01 00:00:00' WHERE email LIKE 'bob%'");
+
+        (await PassAsync()).Should().BeEquivalentTo(new { RowsCleared = 2, RowsFailed = 0 });
+
+        (await HeldOfAnnAsync()).History.Should().Be(0);
+        (await CountAsync("holders", "email = 'bob@example.com'")).Should().Be(2);
+        (await CountAsync("history", $"{Quoted("after")} LIKE '%bob%' AND account_id = 'globex'")).Should().Be(2, "another tenant's row keeps its trail");
+        (await PassAsync()).RowsCleared.Should().Be(0, "what another row's trail holds makes no row due");
+        (await CountAsync("history", "op = 'clear'")).Should().Be(2);
+    }
+
+    [Fact]
+    public async Task AnEntryThatSpellsItsRowsKeyOtherwise_IsClearedToo()
+    {
+        Assert.SkipUnless(Available, "test database environment variable not set");
+        Assert.SkipUnless(KeysIgnoreCase, "a key finds its row in its own letter case only");
+        await WriteAsync(MutationIntentAction.Insert, "keepers", new() { ["code"] = "M1", ["email"] = "ann@example.com", ["closed_at"] = LongAgo });
+        await ExecAsync("UPDATE keepers SET email = NULL");
+        await ExecAsync("UPDATE history SET entity_id = '{\"code\":\"m1\"}'");
+
+        (await PassAsync()).Should().BeEquivalentTo(new { RowsCleared = 1, RowsFailed = 0 });
+
+        (await HeldOfAnnAsync()).History.Should().Be(0);
+        (await PassAsync()).RowsCleared.Should().Be(0);
+    }
+
+    [Theory]
+    [InlineData("\U0001F600")]
+    [InlineData("\u200B")]
+    [InlineData("\u2728")]
+    public async Task AValueOfCharactersWithoutWeight_IsClearedToo(string name)
+    {
+        Assert.SkipUnless(Available, "test database environment variable not set");
+        // Written past the engine, so no history makes the row due.
+        await using (var connection = _connections.GetConnection())
+        {
+            await connection.OpenAsync();
+            await using var command = connection.CreateCommand();
+            command.CommandText = "INSERT INTO patrons (id, name, closed_at) VALUES (1, @name, '2000-01-01 00:00:00')";
+            var parameter = command.CreateParameter();
+            (parameter.ParameterName, parameter.Value) = ("@name", name);
+            command.Parameters.Add(parameter);
+            await command.ExecuteNonQueryAsync();
+        }
+
+        (await PassAsync()).Should().BeEquivalentTo(new { RowsCleared = 1, RowsFailed = 0 });
+
+        (await ScalarAsync("SELECT name FROM patrons")).Should().Be("");
+        (await PassAsync()).RowsCleared.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task TwoHostsInOnePass_ClearARowOnce()
+    {
+        Assert.SkipUnless(Available, "test database environment variable not set");
+        await ExecAsync("INSERT INTO guests (id, code, email, closed_at) VALUES (1, 'ann', 'ann@example.com', '2000-01-01 00:00:00')");
+        RetentionPurgeOutcome? other = null;
+
+        var outcome = await PassAsync(writer: new BeforeFirstWrite(_mutations, async () => other = await PassAsync()));
+
+        other!.Value.RowsCleared.Should().Be(1, "control: the other host cleared the row in between");
+        outcome.Should().BeEquivalentTo(new { RowsCleared = 0, RowsFailed = 0 });
+        (await CountAsync("history", "op = 'clear'")).Should().Be(1);
+        (await CountAsync("outbox", "op = 'update'")).Should().Be(1);
+    }
+
+    /// <summary>
+    /// Model load against the engine itself: what it refuses fails for the second row, and what it accepts
+    /// clears every row.
+    /// </summary>
+    [Theory]
+    [InlineData("email", "spots (email)", "email")]
+    [InlineData("email", "spots (account_id, email)", "email")]
+    [InlineData("email", "spots (id, email)", null)]
+    [InlineData("email", "spots (email) WHERE email IS NOT NULL", null)]
+    [InlineData("email", "spots (account_id, email) WHERE account_id IS NOT NULL", "email")]
+    [InlineData("name", "spots (name)", "always")]
+    [InlineData("name", "spots (account_id, name)", "always")]
+    [InlineData("name", "spots (id, name)", null)]
+    [InlineData("name, email", "spots (name, email)", "email")]
+    public async Task AUniqueIndex_RefusesLoad_WhereItLetsOneRowOnlyBeCleared(string columns, string index, string? refused)
+    {
+        Assert.SkipUnless(Available, "test database environment variable not set");
+        Assert.SkipUnless(IndexesFilter || !index.Contains("WHERE"), "no filtered indexes");
+        await AssertUniqueIndexAsync(columns, index, refused == "always" || (refused is not null && NullsCollide));
+    }
+
+    protected async Task AssertUniqueIndexAsync(string columns, string index, bool refused)
+    {
+        await ExecAsync($"CREATE UNIQUE INDEX spots_once ON {index}");
+        foreach (var n in new[] { 1, 2 })
+            await ExecAsync($"INSERT INTO spots (id, account_id, name, email, closed_at) VALUES ({n}, 'acme', 'n{n}', 'e{n}', '2000-01-01 00:00:00')");
+        var load = () => new DbModelLoader(_connections, new MetadataLoader(
+            new[] { $"{Schema}.spots {{ clear-columns: {columns}; clear-after: 30d after closed_at }}" })).LoadAsync();
+        var clearAll = () => ExecAsync("UPDATE spots SET " + string.Join(", ", columns.Split(", ").Select(c => c == "name" ? "name = ''" : "email = NULL")));
+
+        if (refused)
+        {
+            (await load.Should().ThrowAsync<InvalidOperationException>()).Which.Message.Should().Contain("must be unique").And.Contain("spots_once");
+            await clearAll.Should().ThrowAsync<System.Data.Common.DbException>("the database refuses it too");
+            return;
+        }
+        _model = await load();
+        (await PassAsync()).Should().BeEquivalentTo(new { RowsCleared = 2, RowsFailed = 0 });
+    }
+
     /// <summary>Only managers read the email and change a row: the rule is about callers, and the clear has none.</summary>
     [Theory]
     [InlineData("patrons", 0)]
@@ -815,6 +937,7 @@ public abstract class DeferredErasureDialectTestBase : IAsyncLifetime
             .Which.ErrorCode.Should().Be(BifrostExecutionError.AccessDeniedCode, "a caller without the role is refused as before");
     }
 
+    /// <summary>How many stored texts still name ann.</summary>
     private async Task<(long History, long UndoStore)> HeldOfAnnAsync() => (
         await CountAsync("history", $"{Quoted("before")} {HoldsAnn} OR {Quoted("after")} {HoldsAnn}"),
         await CountAsync("change_set_deltas", $"before_image {HoldsAnn} OR after_image {HoldsAnn}"));
@@ -973,13 +1096,13 @@ public abstract class DeferredErasureDialectTestBase : IAsyncLifetime
 
     protected async Task PurgeAsync(int rows) => (await PassAsync()).RowsPurged.Should().Be(rows);
 
-    private async Task<RetentionPurgeOutcome> PassAsync(bool dryRun = false)
+    private async Task<RetentionPurgeOutcome> PassAsync(bool dryRun = false, IMutationIntentExecutor? writer = null)
     {
         var reader = new QueryIntentExecutor(_endpoints, new QueryTransformerService(new FilterTransformersWrap
         {
             Transformers = [new TenantFilterTransformer(), new PolicyFilterTransformer(), new SoftDeleteFilterTransformer()],
         }));
-        var engine = new RetentionPurgeEngine(reader, _mutations, _endpoints, clock: () => Now);
+        var engine = new RetentionPurgeEngine(reader, writer ?? _mutations, _endpoints, clock: () => Now);
         return await engine.PurgeOnceAsync(_model, _connections, EndpointPath, CancellationToken.None, dryRun);
     }
 
@@ -1011,7 +1134,7 @@ public abstract class DeferredErasureDialectTestBase : IAsyncLifetime
             => On ? throw new BifrostExecutionError("The transaction is failed on purpose.") : ValueTask.CompletedTask;
     }
 
-    /// <summary>Runs <paramref name="first"/> once an undo has read its deltas and is about to write.</summary>
+    /// <summary>Runs <paramref name="first"/> once an undo or a pass has read and is about to write.</summary>
     private sealed class BeforeFirstWrite(IMutationIntentExecutor inner, Func<Task> first) : IMutationIntentExecutor
     {
         private bool _ran;
@@ -1070,6 +1193,13 @@ public sealed class PostgresDeferredErasureDialectTests : DeferredErasureDialect
     protected override string Identity => "INT GENERATED ALWAYS AS IDENTITY PRIMARY KEY";
     protected override string Flag => "BOOLEAN";
 
+    [Fact]
+    public async Task AUniqueIndexThatTakesNullsForTheSameValue_RefusesLoad()
+    {
+        Assert.SkipUnless(Available, "test database environment variable not set");
+        await AssertUniqueIndexAsync("email", "spots (email) NULLS NOT DISTINCT", refused: true);
+    }
+
     protected override async Task<IDbConnFactory> CreateDatabaseAsync()
     {
         _db = await TestDatabases.CreateAsync(TestEngine.Postgres, "deferred_erased");
@@ -1090,6 +1220,8 @@ public sealed class SqlServerDeferredErasureDialectTests : DeferredErasureDialec
     protected override bool Available => TestDatabases.IsConfigured(TestEngine.SqlServer);
     protected override string Schema => "dbo";
     protected override bool KeysIgnoreCase => true;
+    protected override string CaseSensitive => " COLLATE Latin1_General_CS_AS";
+    protected override bool NullsCollide => true;
     protected override bool SelfReferencesCascade => false;
     protected override string Text => "NVARCHAR(MAX)";
     protected override string ShortText => "NVARCHAR(200)";
@@ -1135,6 +1267,8 @@ public sealed class MySqlDeferredErasureDialectTests : DeferredErasureDialectTes
     protected override bool Available => TestDatabases.IsConfigured(TestEngine.MySql);
     protected override string Schema => _db!.Name;
     protected override bool KeysIgnoreCase => true;
+    protected override string CaseSensitive => " COLLATE utf8mb4_0900_as_cs";
+    protected override bool IndexesFilter => false;
     protected override string Literal(string text) => text.Replace("\\", "\\\\");
     protected override string Text => "LONGTEXT";
     protected override string ShortText => "VARCHAR(200)";

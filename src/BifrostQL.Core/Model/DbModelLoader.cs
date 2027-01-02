@@ -165,6 +165,7 @@ namespace BifrostQL.Model
                 .Concat(ModelConfigValidator.HistoryScopeAdvisories(model))
                 .Concat(ModelConfigValidator.RetentionCascadeAdvisories(model))
                 .Concat(ModelConfigValidator.FileStorageAdvisories(model))
+                .Concat(ModelConfigValidator.OperationIdStoreAdvisories(model))
                 .Concat(_engineTables.Advisories(model, additionalMetadata)))
                 BifrostQL.Core.Resolvers.BifrostErrorSink.Logger?.LogWarning("BifrostQL metadata: {Advisory}", advisory);
             return model;

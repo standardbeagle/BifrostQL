@@ -239,7 +239,8 @@ public sealed class ClearColumnsTests : IAsyncLifetime
         await ExecAsync(EmptyBothRows);
         var writer = new ClearingWriter();
 
-        (await PassAsync(await EngineAsync(Clear.Replace("history: enabled", history), historyWriters: [writer]))).RowsCleared.Should().Be(cleared);
+        (await PassAsync(await EngineAsync(Clear.Replace("history: enabled", history), historyWriters: [writer])))
+            .Should().BeEquivalentTo(new { RowsCleared = cleared, RowsFailed = 0, SweepsFailed = 0 });
 
         writer.Cleared.Should().BeEmpty();
     }

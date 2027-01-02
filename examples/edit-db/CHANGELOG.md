@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+## [0.5] - 2027-01-02
+
+Everything since 0.3.80; parts of it were in 0.4 builds.
+
 ### Added
 - A table shows its `title` metadata as its name, where the server sends one.
 - `display-format: image`: a cell that holds a picture's web address shows the file name and opens the picture.

@@ -89,6 +89,7 @@ demos, the stage that runs BifrostQL behind them, and two thin wrappers:
 | `spec.mjs` | Merges a demo's `demo.json` over `house.json` (the demo wins) |
 | `remote.sh sync\|run\|render` | The same on a fleet runner (build3), booked through `fleet-run hold --kind job` |
 | `stage/stage.mjs` | Databases, hosts, the desktop UI, Vite, the frame page the engine records |
+| `hosts/StartupRefusal.cs` | The start guard, compiled into every web host under `site/videos` by `Directory.Build.targets`: a host that refuses to start exits 1 with its reason instead of aborting |
 | `stage/take.mjs` | Helpers for a segment: the stage's actions, split screen, the lane log |
 | `stage/dry-run.mjs <name>` | Run a segment against its live stage without the engine (minutes, not a render). Prints the page's own errors, and fails when a target of `focus`, `frame`, `label` or `drag` isn't there |
 | `stage/desktop-film.mjs` | The whole `upstream.mjs` of a film that shows only the desktop app: schema files, port, start path |

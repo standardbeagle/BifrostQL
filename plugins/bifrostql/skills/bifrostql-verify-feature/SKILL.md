@@ -45,8 +45,8 @@ The site tracks `main`. Check the [Changelog](https://dev.standardbeagle.com/Bif
 
 - Entries under **Unreleased** are not on NuGet yet.
 - Each released section is headed by its git tag and names its NuGet build. NuGet versions are
-  `0.4.<CI run number>`, so the NuGet number does not match the tag (tag `v0.4.28` is NuGet
-  `0.4.740`). Map the project's `BifrostQL.*` package version to a tag with the **Versions** table.
+  `0.5.<CI run number>` from `v0.5.0` on and `0.4.<CI run number>` before, so the NuGet
+  number does not match the tag (tag `v0.4.28` is NuGet `0.4.740`). Map the project's `BifrostQL.*` package version to a tag with the **Versions** table.
 - Upgrading across several builds means reading every section in between: breaking and
   behaviour-change steps accumulate.
 

@@ -111,8 +111,10 @@ public sealed class DeferredDeltaMutationHook : IInTransactionMutationHook
 
         if (HistoryErasure.Erases(context))
         {
-            await DeferredErasedRows.ClearRowsAsync(
-                context, context.Table, [ResolveKeyData(context.Table, context.Data, context.Result, before: null, MutationType.Delete)]);
+            var erased = ResolveKeyData(context.Table, context.Data, context.Result, before: null, MutationType.Delete);
+            if (HistoryConfig.ResolveTenantScopeColumn(context.Table) is { } tenantColumn)
+                erased[tenantColumn] = TenantFilterTransformer.ReadTenantValue(context.Model, context.UserContext);
+            await DeferredErasedRows.ClearRowsAsync(context, context.Table, [erased]);
             return;
         }
         await DeferredReplay.EnsureMayRunAsync(context);

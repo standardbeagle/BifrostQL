@@ -1,5 +1,6 @@
 using BifrostQL.Core.Model;
 using BifrostQL.Core.Modules;
+using BifrostQL.Core.Modules.Deferred;
 using BifrostQL.Core.Modules.History;
 using BifrostQL.Model;
 using BifrostQL.Sqlite;
@@ -11,7 +12,8 @@ namespace BifrostQL.Core.Test.Sqlite;
 
 /// <summary>
 /// What the server logs when an erasure finds entries under the row's key that do not name the row's tenant. Which
-/// entries go and which stay is proven per database in <c>HistoryTrailKeyDialectTests</c>.
+/// entries go and which stay is proven per database in <c>HistoryTrailKeyDialectTests</c>. The same for the undo store,
+/// with <c>DeferredErasureDialectTests</c>.
 /// </summary>
 [Collection(ErrorSinkLoggerCollection.Name)]
 public sealed class HistoryTrailPurgeTests : IAsyncLifetime
@@ -25,11 +27,17 @@ public sealed class HistoryTrailPurgeTests : IAsyncLifetime
         await _connection.OpenAsync();
         await ExecAsync(
             """
-            CREATE TABLE parts (code TEXT PRIMARY KEY, tenant_id INTEGER NOT NULL);
+            CREATE TABLE parts (code TEXT PRIMARY KEY, tenant_id INTEGER NOT NULL, version INTEGER NOT NULL DEFAULT 1);
             CREATE TABLE trail (
                 id INTEGER PRIMARY KEY, entity TEXT NOT NULL, entity_id TEXT NOT NULL COLLATE NOCASE, op TEXT NOT NULL,
                 actor TEXT NULL, changed_at TEXT NOT NULL, before TEXT NULL, after TEXT NULL, changed_columns TEXT NULL,
                 tenant_id INTEGER NULL);
+            CREATE TABLE change_sets (
+                id INTEGER PRIMARY KEY, state TEXT NOT NULL, undo_window_expires_at TEXT NOT NULL, requester TEXT NULL,
+                tenant TEXT NULL, tables TEXT NOT NULL, created_at TEXT NOT NULL, applied_at TEXT NULL, reversed_at TEXT NULL);
+            CREATE TABLE change_set_deltas (
+                id INTEGER PRIMARY KEY, change_set_id INTEGER NOT NULL, "table" TEXT NOT NULL, pk TEXT NOT NULL, op TEXT NOT NULL,
+                inverse_op TEXT NOT NULL, before_image TEXT NULL, after_image TEXT NULL, created_at TEXT NOT NULL);
             """);
     }
 
@@ -65,6 +73,56 @@ public sealed class HistoryTrailPurgeTests : IAsyncLifetime
 
         (await IdsAsync()).Should().Equal(12);
         log.Warnings.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AnErasure_LogsTheUndoRecordsItKept(bool byTheScrub)
+    {
+        await ExecAsync(
+            """
+            INSERT INTO change_set_deltas(id, change_set_id, "table", pk, op, inverse_op, after_image, created_at) VALUES
+                (21, 1, 'main.parts', '{"code":"M1"}', 'insert', 'delete', '{"code":"M1","tenant_id":1}', '2026-01-01'),
+                (22, 1, 'main.parts', '{"code":"M1"}', 'insert', 'delete', '{"code":"M1"}', '2026-01-01'),
+                (23, 1, 'main.parts', '{"code":"M1"}', 'insert', 'delete', '{"code":"M1","tenant_id":2}', '2026-01-01'),
+                (24, 1, 'main.parts', '{"code":"m1"}', 'insert', 'delete', '{"code":"m1","tenant_id":2}', '2026-01-01')
+            """);
+        var factory = new SqliteDbConnFactory(ConnString);
+        var model = await new DbModelLoader(factory, new MetadataLoader(new[]
+        {
+            "main.parts { tenant-filter: tenant_id; history: enabled; deferrable: enabled; undo-window: 90d; concurrency-token: version }",
+            ":root { history-table: main.trail }",
+        })).LoadAsync();
+
+        using var log = new ErrorSinkCapture();
+        if (byTheScrub)
+        {
+            await ExecAsync("INSERT INTO trail(entity, entity_id, op, changed_at, tenant_id) VALUES ('main.parts', '{\"code\":\"M1\"}', 'erase', '2026-01-02', 1)");
+            (await DeferredErasedRows.ClearRecordedErasuresAsync(model, factory)).Should().Be(1);
+        }
+        else
+            await DeferredErasedRows.ClearRowsAsync(
+                new MutationObserverContext
+                {
+                    Table = model.GetTableFromDbName("parts"),
+                    MutationType = MutationType.Delete,
+                    Data = new Dictionary<string, object?>(),
+                    Result = null,
+                    MutationState = new Dictionary<string, object?>(),
+                    UserContext = new Dictionary<string, object?>(),
+                    Connection = _connection,
+                    Model = model,
+                    Dialect = factory.Dialect,
+                },
+                model.GetTableFromDbName("parts"), [new Dictionary<string, object?> { ["code"] = "M1", ["tenant_id"] = 1L }]);
+
+        (await IdsAsync("SELECT id FROM change_set_deltas WHERE inverse_op <> 'erased' ORDER BY id")).Should().Equal(22, 23, 24);
+        log.Warnings.Should().ContainSingle().Which.Should()
+            .Contain("'main.parts'").And.Contain("'main.change_set_deltas'")
+            .And.Contain("1 with no value in 'tenant_id'").And.Contain("1 with another value")
+            .And.Contain("Entry ids: 22, 23.", "a record of another key is no finding")
+            .And.NotContain("M1", "a key may name a person");
     }
 
     [Fact]
@@ -122,9 +180,9 @@ public sealed class HistoryTrailPurgeTests : IAsyncLifetime
     }
 
     /// <summary>The ids of the entries left, without the erase marker.</summary>
-    private async Task<List<long>> IdsAsync()
+    private async Task<List<long>> IdsAsync(string sql = "SELECT id FROM trail WHERE op <> 'erase' ORDER BY id")
     {
-        await using var command = new SqliteCommand("SELECT id FROM trail WHERE op <> 'erase' ORDER BY id", _connection);
+        await using var command = new SqliteCommand(sql, _connection);
         await using var reader = await command.ExecuteReaderAsync();
         var ids = new List<long>();
         while (await reader.ReadAsync())

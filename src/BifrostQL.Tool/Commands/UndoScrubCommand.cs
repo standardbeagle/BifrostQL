@@ -2,6 +2,7 @@ using System.Data.Common;
 using BifrostQL.Core.Model;
 using BifrostQL.Core.Modules.Deferred;
 using BifrostQL.Core.Resolvers;
+using Microsoft.Extensions.Logging;
 
 namespace BifrostQL.Tool.Commands;
 
@@ -25,6 +26,11 @@ public sealed class UndoScrubCommand : ICommand
         if (resolved is null)
             return 1;
 
+        // What it leaves for its tenant is a log line, which a command shows on the error stream.
+        using var logging = LoggerFactory.Create(builder => builder
+            .AddConsole(console => console.LogToStandardErrorThreshold = LogLevel.Trace).SetMinimumLevel(LogLevel.Warning));
+        var attached = BifrostErrorSink.Logger;
+        BifrostErrorSink.Logger = logging.CreateLogger(nameof(BifrostErrorSink));
         try
         {
             var built = await ServeModel.BuildOrRefuseAsync(resolved.Value, output);
@@ -45,6 +51,10 @@ public sealed class UndoScrubCommand : ICommand
         catch (Exception ex) when (ex is DbException or BifrostExecutionError)
         {
             return Fail(output, $"{ex.Message} What was cleared stays cleared; {Name} can be run again.");
+        }
+        finally
+        {
+            BifrostErrorSink.Logger = attached;
         }
     }
 

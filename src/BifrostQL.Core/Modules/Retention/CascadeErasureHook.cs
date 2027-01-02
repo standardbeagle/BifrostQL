@@ -99,8 +99,7 @@ public sealed class CascadeErasureHook(HistoryMutationHook history) : IBeforeCom
             if (gone.Count == 0)
                 continue;
             if (DeferredConfig.FromTable(table).IsDeferrable)
-                await DeferredErasedRows.ClearRowsAsync(
-                    context, table, gone.Select(row => keys.ToDictionary(key => key, key => row[key])));
+                await DeferredErasedRows.ClearRowsAsync(context, table, gone);
             if (HistoryConfig.FromTable(table).RecordsHistory)
                 await history.EraseRowsAsync(context, table, gone);
         }

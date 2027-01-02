@@ -2,7 +2,6 @@ using System.Data;
 using System.Data.Common;
 using BifrostQL.Core.Auth;
 using BifrostQL.Core.Model;
-using BifrostQL.Core.Modules.Validation;
 using BifrostQL.Core.QueryModel;
 using BifrostQL.Core.Resolvers;
 using static BifrostQL.Core.Model.MetadataKeys.History;
@@ -79,13 +78,27 @@ internal static class HistoryTrailPurge
                 ids.Select((id, i) => (Name: Parameter(i), Id: (object?)id)).ToDictionary(p => p.Name, p => p.Id), context.CancellationToken);
         }
 
-        if (kept.Count > 0)
-            BifrostErrorSink.Handled(nameof(HistoryTrailPurge),
-                $"An erasure of {records.Count} row(s) of '{entity}' kept {kept.Count} entries of '{historyTable.TableSchema}.{historyTable.DbName}' " +
-                $"under the same key: {kept.Count(entry => entry.Scope == Scope.None)} with no value in '{records[0].TenantScopeColumn}' and " +
-                $"{kept.Count(entry => entry.Scope == Scope.Other)} with another value than the row's. They may belong to an earlier row; delete " +
-                $"those that belong to an erased one. Entry ids: {string.Join(", ", kept.Take(ReportedIds).Select(entry => entry.Id))}" +
-                (kept.Count > ReportedIds ? ", ..." : "") + ".");
+        ReportKept(
+            nameof(HistoryTrailPurge), $"An erasure of {records.Count} row(s)", entity, historyTable, records[0].TenantScopeColumn,
+            kept.Select(entry => (entry.Id, entry.Scope == Scope.None)).ToList());
+    }
+
+    /// <summary>
+    /// Logs the entries of <paramref name="store"/> that an erasure left under the key of an erased row, because their
+    /// tenant is not the row's or is not known.
+    /// </summary>
+    internal static void ReportKept(
+        string site, string action, string entity, IDbTable store, string? scopeColumn, IReadOnlyList<(object Id, bool Unknown)> kept)
+    {
+        if (kept.Count == 0)
+            return;
+        var unknown = kept.Count(entry => entry.Unknown);
+        BifrostErrorSink.Handled(site,
+            $"{action} of '{entity}' kept {kept.Count} entries of '{store.TableSchema}.{store.DbName}' " +
+            $"under the same key: {unknown} with no value in '{scopeColumn}' and " +
+            $"{kept.Count - unknown} with another value than the row's. They may belong to an earlier row; delete " +
+            $"those that belong to an erased one. Entry ids: {string.Join(", ", kept.Take(ReportedIds).Select(entry => entry.Id))}" +
+            (kept.Count > ReportedIds ? ", ..." : "") + ".");
     }
 
     // The canonical forms (KeyValueCanonicalizer) that are equal as text, in any collation, only when they are the same value.
@@ -206,31 +219,11 @@ internal static class HistoryTrailPurge
                 || RowKey.ValuesOf(_context.Model!, _table, storedId) is not { } stored)
                 return false;
             foreach (var column in _table.KeyColumns)
-            {
-                var (left, right) = (erased[column.ColumnName], stored[column.ColumnName]);
-                if (Equals(left, right))
-                    continue;
-                if (left is string l && right is string r && DeclaredTypeFacts.PadsText(_context.Dialect!, column) && l.TrimEnd(' ') == r.TrimEnd(' '))
-                    continue;
-                if (left is not string a || right is not string b || ValidationRules.IsBinaryType(column.DataType) || !await AreOneAsync(column, a, b))
+                if (!await ColumnEquality.HoldsAsync(
+                        _context.Connection!, _context.Transaction, _context.Dialect!, _table, column,
+                        erased[column.ColumnName], stored[column.ColumnName], _context.CancellationToken))
                     return false;
-            }
             return true;
-        }
-
-        // The column lends its type and collation to the first value through a UNION ALL that reads none of its rows:
-        // the erased row is gone, and only SQL Server's schema read names a column's collation.
-        private async Task<bool> AreOneAsync(ColumnDto column, string erased, string stored)
-        {
-            var dialect = _context.Dialect!;
-            await using var command = _context.Connection!.CreateCommand();
-            command.Transaction = _context.Transaction;
-            command.CommandText =
-                $"SELECT COUNT(*) FROM (SELECT {dialect.EscapeIdentifier(column.ColumnName)} FROM {dialect.TableReference(_table.TableSchema, _table.DbName)} WHERE 1=0 " +
-                $"UNION ALL SELECT {dialect.CastParameterReference("@erased_key", column.ParameterDataType)}) {dialect.EscapeIdentifier("erased")} " +
-                $"WHERE {DbParameterBinder.KeyComparison(dialect, _table, column.ColumnName, stored, "stored_key")};";
-            DbParameterBinder.AddParameters(command, new Dictionary<string, object?> { ["erased_key"] = erased, ["stored_key"] = stored });
-            return Convert.ToInt64(await command.ExecuteScalarAsync(_context.CancellationToken)) > 0;
         }
     }
 }

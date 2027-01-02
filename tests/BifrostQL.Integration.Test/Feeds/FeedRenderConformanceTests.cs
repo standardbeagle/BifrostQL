@@ -119,6 +119,19 @@ namespace BifrostQL.Integration.Test.Feeds
             FeedXml.RssTitles(FeedXml.Parse(await allowed.Content.ReadAsStringAsync())).Should().Equal("Ops Bulletin");
         }
 
+        [Theory]
+        [InlineData("/notices.rss")]
+        [InlineData("/notices.rss?since=2026-05-01T00:00:00Z")]
+        public async Task A_row_without_a_date_is_left_out_and_the_others_are_served(string route)
+        {
+            await using var host = await FeedHost.StartAsync();
+
+            var response = await host.GetAsync(route, user: "u1", tenant: "A");
+
+            response.StatusCode.Should().Be(HttpStatusCode.OK);
+            FeedXml.RssTitles(FeedXml.Parse(await response.Content.ReadAsStringAsync())).Should().Equal("Newer", "Published");
+        }
+
         [Fact]
         public async Task Since_boundary_drops_older_items()
         {

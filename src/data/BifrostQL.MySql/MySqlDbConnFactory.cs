@@ -12,6 +12,7 @@ namespace BifrostQL.MySql;
 public sealed class MySqlDbConnFactory : IDbConnFactory
 {
     private readonly string _connectionString;
+    private string? _readConnectionString;
 
     /// <summary>
     /// Creates a new MySQL/MariaDB connection factory.
@@ -35,7 +36,21 @@ public sealed class MySqlDbConnFactory : IDbConnFactory
     /// <inheritdoc />
     public DbConnection GetConnection()
     {
-        return new MySqlConnection(_connectionString);
+        return new MySqlConnection(_readConnectionString ??= WithoutZeroDateTime(_connectionString));
+    }
+
+    /// <summary>
+    /// The connection string without <c>AllowZeroDateTime</c>. With it the driver answers every date
+    /// as a <see cref="MySqlDateTime"/>, which nothing above the driver knows. A zero date reads as
+    /// null without it (<see cref="MySqlNoDate"/>).
+    /// </summary>
+    private static string WithoutZeroDateTime(string connectionString)
+    {
+        var builder = new MySqlConnectionStringBuilder(connectionString);
+        if (!builder.AllowZeroDateTime)
+            return connectionString;
+        builder.AllowZeroDateTime = false;
+        return builder.ConnectionString;
     }
 
     /// <inheritdoc />

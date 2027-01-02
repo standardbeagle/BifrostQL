@@ -53,6 +53,18 @@ public sealed class MySqlZeroDateTests : IAsyncLifetime
             INSERT INTO undeclared VALUES (1, '{Zero}'), (2, '2026-01-02 03:04:05');
             CREATE TABLE sessions (id INT PRIMARY KEY, expires DATETIME NOT NULL DEFAULT '{Zero}');
             INSERT INTO sessions VALUES (1, '{Zero}'), (2, '2020-01-01 00:00:00');
+            CREATE TABLE versioned (id INT PRIMARY KEY, title VARCHAR(50) NOT NULL, changed DATETIME NOT NULL DEFAULT '{Zero}');
+            INSERT INTO versioned VALUES (1, 'draft', '{Zero}');
+            CREATE TABLE versioned_ts (id INT PRIMARY KEY, title VARCHAR(50) NOT NULL, changed TIMESTAMP NOT NULL DEFAULT '{Zero}');
+            INSERT INTO versioned_ts VALUES (1, 'draft', '{Zero}');
+            {string.Join("\n", new[] { "date", "datetime", "timestamp" }.Select(type => $"""
+                CREATE TABLE {type}_days (day {type} NOT NULL DEFAULT '{Zero}' PRIMARY KEY, label VARCHAR(20) NOT NULL);
+                INSERT INTO {type}_days VALUES ('{Zero}', 'none'), ('2026-01-02', 'known');
+                CREATE TABLE {type}_visits (id INT PRIMARY KEY, day {type} NOT NULL DEFAULT '{Zero}', FOREIGN KEY (day) REFERENCES {type}_days (day));
+                INSERT INTO {type}_visits VALUES (1, '{Zero}'), (2, '2026-01-02');
+                CREATE TABLE {type}_notes (id INT PRIMARY KEY, visit_id INT NOT NULL, FOREIGN KEY (visit_id) REFERENCES {type}_visits (id));
+                INSERT INTO {type}_notes VALUES (11, 1), (12, 2);
+                """))}
             SET SESSION sql_mode=DEFAULT;
             """);
 
@@ -61,6 +73,8 @@ public sealed class MySqlZeroDateTests : IAsyncLifetime
             ["Bifrost:DisableAuth"] = "true",
             ["Bifrost:Path"] = "/graphql",
             ["Bifrost:Metadata:0"] = $"{_db.Name}.sessions {{ ttl: 1d after expires }}",
+            ["Bifrost:Metadata:1"] = $"{_db.Name}.versioned {{ concurrency-token: changed }}",
+            ["Bifrost:Metadata:2"] = $"{_db.Name}.versioned_ts {{ concurrency-token: changed }}",
         }).Build();
         DbConnFactoryResolver.Register(BifrostDbProvider.MySql, cs => new MySqlDbConnFactory(cs));
         _host = await new HostBuilder().ConfigureWebHost(web =>
@@ -159,6 +173,9 @@ public sealed class MySqlZeroDateTests : IAsyncLifetime
     [InlineData("{ _lt: \"2026-02-01T00:00:00\" }", "2")]
     [InlineData("{ _neq: \"2026-07-01T00:00:00\" }", "2,3")]
     [InlineData("{ _gt: \"2026-02-01T00:00:00\" }", "3")]
+    [InlineData("{ _nin: [] }", "1,2,3")]
+    [InlineData("{ _in: [] }", "")]
+    [InlineData("{ _nin: [\"2026-07-01T00:00:00\"] }", "2,3")]
     public async Task A_filter_agrees_with_what_the_row_reads(string filter, string expected)
     {
         Assert.SkipWhen(_host is null, SkipReason);
@@ -166,6 +183,122 @@ public sealed class MySqlZeroDateTests : IAsyncLifetime
         foreach (var column in new[] { "posted", "day", "stamped" })
             (await IdsAsync($"{{ posts(filter: {{ {column}: {filter} }}, sort: [id_asc]) {{ data {{ id }} }} }}"))
                 .Should().Be(expected, column);
+    }
+
+    /// <summary>A null references nothing, and so does a zero date, though the parent table has a row with one.</summary>
+    [Theory]
+    [InlineData("date")]
+    [InlineData("datetime")]
+    [InlineData("timestamp")]
+    public async Task A_zero_date_key_has_no_linked_rows(string type)
+    {
+        Assert.SkipWhen(_host is null, SkipReason);
+
+        var days = await RowsAsync($"{type}_days", $$"""
+            { {{type}}_days(sort: [label_asc]) { data { label {{type}}_visits { total data { id } } } } }
+            """);
+
+        days.Select(d => d.GetProperty($"{type}_visits")).Select(v => $"{v.GetProperty("total")}|{Ids(v.GetProperty("data").EnumerateArray())}")
+            .Should().Equal("1|2", "0|");
+    }
+
+    [Theory]
+    [InlineData("date")]
+    [InlineData("datetime")]
+    [InlineData("timestamp")]
+    public async Task A_zero_date_reference_links_to_no_row(string type)
+    {
+        Assert.SkipWhen(_host is null, SkipReason);
+
+        var visits = await RowsAsync($"{type}_visits", $$"""{ {{type}}_visits(sort: [id_asc]) { data { id {{type}}_days { label } } } }""");
+
+        visits[0].GetProperty($"{type}_days").ValueKind.Should().Be(JsonValueKind.Null);
+        visits[1].GetProperty($"{type}_days").GetProperty("label").GetString().Should().Be("known");
+    }
+
+    [Theory]
+    [InlineData("date", "days", "visits", "id")]
+    [InlineData("datetime", "days", "visits", "id")]
+    [InlineData("timestamp", "days", "visits", "id")]
+    [InlineData("date", "visits", "days", "label")]
+    [InlineData("timestamp", "visits", "days", "label")]
+    public async Task An_aggregate_over_a_link_counts_nothing_for_a_zero_date(string type, string table, string linked, string counted)
+    {
+        Assert.SkipWhen(_host is null, SkipReason);
+
+        var rows = await RowsAsync($"{type}_{table}", $$"""
+            { {{type}}_{{table}}(sort: [day_asc]) { data { day n: _agg(operation: Count, value: { {{type}}_{{linked}}: { column: {{counted}} } }) } } }
+            """);
+
+        rows.Select(r => r.GetProperty("n").GetInt32()).Should().Equal(0, 1);
+    }
+
+    /// <summary>An <c>or</c> renders the link as a membership test, and a filter alone as a join.</summary>
+    [Theory]
+    [InlineData("date", "{ date_days: { label: { _neq: \"x\" } } }")]
+    [InlineData("timestamp", "{ timestamp_days: { label: { _neq: \"x\" } } }")]
+    [InlineData("date", "{ or: [{ date_days: { label: { _neq: \"x\" } } }, { id: { _eq: 99 } }] }")]
+    [InlineData("timestamp", "{ or: [{ timestamp_days: { label: { _neq: \"x\" } } }, { id: { _eq: 99 } }] }")]
+    public async Task A_filter_over_a_link_finds_no_row_for_a_zero_date(string type, string filter)
+    {
+        Assert.SkipWhen(_host is null, SkipReason);
+
+        Ids(await RowsAsync($"{type}_visits", $$"""{ {{type}}_visits(filter: {{filter}}) { data { id } } }""")).Should().Be("2");
+    }
+
+    [Theory]
+    [InlineData("date")]
+    [InlineData("timestamp")]
+    public async Task A_filter_over_two_links_finds_no_row_for_a_zero_date_on_the_second(string type)
+    {
+        Assert.SkipWhen(_host is null, SkipReason);
+
+        Ids(await RowsAsync($"{type}_notes", $$"""{ {{type}}_notes(filter: { {{type}}_visits: { {{type}}_days: { label: { _neq: "x" } } } }) { data { id } } }"""))
+            .Should().Be("12");
+    }
+
+    private static string Ids(IEnumerable<JsonElement> rows)
+        => string.Join(",", rows.Select(r => r.GetProperty("id").GetInt32()));
+
+    [Theory]
+    [InlineData("versioned")]
+    [InlineData("versioned_ts")]
+    public async Task A_zero_date_version_is_updated_by_the_null_it_reads_once(string table)
+    {
+        Assert.SkipWhen(_host is null, SkipReason);
+
+        NoErrors(await PostAsync($$"""mutation { {{table}}(update: { id: 1, title: "first", changed: null }) }"""));
+        var stale = await PostAsync($$"""mutation { {{table}}(update: { id: 1, title: "stomp", changed: null }) }""");
+
+        stale.RootElement.GetProperty("errors")[0].GetProperty("extensions").GetProperty("code").GetString().Should().Be("CONFLICT");
+        (await ScalarAsync($"SELECT title FROM {table} WHERE id = 1 AND YEAR(changed) > 2000")).Should().Be("first");
+    }
+
+    /// <summary>With the option the driver answers every date in a type of its own, and a zero date without an error.</summary>
+    [Theory]
+    [InlineData("")]
+    [InlineData(";AllowZeroDateTime=True")]
+    public async Task A_date_reads_the_same_whatever_the_connection_string_allows(string option)
+    {
+        Assert.SkipWhen(_host is null, SkipReason);
+
+        await using var connection = new MySqlDbConnFactory(_db!.ConnectionString + option).GetConnection();
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT posted, day, stamped FROM posts WHERE id < 3 UNION ALL SELECT at, day, NULL FROM partials WHERE id = 1";
+        await using var reader = await command.ExecuteReaderAsync();
+        var rows = new List<object?[]>();
+        while (await reader.ReadAsync())
+        {
+            var row = new object?[3];
+            DbCell.ReadRow(reader, row);
+            rows.Add(row);
+        }
+
+        rows.Should().HaveCount(3);
+        rows[0].Should().OnlyContain(cell => cell is DBNull);
+        rows[1].Should().Equal(new DateTime(2026, 1, 2, 3, 4, 5), new DateTime(2026, 1, 2), new DateTime(2026, 1, 2, 3, 4, 5));
+        rows[2].Should().OnlyContain(cell => cell is DBNull);
     }
 
     [Fact]

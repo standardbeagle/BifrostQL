@@ -25,6 +25,12 @@ their fixes are in the full changelog.
 
 ### Changed
 
+- **A user id of digits leaves its audit row when the audit column is text.** After a transition, `state-audit: after-commit`
+  (the default) took a user id or tenant such as `42` or `007` for a number whatever the column was, so a text
+  `actor_user_id`, as the state machine guide shows it, could refuse the row or lose the leading zeros. The value now takes the type
+  of the column: text stays as it is, a number column gets a number, a UUID column a UUID. A value that does not fit,
+  such as `anonymous` in a number column, still writes no row and leaves the transition committed, and the logged
+  error now names the table and the column.
 - **An operation id record answers only the exact key it was written under:** tenant, caller, operation id and field
   name, character for character. A write whose key differs from a recorded one only in a way the store's collation
   ignores is refused with `OPERATION_ID_REUSED` and writes nothing. The server logs a warning then, and at startup

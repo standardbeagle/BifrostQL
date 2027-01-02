@@ -83,6 +83,8 @@ apply each breaking or behaviour-change step on the way.
   to the `NOT NULL` column is refused. Where an `undo` would have to store a value the column refuses, such as a zero
   date in MySQL's strict mode with the binary log off, it lists the row as a conflict with `INVALID_VALUE` and goes on with the other rows.
   Remove `ConvertZeroDateTime=True` from the connection string if you set it, because it reads these dates as `0001-01-01`.
+- **A column heading's info card no longer covers the first rows of the table.** It opened below the heading, so a
+  pointer that crossed the heading on its way to the first row landed on the card, and the click was lost. It opens above.
 - **A record saves when a field nobody touched is blank in a required column.** The editor's record form and the form
   runner refused any edit of such a row ("is required"): a WordPress draft, for one, has an empty excerpt and no
   publishing date. Both forms now check only the fields you changed, and the form runner, like the record form, sends

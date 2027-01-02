@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ## [Unreleased]
 
 ### Fixed
+- A column heading's info card opens above the heading, not over the first rows, where it took the click.
 - The editor paints its own background and text colour from `--ui-background` and `--ui-foreground`,
   so `class="dark"` on a page with no colours of its own no longer gives near-white text on white.
 - `onLocate` is called for location changes only, not again when the callback's identity changes.

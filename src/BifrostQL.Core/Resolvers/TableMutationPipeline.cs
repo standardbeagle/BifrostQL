@@ -488,6 +488,7 @@ namespace BifrostQL.Core.Resolvers
             string? pendingApproval = null;
             StateTransitionInfo? stateTransition = null;
             var writable = true;
+            var unchanged = false;
             await RunInTransactionAsync(ctx, async (conn, transaction) =>
             {
                 if (ctx.StoredContent is { } content)
@@ -558,13 +559,19 @@ namespace BifrostQL.Core.Resolvers
                 result = await MutationCommandExecutor.ExecuteCountedWrite(conn, transaction, dialect, sql, updatedData, additionalFilter.Parameters, ctx.CancellationToken);
 
                 // An approved change that sets what the row already holds is applied, whatever the
-                // connection counts: a zero may not mean "no row" here.
+                // connection counts: a zero may not mean "no row" here. Nor for a clear of columns that
+                // are empty already: the hooks still have their values to take out of the history.
+                var clear = Modules.Retention.FieldClear.Of(mutationState);
                 if (result == 0 && dialect.UpdateCountMayOmitUnchangedRows
-                    && ApprovalInterceptMutationHook.IsStampedReplay(hookContext)
+                    && (clear is not null || ApprovalInterceptMutationHook.IsStampedReplay(hookContext))
                     && await MutationCommandExecutor.UpdateTargetExistsAsync(
                         conn, transaction, dialect, table, propertyInfo.keyData, additionalFilter.WhereSuffix,
                         additionalFilter.Parameters, ctx.CancellationToken))
+                {
                     result = 1;
+                    if (clear is not null)
+                        unchanged = clear.LeftRowAsItWas = true;
+                }
                 MutationCommandExecutor.EnsureReplayWroteRow(hookContext, result);
 
                 // A zero-row update under a concurrency-token guard is a lost update:
@@ -603,7 +610,7 @@ namespace BifrostQL.Core.Resolvers
                 throw ApprovalInterceptMutationHook.PendingApprovalError(pendingApproval);
             // Observers fire only for a write that changed a row: a tenant/policy-scoped-away
             // update affects none, and an on-mutation workflow must not start for it.
-            if (result > 0)
+            if (result > 0 && !unchanged)
                 await AfterCommitAsync(ctx, async () =>
                 {
                     await MutationNotifier.NotifyMutationAsync(ctx.Services, ctx.Model, table, MutationType.Update, updatedData, result, ctx.UserContext, affectedRows: result);

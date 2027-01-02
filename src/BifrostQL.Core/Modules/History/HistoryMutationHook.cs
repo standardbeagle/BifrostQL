@@ -719,7 +719,7 @@ namespace BifrostQL.Core.Modules.History
         /// and left their PII images behind. Only the recorded copy is converted: the row reads
         /// keep the values the write bound.
         /// </summary>
-        private static Dictionary<string, object?> RecordedKey(
+        internal static Dictionary<string, object?> RecordedKey(
             ITypeMapper typeMapper, IDbTable table, Dictionary<string, object?> keyData)
         {
             var recorded = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);

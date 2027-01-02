@@ -1,5 +1,6 @@
 using System.Data.Common;
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
@@ -95,7 +96,7 @@ public static class DeferredErasedRows
         var deltaTable = RequireDeltaTable(context.Model!);
         var tableName = $"{table.TableSchema}.{table.DbName}";
         RowKey KeyOf(string json) => RowKey.Of(context.Model!, table, tableName, json);
-        var erased = keys.Select(key => KeyOf(JsonSerializer.Serialize(key))).ToList();
+        var erased = keys.Select(key => RowKey.Of(context.Model!, table, key)).ToList();
         var exact = erased.Select(key => key.Exact).ToHashSet(StringComparer.Ordinal);
         var folded = erased.Select(key => key.Folded).ToHashSet(StringComparer.Ordinal);
         var ids = new List<long>();
@@ -119,6 +120,30 @@ public static class DeferredErasedRows
                 ? KeyOf(image).Exact
                 : null;
         }
+    }
+
+    /// <summary>
+    /// The rows of <paramref name="table"/> (<see cref="RowKey.Exact"/>) with a stored image that passes
+    /// <paramref name="holds"/>, in one read of the store. <see cref="ClearRowsAsync"/> clears what this finds:
+    /// a delta belongs to the row its key names, or to the one its image stored when both fold alike.
+    /// </summary>
+    internal static async Task<HashSet<string>> RowsHoldingAsync(
+        DbConnection connection, ISqlDialect dialect, IDbModel model, IDbTable table, Func<string, bool> holds, CancellationToken cancellationToken)
+    {
+        var deltaTable = RequireDeltaTable(model);
+        var tableName = $"{table.TableSchema}.{table.DbName}";
+        var rows = new HashSet<string>(StringComparer.Ordinal);
+        await foreach (var (_, _, _, delta) in ReadDeltasAsync(connection, null, dialect, deltaTable, tableName, withImages: true, cancellationToken))
+        {
+            if (!(delta.BeforeImage is { } before && holds(before)) && !(delta.AfterImage is { } after && holds(after)))
+                continue;
+            var named = RowKey.Of(model, table, tableName, delta.Pk);
+            rows.Add(named.Exact);
+            var stored = RowKey.Of(model, table, tableName, (delta.BeforeImage ?? delta.AfterImage)!);
+            if (stored.Folded == named.Folded)
+                rows.Add(stored.Exact);
+        }
+        return rows;
     }
 
     /// <summary>
@@ -268,10 +293,13 @@ public static class DeferredErasedRows
     /// letter case, accents or spaces share <see cref="Folded"/>: a column's collation may take the two for one
     /// key, so a delta that matches only there is judged by the key its image stored.
     /// </summary>
-    private readonly record struct RowKey(string Exact, string Folded)
+    internal readonly record struct RowKey(string Exact, string Folded)
     {
         // Letters as they are, so that folding reaches them.
         private static readonly JsonSerializerOptions Readable = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+
+        public static RowKey Of(IDbModel model, IDbTable table, IReadOnlyDictionary<string, object?> key)
+            => Of(model, table, $"{table.TableSchema}.{table.DbName}", JsonSerializer.Serialize(key));
 
         public static RowKey Of(IDbModel model, IDbTable? table, string tableName, string json)
         {
@@ -383,13 +411,26 @@ public static class DeferredErasedRows
         DbConnection connection, DbTransaction? transaction, ISqlDialect dialect, IDbTable deltaTable, string? tableName,
         Func<StoredDelta, string> rowOf, CancellationToken cancellationToken, Func<StoredDelta, References>? referencesOf = null)
     {
+        var deltas = new List<DeltaOfRow>();
+        await foreach (var (id, op, at, stored) in ReadDeltasAsync(connection, transaction, dialect, deltaTable, tableName, withImages: tableName is null, cancellationToken))
+        {
+            var references = referencesOf?.Invoke(stored) ?? References.None;
+            deltas.Add(new DeltaOfRow(id, stored.Table, rowOf(stored), op, at, references.Parents, references.Key));
+        }
+        return deltas;
+    }
+
+    private static async IAsyncEnumerable<(long Id, string Op, DateTimeOffset CreatedAt, StoredDelta Delta)> ReadDeltasAsync(
+        DbConnection connection, DbTransaction? transaction, ISqlDialect dialect, IDbTable deltaTable, string? tableName, bool withImages,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
         await using var command = connection.CreateCommand();
         command.Transaction = transaction;
         var columns = new List<string>
         {
             ChangeSetDelta.Column.Id, ChangeSetDelta.Column.Table, ChangeSetDelta.Column.Pk, ChangeSetDelta.Column.Op, ChangeSetDelta.Column.CreatedAt,
         };
-        if (tableName is null)
+        if (withImages)
             columns.AddRange([ChangeSetDelta.Column.BeforeImage, ChangeSetDelta.Column.AfterImage]);
         command.CommandText =
             $"SELECT {string.Join(", ", columns.Select(dialect.EscapeIdentifier))} " +
@@ -400,21 +441,15 @@ public static class DeferredErasedRows
         Add(command, "@erased", Erased);
         if (tableName is not null)
             Add(command, "@table", tableName);
-        var deltas = new List<DeltaOfRow>();
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         while (await reader.ReadAsync(cancellationToken))
         {
             var stored = new StoredDelta(
                 reader.GetString(1), reader.GetString(2),
-                tableName is not null || reader.IsDBNull(5) ? null : reader.GetString(5),
-                tableName is not null || reader.IsDBNull(6) ? null : reader.GetString(6));
-            var references = referencesOf?.Invoke(stored) ?? References.None;
-            deltas.Add(new DeltaOfRow(
-                Convert.ToInt64(reader.GetValue(0), CultureInfo.InvariantCulture),
-                stored.Table, rowOf(stored), reader.GetString(3), DeferredTimestamp.ReadUtc(reader.GetValue(4)),
-                references.Parents, references.Key));
+                !withImages || reader.IsDBNull(5) ? null : reader.GetString(5),
+                !withImages || reader.IsDBNull(6) ? null : reader.GetString(6));
+            yield return (Convert.ToInt64(reader.GetValue(0), CultureInfo.InvariantCulture), reader.GetString(3), DeferredTimestamp.ReadUtc(reader.GetValue(4)), stored);
         }
-        return deltas;
     }
 
     private static async Task ClearAsync(

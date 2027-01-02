@@ -189,6 +189,61 @@ public sealed class ClearColumnsTests : IAsyncLifetime
         (await CountAsync("history", "op = 'clear'")).Should().Be(5);
     }
 
+    private const string EmptyBothRows = "UPDATE clients SET name = '', email = NULL WHERE id IN (1, 2)";
+
+    [Fact]
+    public async Task RowsEmptiedByHand_LoseTheirTrailsOverSeveralPasses_ThatResume()
+    {
+        // Row 0 was never recorded, and 4 to 6 hold nothing: looked up, they use up the pass as the others do.
+        await ExecAsync(EmptyBothRows);
+        await ExecAsync("INSERT INTO clients (id, name, closed_at) VALUES (-1, '', '2000-01-01'), (0, '', '2000-01-01'), (4, '', '2000-01-01')");
+        await ExecAsync("""INSERT INTO history (entity, entity_id, op, changed_at, after) VALUES ('main.clients', '{"id":4}', 'insert', '2000-01-01', '{"id":4,"name":"dan"}')""");
+        var engine = await EngineAsync(Clear, batchSize: 2, maxRows: 3);
+
+        (await PassAsync(engine)).RowsCleared.Should().Be(1, "the pass looked up -1, 0 and 1");
+        (await PassAsync(engine)).RowsCleared.Should().Be(2, "the next one starts behind them");
+        (await PassAsync(engine)).RowsCleared.Should().Be(0);
+        (await CountAsync("history", "before LIKE '%ann%' OR after LIKE '%ann%' OR after LIKE '%bob%' OR after LIKE '%dan%'")).Should().Be(0);
+        (await CountAsync("history", "op = 'clear'")).Should().Be(3);
+    }
+
+    [Fact]
+    public async Task ARowThatHoldsAValue_DoesNotWaitBehindEmptyOnes()
+    {
+        await ExecAsync(EmptyBothRows);
+        await ExecAsync("INSERT INTO clients (id, name, closed_at) VALUES (4, 'dan', '2000-01-01')");
+
+        (await PassAsync(await EngineAsync(Clear, batchSize: 1, maxRows: 1))).RowsCleared.Should().Be(2, "row 4 and the first empty one");
+
+        (await ClearedAsync("id = 4")).Should().Be(1);
+    }
+
+    [Fact]
+    public async Task AnUnreadableEntryOfAnEmptyRow_RefusesThatRow_AndTheNextOneIsCleared()
+    {
+        await ExecAsync(EmptyBothRows);
+        await ExecAsync("UPDATE history SET before = 'ann was here' WHERE id = 1");
+
+        (await PassAsync(await EngineAsync(Clear))).Should().BeEquivalentTo(new { RowsCleared = 1, RowsFailed = 1, SweepsFailed = 0 });
+
+        (await CountAsync("history", "op = 'clear' AND entity_id = '{\"id\":2}'")).Should().Be(1);
+    }
+
+    [Theory]
+    [InlineData("history: enabled", 2)]
+    [InlineData("history: insert", 2)]
+    [InlineData("history: enabled; history-writer: ledger", 0)]
+    [InlineData("", 0)]
+    public async Task OnlyAHistoryOfTheBuiltInWriter_IsAskedAboutEmptyRows(string history, int cleared)
+    {
+        await ExecAsync(EmptyBothRows);
+        var writer = new ClearingWriter();
+
+        (await PassAsync(await EngineAsync(Clear.Replace("history: enabled", history), historyWriters: [writer]))).RowsCleared.Should().Be(cleared);
+
+        writer.Cleared.Should().BeEmpty();
+    }
+
     [Fact]
     public async Task ARowReopenedAfterTheRead_IsLeftAlone()
     {

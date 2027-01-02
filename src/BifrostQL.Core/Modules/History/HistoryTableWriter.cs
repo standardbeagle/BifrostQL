@@ -1,10 +1,12 @@
 using System;
 using System.Collections.Generic;
+using System.Data.Common;
 using System.Linq;
-using System.Text;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 using BifrostQL.Core.Model;
+using BifrostQL.Core.QueryModel;
 using BifrostQL.Core.Resolvers;
 
 namespace BifrostQL.Core.Modules.History
@@ -42,7 +44,7 @@ namespace BifrostQL.Core.Modules.History
             var historyRow = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
             {
                 [MetadataKeys.History.Column.Entity] = record.Entity,
-                [MetadataKeys.History.Column.EntityId] = JsonSerializer.Serialize(record.Key),
+                [MetadataKeys.History.Column.EntityId] = EntityIdOf(record.Key),
                 [MetadataKeys.History.Column.Op] = record.Operation.ToString().ToLowerInvariant(),
                 [MetadataKeys.History.Column.Actor] = record.Actor?.ToString(),
                 [MetadataKeys.History.Column.ChangedAt] = record.ChangedAt,
@@ -182,46 +184,70 @@ namespace BifrostQL.Core.Modules.History
         }
 
         /// <summary>
-        /// <paramref name="image"/> without <paramref name="columns"/>, or null when it holds none of
-        /// them. An image that is no JSON object could hold a value unseen, so it refuses the clear.
+        /// For each of <paramref name="keys"/>, whether an image in the row's trail holds a value of one of
+        /// <paramref name="columns"/>, that is, whether <see cref="ClearAsync"/> has something to remove.
         /// </summary>
+        internal static async Task<bool[]> HoldsValuesAsync(
+            DbConnection connection, ISqlDialect dialect, IDbModel model, IDbTable table,
+            IReadOnlyList<Dictionary<string, object?>> keys, IReadOnlySet<string> columns, CancellationToken cancellationToken)
+        {
+            var held = new bool[keys.Count];
+            var entity = $"{table.TableSchema}.{table.DbName}";
+            var historyTable = ResolveHistoryTable(model, table);
+            foreach (var chunk in Enumerable.Range(0, keys.Count).Chunk(RowsPerStatement))
+            {
+                var entityIds = chunk.Select(row => EntityIdOf(HistoryMutationHook.RecordedKey(model.TypeMapper, table, keys[row]))).ToList();
+                await using var select = connection.CreateCommand();
+                select.CommandText =
+                    $"SELECT {string.Join(", ", new[] { MetadataKeys.History.Column.EntityId, MetadataKeys.History.Column.Before, MetadataKeys.History.Column.After }.Select(dialect.EscapeIdentifier))} " +
+                    $"FROM {dialect.TableReference(historyTable.TableSchema, historyTable.DbName)}{dialect.CommittedRowsTableHint} " +
+                    $"WHERE {HistoryErasure.TrailTest(dialect, historyTable, entity, entityIds)};";
+                var parameters = new Dictionary<string, object?> { [MetadataKeys.History.Column.Entity] = entity };
+                for (var i = 0; i < entityIds.Count; i++)
+                    parameters[HistoryErasure.EntityIdParameter(i)] = entityIds[i];
+                DbParameterBinder.AddParameters(select, parameters);
+
+                var holding = new HashSet<string>(StringComparer.Ordinal);
+                await using (var reader = await select.ExecuteReaderAsync(cancellationToken))
+                    while (await reader.ReadAsync(cancellationToken))
+                        if (Holds(reader, 1) || Holds(reader, 2))
+                            holding.Add(Convert.ToString(reader.GetValue(0))!);
+                if (holding.Count == 0)
+                    continue;
+
+                // The database picked these entries for one of the ids, maybe under another spelling: a JSON
+                // column writes the text its own way, and a collation may ignore case.
+                var names = chunk.Select((row, i) => (Row: row, Name: Deferred.DeferredErasedRows.RowKey.Of(model, table, entity, entityIds[i]))).ToList();
+                foreach (var name in holding.Select(id => Deferred.DeferredErasedRows.RowKey.Of(model, table, entity, id)))
+                {
+                    var exact = names.Where(n => n.Name.Exact == name.Exact).ToList();
+                    foreach (var (row, _) in exact.Count > 0 ? exact : names.Where(n => n.Name.Folded == name.Folded))
+                        held[row] = true;
+                }
+            }
+            return held;
+
+            bool Holds(DbDataReader reader, int image)
+                => !reader.IsDBNull(image) && RowImage.HoldsAny(Convert.ToString(reader.GetValue(image))!, columns);
+        }
+
+        /// <summary>An entry that is no JSON object could hold a value unseen, so it refuses the clear.</summary>
         private static string? WithoutColumns(string image, IReadOnlySet<string> columns, string entity)
         {
-            JsonDocument document;
             try
             {
-                document = JsonDocument.Parse(image);
+                return RowImage.Without(image, columns);
             }
             catch (JsonException)
             {
-                throw Unreadable();
+                throw BifrostErrorSink.ServerFault(
+                    "The row's change history could not be read, so the clear was refused.",
+                    $"An entry in the change history of '{entity}' holds a 'before' or 'after' that is not a JSON object.",
+                    nameof(HistoryTableWriter));
             }
-            using (document)
-            {
-                // The writer stores a null image as SQL NULL; a JSON null holds nothing either.
-                if (document.RootElement.ValueKind == JsonValueKind.Null)
-                    return null;
-                if (document.RootElement.ValueKind != JsonValueKind.Object)
-                    throw Unreadable();
-                if (!document.RootElement.EnumerateObject().Any(p => columns.Contains(p.Name)))
-                    return null;
-                using var buffer = new MemoryStream();
-                using (var json = new Utf8JsonWriter(buffer))
-                {
-                    json.WriteStartObject();
-                    foreach (var property in document.RootElement.EnumerateObject())
-                        if (!columns.Contains(property.Name))
-                            property.WriteTo(json);
-                    json.WriteEndObject();
-                }
-                return Encoding.UTF8.GetString(buffer.ToArray());
-            }
-
-            BifrostExecutionError Unreadable() => BifrostErrorSink.ServerFault(
-                "The row's change history could not be read, so the clear was refused.",
-                $"An entry in the change history of '{entity}' holds a 'before' or 'after' that is not a JSON object.",
-                nameof(HistoryTableWriter));
         }
+
+        private static string EntityIdOf(IReadOnlyDictionary<string, object?> key) => JsonSerializer.Serialize(key);
 
         // An erasure's record holds no values, so its row is a tombstone once it says so.
         private static Dictionary<string, object?> TombstoneOf(HistoryRecord record)

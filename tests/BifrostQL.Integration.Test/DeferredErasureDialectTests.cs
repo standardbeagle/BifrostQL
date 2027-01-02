@@ -68,6 +68,8 @@ public abstract class DeferredErasureDialectTestBase : IAsyncLifetime
             $"CREATE TABLE visits (id INT PRIMARY KEY, email {ShortText} NOT NULL, expires_at {Time} NOT NULL, deleted_at {Time} NULL, version INT NOT NULL DEFAULT 1)",
             $"CREATE TABLE notes (id INT PRIMARY KEY, account_id {ShortText} NOT NULL, email {ShortText} NOT NULL, stage {ShortText} NULL, salary INT NULL, version INT NOT NULL DEFAULT 1)",
             $"CREATE TABLE clients (id INT PRIMARY KEY, account_id {ShortText} NOT NULL, name {ShortText} NOT NULL, email {ShortText} NULL, tier {ShortText} NULL, closed_at {Time} NULL, deleted_at {Time} NULL, version INT NOT NULL DEFAULT 1)",
+            // No token and no audit column: a clear of a row whose columns are empty already changes nothing here.
+            $"CREATE TABLE guests (id INT PRIMARY KEY, code CHAR(10) NOT NULL, email {ShortText} NULL, tier {ShortText} NULL, closed_at {Time} NULL)",
             // A household keeps no history itself. Its rows go with it over two levels, one way through a keyless hidden table.
             $"CREATE TABLE households (id INT PRIMARY KEY, label {ShortText} NOT NULL, expires_at {Time} NOT NULL)",
             // An index, not a constraint: a foreign key may reference either.
@@ -99,6 +101,7 @@ public abstract class DeferredErasureDialectTestBase : IAsyncLifetime
             $"{Schema}.sessions {{ {deferrable}; ttl: 1d after expires_at }}",
             $"{Schema}.visits {{ {deferrable}; soft-delete: deleted_at; ttl: 1d after expires_at }}",
             $"{Schema}.clients {{ {deferrable}; hold-events: until-approved; approver-role: manager; emit-events: update; tenant-filter: account_id; soft-delete: deleted_at; clear-columns: name, email; clear-after: 30d after closed_at }}",
+            $"{Schema}.guests {{ history: enabled; emit-events: update; clear-columns: code, email; clear-after: 30d after closed_at }}",
             $"{Schema}.notes {{ {deferrable}; tenant-filter: account_id; policy-actions: read, create[editor], update[editor], delete[editor] }}",
             $"{Schema}.notes.stage {{ writable-values: open,closed }}",
             $"{Schema}.notes.salary {{ write-requires: payroll }}",
@@ -745,6 +748,133 @@ public abstract class DeferredErasureDialectTestBase : IAsyncLifetime
         (await CountAsync("change_set_deltas", "inverse_op <> 'erased' AND after_image LIKE '%bronze%'")).Should().Be(1, "a write after the clear can still be undone");
     }
 
+    /// <summary>How many stored texts still name ann, with the control that they did before the pass.</summary>
+    private async Task<(long History, long UndoStore)> HeldOfAnnAsync() => (
+        await CountAsync("history", $"{Quoted("before")} {HoldsAnn} OR {Quoted("after")} {HoldsAnn}"),
+        await CountAsync("change_set_deltas", $"before_image {HoldsAnn} OR after_image {HoldsAnn}"));
+
+    private Task EmptyByHandAsync(int id, string account, int version)
+        => WriteAsync(MutationIntentAction.Update, "clients", new() { ["id"] = id, ["name"] = "", ["email"] = null, ["version"] = version }, Of(account));
+
+    [Fact]
+    public async Task ARowEmptiedByHandBeforeItsTime_LosesItsHistoryAndUndoRecordsOnceItComes()
+    {
+        Assert.SkipUnless(Available, "test database environment variable not set");
+        await InsertClientAsync(1, "acme", "ann", Later);
+        await EmptyByHandAsync(1, "acme", version: 2);
+
+        (await PassAsync()).RowsCleared.Should().Be(0, "its time has not come");
+        (await HeldOfAnnAsync()).Should().Be((3L, 3L), "control: the trail and the undo records hold what the row no longer does");
+
+        await ExecAsync("UPDATE clients SET closed_at = '2000-01-01 00:00:00' WHERE id = 1");
+        (await PassAsync(dryRun: true)).Candidates.Select(c => (c.Mode, c.PrimaryKey[0]?.ToString())).Should().Equal((RetentionMode.Clear, "1"));
+        (await HeldOfAnnAsync()).Should().Be((3L, 3L), "a dry run writes nothing");
+
+        (await PassAsync()).Should().BeEquivalentTo(new { RowsCleared = 1, RowsFailed = 0, SweepsFailed = 0 });
+
+        (await HeldOfAnnAsync()).Should().Be((0L, 0L));
+        (await CountAsync("history", "op = 'clear' AND account_id = 'acme' AND actor IS NULL AND changed_columns = '[\"name\",\"email\"]'")).Should().Be(1);
+
+        (await PassAsync()).RowsCleared.Should().Be(0, "nothing is left to clear");
+        (await PassAsync(dryRun: true)).Candidates.Should().BeEmpty();
+
+        // Its images hold empty text and null under the cleared columns.
+        await WriteAsync(MutationIntentAction.Update, "clients", new() { ["id"] = 1, ["tier"] = "bronze", ["version"] = 4 }, Of("acme"));
+        (await CountAsync("history", $"{Quoted("after")} LIKE '%email%' AND {Quoted("after")} LIKE '%bronze%'")).Should().Be(1, "control: the new entry names the column");
+        (await PassAsync()).RowsCleared.Should().Be(0, "an ordinary update does not make the row due again");
+        (await CountAsync("history", "op = 'clear'")).Should().Be(1);
+    }
+
+    [Fact]
+    public async Task ARowEmptiedByHandAfterAClear_IsClearedAgain()
+    {
+        Assert.SkipUnless(Available, "test database environment variable not set");
+        await InsertClientAsync(1, "acme", "bob", LongAgo);
+        (await PassAsync()).RowsCleared.Should().Be(1);
+        await WriteAsync(MutationIntentAction.Update, "clients", new() { ["id"] = 1, ["email"] = "ann@example.com", ["version"] = 3 }, Of("acme"));
+        await EmptyByHandAsync(1, "acme", version: 4);
+        (await HeldOfAnnAsync()).Should().Be((2L, 2L), "control");
+
+        (await PassAsync()).RowsCleared.Should().Be(1);
+
+        (await HeldOfAnnAsync()).Should().Be((0L, 0L));
+        (await PassAsync()).RowsCleared.Should().Be(0);
+        (await CountAsync("history", "op = 'clear'")).Should().Be(2);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AValueThatOnlyOneStoreStillHolds_MakesTheRowDue(bool undoStore)
+    {
+        Assert.SkipUnless(Available, "test database environment variable not set");
+        await InsertClientAsync(1, "acme", "ann", LongAgo);
+        await EmptyByHandAsync(1, "acme", version: 2);
+        await ExecAsync(undoStore ? "DELETE FROM history" : "DELETE FROM change_set_deltas");
+        (await HeldOfAnnAsync()).Should().Be(undoStore ? (0L, 3L) : (3L, 0L), "control");
+
+        (await PassAsync()).RowsCleared.Should().Be(1);
+
+        (await HeldOfAnnAsync()).Should().Be((0L, 0L));
+        (await PassAsync()).RowsCleared.Should().Be(0);
+        (await CountAsync("history", "op = 'clear'")).Should().Be(1);
+    }
+
+    [Fact]
+    public async Task RowsEmptiedByHand_AreClearedInTheirOwnTenant_AndOnlyTheRowsThatAreDue()
+    {
+        Assert.SkipUnless(Available, "test database environment variable not set");
+        await InsertClientAsync(1, "acme", "ann", LongAgo);
+        await EmptyByHandAsync(1, "acme", version: 2);
+        await InsertClientAsync(2, "globex", "annika", LongAgo);
+        await EmptyByHandAsync(2, "globex", version: 2);
+        // A row that holds its values is cleared in the same pass, by its own sweep and once.
+        await InsertClientAsync(3, "globex", "anna", LongAgo);
+        await InsertClientAsync(4, "globex", "bob", Later);
+        await EmptyByHandAsync(4, "globex", version: 2);
+
+        var dryRun = await PassAsync(dryRun: true);
+        dryRun.Candidates.Select(c => (c.Tenant?.ToString(), c.PrimaryKey[0]?.ToString())).Should()
+            .BeEquivalentTo(new[] { ("acme", "1"), ("globex", "2"), ("globex", "3") });
+        (await PassAsync()).Should().BeEquivalentTo(new { RowsCleared = 3, RowsFailed = 0 });
+
+        (await HeldOfAnnAsync()).Should().Be((0L, 0L));
+        (await CountAsync("history", "op = 'clear'")).Should().Be(3);
+        (await CountAsync("history", "op = 'clear' AND account_id = 'acme' AND entity_id = '{\"id\":1}'")).Should().Be(1);
+        (await CountAsync("history", "op = 'clear' AND account_id = 'globex'")).Should().Be(2);
+        (await CountAsync("history", $"{Quoted("before")} LIKE '%bob%' OR {Quoted("after")} LIKE '%bob%'")).Should().Be(3, "the other tenant's row that is not due keeps its trail");
+        (await CountAsync("change_set_deltas", "before_image LIKE '%bob%' OR after_image LIKE '%bob%'")).Should().Be(3);
+    }
+
+    [Fact]
+    public Task AClearOfEmptyColumns_ThatChangesNoValue_IsAnnouncedAsAnOrdinaryUpdateWouldBe() => ClearEmptyGuestAsync(eventsOfANoOp: 1);
+
+    /// <summary>A clear of a row that no column of which changes, beside an ordinary update that changes nothing.</summary>
+    protected async Task ClearEmptyGuestAsync(int eventsOfANoOp, IDbConnFactory? connections = null)
+    {
+        Assert.SkipUnless(Available, "test database environment variable not set");
+        _connections = connections ?? _connections;
+        await ExecAsync("INSERT INTO guests (id, code, email, tier, closed_at) VALUES (1, '', NULL, 'gold', '2000-01-01 00:00:00')");
+        await ExecAsync($"INSERT INTO history (entity, entity_id, op, changed_at, {Quoted("after")}) VALUES ('{Schema}.guests', '{{\"id\":1}}', 'insert', '2026-01-01 00:00:00', '{{\"id\":1,\"code\":\"ann\",\"tier\":\"gold\"}}')");
+        Task Ordinary() => _mutations.ExecuteAsync(new MutationIntent
+        {
+            Table = "guests", Action = MutationIntentAction.Update, Data = new Dictionary<string, object?> { ["id"] = 1, ["tier"] = "gold" }, UserContext = Nobody,
+        });
+        await Ordinary();
+        (await CountAsync("outbox", "op = 'update'")).Should().Be(eventsOfANoOp, "control: what an ordinary update that changes nothing emits");
+
+        (await PassAsync()).Should().BeEquivalentTo(new { RowsCleared = 1, RowsFailed = 0 });
+
+        (await CountAsync("outbox", "op = 'update'")).Should().Be(2 * eventsOfANoOp);
+        (await HeldOfAnnAsync()).History.Should().Be(0);
+        (await CountAsync("history", "op = 'clear'")).Should().Be(1);
+        // A fixed-length column pads the empty text with blanks, in the images too.
+        await ExecAsync("UPDATE guests SET tier = 'silver' WHERE id = 1");
+        await Ordinary();
+        (await CountAsync("history", $"op = 'update' AND {Quoted("after")} LIKE '%code%'")).Should().BePositive("control: the entry names the column");
+        (await PassAsync()).RowsCleared.Should().Be(0);
+    }
+
     private async Task InsertHouseholdsAsync()
     {
         var acme = new Dictionary<string, object?> { ["tenant_id"] = "acme" };
@@ -945,6 +1075,10 @@ public sealed class MySqlDeferredErasureDialectTests : DeferredErasureDialectTes
     protected override string Time => "DATETIME(6)";
     protected override string Identity => "INT AUTO_INCREMENT PRIMARY KEY";
     protected override string Quoted(string name) => $"`{name}`";
+
+    [Fact]
+    public Task AClearOfEmptyColumns_WhereTheConnectionCountsChangedRowsOnly()
+        => ClearEmptyGuestAsync(eventsOfANoOp: 0, Available ? new BifrostQL.MySql.MySqlDbConnFactory($"{_db!.ConnectionString};UseAffectedRows=true") : null);
 
     [Fact]
     public async Task TheSchemaRead_ReturnsACascadeIntoAnotherDatabase()

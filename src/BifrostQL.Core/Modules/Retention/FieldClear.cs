@@ -45,6 +45,13 @@ namespace BifrostQL.Core.Modules.Retention
         /// </summary>
         internal TableFilter StillExpired { get; }
 
+        /// <summary>
+        /// Set once the update found its columns empty and the connection counts changed rows only. An
+        /// ordinary update announces nothing then, so neither does this one; the history and the undo
+        /// records are cleared all the same.
+        /// </summary>
+        internal bool LeftRowAsItWas { get; set; }
+
         /// <summary><see cref="Values"/> for <paramref name="columns"/> of <paramref name="table"/>.</summary>
         internal static IReadOnlyDictionary<string, object?> ValuesOf(IDbTable table, IReadOnlyList<string> columns)
         {

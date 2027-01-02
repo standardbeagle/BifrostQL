@@ -43,7 +43,7 @@ namespace BifrostQL.Core.Modules.Cdc
             // A write that affected zero rows changed nothing (an out-of-scope tenant/policy
             // no-op, or a predicate that matched nothing). Emitting an event for it would
             // fabricate a change that never happened.
-            if (context.AffectedRows == 0)
+            if (context.AffectedRows == 0 || Retention.FieldClear.Of(context.MutationState) is { LeftRowAsItWas: true })
                 return;
 
             // The in-transaction phase always supplies the connection, model and dialect.

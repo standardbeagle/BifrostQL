@@ -53,9 +53,11 @@ namespace BifrostQL.Core.Modules.Retention
     /// soft-delete column, it can never select a live row.</para>
     ///
     /// <para><b>Clear routing.</b> <c>clear-after</c> routes an Update intent that carries a
-    /// <see cref="FieldClear"/>. It reads live and soft-deleted rows whose anchor is past the window and
-    /// that still hold a value in one of the columns, so no state is stored about what was cleared:
-    /// a cleared row is not read again, and one that got a new value is.</para>
+    /// <see cref="FieldClear"/>. It takes live and soft-deleted rows whose anchor is past the window and
+    /// of which something is left: a value in one of the columns, or, in a row someone emptied by hand, a
+    /// value of one in its history or its undo records (<see cref="KeptValues"/>). No state is stored about
+    /// what was cleared. The two are separate sweeps with a row limit and a resume position each, so the
+    /// rows that hold a value never wait behind the empty ones that have to be looked up.</para>
     ///
     /// <para><b>Bounded, throttled, resumable.</b> Each pass reads at most
     /// <see cref="DefaultBatchSize"/> expired keys per (table, tenant, mode); each delete or clear commits
@@ -319,6 +321,7 @@ namespace BifrostQL.Core.Modules.Retention
                     continue;
                 }
 
+                var kept = KeptValues.Of(target.Model, table, target.Config, target.ConnFactory);
                 foreach (var tenant in tenants)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
@@ -326,7 +329,7 @@ namespace BifrostQL.Core.Modules.Retention
                     {
                         rowsPurged += await SweepTableForTenantAsync(
                             target.Model, table, target.Config, tenantColumn, tenant, target.Endpoint, now, cancellationToken,
-                            dryRun, candidates, tally, waiting);
+                            dryRun, candidates, tally, waiting, kept);
                     }
                     catch (Exception ex) when (ex is not OperationCanceledException)
                     {
@@ -465,7 +468,7 @@ namespace BifrostQL.Core.Modules.Retention
             IDbModel model, IDbTable table, RetentionConfig config, string? tenantColumn,
             object? tenantValue, string? endpoint, DateTime now, CancellationToken cancellationToken,
             bool dryRun = false, List<RetentionCandidate>? candidates = null, PassTally? tally = null,
-            IReadOnlySet<string>? waiting = null)
+            IReadOnlySet<string>? waiting = null, KeptValues? kept = null)
         {
             var purged = 0;
             tally ??= new PassTally();
@@ -480,7 +483,10 @@ namespace BifrostQL.Core.Modules.Retention
 
             // After the purges, which take the row with its values where they apply.
             if (config.ClearsFields)
-                tally.RowsCleared += await SweepExpiredAsync(sweep, ClearMode(sweep), dryRun, candidates, tally, cancellationToken);
+                tally.RowsCleared += await SweepExpiredAsync(sweep, ClearMode(sweep, kept), dryRun, candidates, tally, cancellationToken);
+
+            if (config.ClearsFields && kept is not null)
+                tally.RowsCleared += await SweepExpiredAsync(sweep, ClearEmptiedMode(sweep, kept), dryRun, candidates, tally, cancellationToken);
 
             return purged;
         }
@@ -557,7 +563,7 @@ namespace BifrostQL.Core.Modules.Retention
             waiting);
 
         // clear-after: empty the clear-columns of live and soft-deleted rows alike.
-        private static ModeSweep ClearMode(TableSweep sweep)
+        private static ModeSweep ClearMode(TableSweep sweep, KeptValues? kept)
         {
             var (table, config) = (sweep.Table, sweep.Config);
             var readContext = sweep.TenantContext();
@@ -571,11 +577,12 @@ namespace BifrostQL.Core.Modules.Retention
                 RetentionMode.Clear,
                 new ExpiredRowRead(config.ClearAnchorColumn!, sweep.Now - config.ClearWindow!.Value, readContext)
                 {
-                    Due = HoldsAValue(table, FieldClear.ValuesOf(table, config.ClearColumns)),
+                    Due = Compare(table, config, FilterType.Or, FilterOperators.Neq),
                     AlsoRead = token,
                 },
                 row =>
                 {
+                    kept?.Forget(row.PrimaryKey);
                     var clear = new FieldClear(
                         table, config.ClearColumns,
                         TableFilterFactory.Equals(table, config.ClearAnchorColumn!, row.StillExpired[config.ClearAnchorColumn!]));
@@ -597,20 +604,39 @@ namespace BifrostQL.Core.Modules.Retention
                 });
         }
 
-        // Some column does not hold its cleared value yet. The engine names the columns, not a
-        // caller, so the guards on what a caller may filter by (an encrypted column) pass it over.
-        private static TableFilter HoldsAValue(IDbTable table, IReadOnlyDictionary<string, object?> cleared) => new()
+        // The same clear for the rows ClearMode does not read: every column holds its cleared value, and
+        // the row is due only when its history or undo records still hold another.
+        private static ModeSweep ClearEmptiedMode(TableSweep sweep, KeptValues kept)
         {
-            FilterType = FilterType.Or,
-            Or = cleared.Select(column => new TableFilter
+            var clear = ClearMode(sweep, kept);
+            return clear with
+            {
+                Read = clear.Read with { Due = Compare(sweep.Table, sweep.Config, FilterType.And, FilterOperators.Eq) },
+                Pick = async (rows, cancellationToken) =>
+                {
+                    var held = await kept.HeldForAsync(rows.Select(row => row.PrimaryKey).ToList(), cancellationToken);
+                    return rows.Where((_, i) => held[i]).ToList();
+                },
+            };
+        }
+
+        // The columns against their cleared values: any that differs, or all that equal. The engine names
+        // the columns, not a caller, so the guards on what a caller may filter by (an encrypted column)
+        // pass it over.
+        private static TableFilter Compare(IDbTable table, RetentionConfig config, FilterType join, string relation)
+        {
+            var terms = FieldClear.ValuesOf(table, config.ClearColumns).Select(column => new TableFilter
             {
                 Table = table,
                 ColumnName = column.Key,
                 FilterType = FilterType.Join,
                 ServerDerived = true,
-                Next = new TableFilter { RelationName = FilterOperators.Neq, Value = column.Value, FilterType = FilterType.Relation },
-            }).ToList(),
-        };
+                Next = new TableFilter { RelationName = relation, Value = column.Value, FilterType = FilterType.Relation },
+            }).ToList();
+            return join == FilterType.Or
+                ? new TableFilter { FilterType = join, Or = terms }
+                : new TableFilter { FilterType = join, And = terms };
+        }
 
         // The one read-then-write loop every mode shares. Reads expired rows in key order, a batch
         // at a time, each read starting after the last key the previous one returned, until a read
@@ -627,7 +653,7 @@ namespace BifrostQL.Core.Modules.Retention
             var (table, waiting) = (target.Table, mode.Waiting);
             var written = 0;
             var visited = 0;
-            var sweep = new SweepKey(target.Endpoint, table.TableSchema, table.DbName, mode.Mode, target.TenantValue?.ToString());
+            var sweep = new SweepKey(target.Endpoint, table.TableSchema, table.DbName, mode.Mode, mode.Pick is not null, target.TenantValue?.ToString());
             var after = _resumeAfter.GetValueOrDefault(sweep);
             var resumed = after is not null;
             while (visited < _maxRowsPerPass)
@@ -643,13 +669,15 @@ namespace BifrostQL.Core.Modules.Retention
                     ? read.Where(row => !waiting.Contains(PendingChangeStore.RowKey(row.PrimaryKey))).Take(remaining).ToList()
                     : read;
                 visited += rows.Count;
+                // Looked up means visited, due or not: the lookup is the work the limit bounds.
+                var due = mode.Pick is null || rows.Count == 0 ? rows : await mode.Pick(rows, cancellationToken);
 
                 // Dry-run reports the SAME candidate set the reads produce and routes NO write —
                 // see PurgeOnceAsync(dryRun).
                 if (dryRun)
-                    written += ReportCandidates(candidates!, table, mode.Mode, target.TenantValue, rows);
+                    written += ReportCandidates(candidates!, table, mode.Mode, target.TenantValue, due);
                 else
-                    foreach (var row in rows)
+                    foreach (var row in due)
                     {
                         cancellationToken.ThrowIfCancellationRequested();
                         try
@@ -689,7 +717,7 @@ namespace BifrostQL.Core.Modules.Retention
         }
 
         // One sweep's identity across passes: what _resumeAfter keeps a key for.
-        private readonly record struct SweepKey(string? Endpoint, string Schema, string Table, RetentionMode Mode, string? Tenant);
+        private readonly record struct SweepKey(string? Endpoint, string Schema, string Table, RetentionMode Mode, bool LooksUp, string? Tenant);
 
         // Records the read's candidate keys into the dry-run report and returns their count.
         // The keys come straight from ReadExpiredKeysAsync — the SAME selection a live pass
@@ -919,9 +947,13 @@ namespace BifrostQL.Core.Modules.Retention
         }
 
         // What sets one mode apart in SweepExpiredAsync: its read, the write one expired row gets, and
-        // the rows (PendingChangeStore.RowKey) it passes over because that write waits for approval.
+        // the rows (PendingChangeStore.RowKey) it passes over because that write waits for approval. Pick
+        // takes from the rows of one read those that are due, where the read alone cannot tell.
         private sealed record ModeSweep(
-            RetentionMode Mode, ExpiredRowRead Read, Func<ExpiredRow, MutationIntent> Write, IReadOnlySet<string>? Waiting = null);
+            RetentionMode Mode, ExpiredRowRead Read, Func<ExpiredRow, MutationIntent> Write, IReadOnlySet<string>? Waiting = null)
+        {
+            public Func<List<ExpiredRow>, CancellationToken, Task<List<ExpiredRow>>>? Pick { get; init; }
+        }
 
         private sealed record EndpointModel(string? Path, IDbModel Model, IDbConnFactory ConnFactory);
 
